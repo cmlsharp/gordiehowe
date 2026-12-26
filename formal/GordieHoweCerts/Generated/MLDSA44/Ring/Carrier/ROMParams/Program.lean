@@ -5,7 +5,7 @@ module
 
 public import GordieHowe.Language.RealizedProgram.Encoding
 
-gh_format 7
+gh_format 8
 
 @[expose] public section
 
@@ -2451,7 +2451,7 @@ def «p.mac.equal» : Predicate :=
 
 /-- A GKR circuit of the program. -/
 def «c.A» : Circuit :=
-  { name := "A", domain := 0, predicates := [0, 1, 2, 3, 4, 5, 6, 7], entries := [.pred 0, .pred 1, .pred 2, .pred 3, .pred 4, .pred 5, .pred 6, .pred 7, .realization (.logup 0 0 none), .realization (.logup 1 0 none)], inputs := [.pub 68 1 1024, .pub 528 1025 128, .pub 529 1153 128, .pub 530 1281 128, .pub 531 1409 276, .pub 532 1685 64, .pub 533 1749 256, .pub 534 2005 1, .pub 535 2006 256, .pub 551 2262 1, .pub 553 2263 119, .pub 555 2382 1, .realizationPub (.weights 0 none) 2383 256, .realizationPub (.weights 1 none) 2639 645, .committed 56 3284 4096, .committed 57 7380 1024, .committed 58 8404 512, .committed 59 8916 6, .committed 62 8922 1024, .committed 63 9946 512, .committed 66 10458 1020, .committed 69 11478 6144, .committed 70 17622 1024, .committed 523 18646 128, .committed 536 18774 1024, .committed 537 19798 1024, .committed 538 20822 1024, .committed 539 21846 1024, .committed 540 22870 1024, .committed 541 23894 1024, .committed 542 24918 1024, .committed 543 25942 1024, .committed 544 26966 1024, .committed 545 27990 1024, .committed 547 29014 1024, .committed 548 30038 1024, .committed 549 31062 1024, .committed 550 32086 1024, .committed 552 33110 256, .committed 554 33366 645, .pad 529 34011 128, .pad 530 34139 128, .pad 553 34267 119, .batchPads 0 34386 29], publicInputs := 3284, inputCount := 34415, layers := 16, wires := 146268 }
+  { name := "A", domain := 0, predicates := [0, 1, 2, 3, 4, 5, 6, 7], entries := [.pred 0, .pred 1, .pred 2, .pred 3, .pred 4, .pred 5, .pred 6, .pred 7, .realization (.logup 0 0), .realization (.logup 1 0)], inputs := [.pub 68 1 1024, .pub 528 1025 128, .pub 529 1153 128, .pub 530 1281 128, .pub 531 1409 276, .pub 532 1685 64, .pub 533 1749 256, .pub 534 2005 1, .pub 535 2006 256, .pub 551 2262 1, .pub 553 2263 119, .pub 555 2382 1, .realizationPub (.weights 0) 2383 256, .realizationPub (.weights 1) 2639 645, .committed 56 3284 4096, .committed 57 7380 1024, .committed 58 8404 512, .committed 59 8916 6, .committed 62 8922 1024, .committed 63 9946 512, .committed 66 10458 1020, .committed 69 11478 6144, .committed 70 17622 1024, .committed 523 18646 128, .committed 536 18774 1024, .committed 537 19798 1024, .committed 538 20822 1024, .committed 539 21846 1024, .committed 540 22870 1024, .committed 541 23894 1024, .committed 542 24918 1024, .committed 543 25942 1024, .committed 544 26966 1024, .committed 545 27990 1024, .committed 547 29014 1024, .committed 548 30038 1024, .committed 549 31062 1024, .committed 550 32086 1024, .committed 552 33110 256, .committed 554 33366 645, .pad 529 34011 128, .pad 530 34139 128, .pad 553 34267 119, .batchPads 0 34386 29], publicInputs := 3284, inputCount := 34415, layers := 16, wires := 146268 }
 
 /-- A GKR circuit of the program. -/
 def «c.H» : Circuit :=
@@ -3839,10 +3839,9 @@ def «c.H» : Circuit :=
     circuits := [
       «c.A»,
       «c.H»],
-    realizationCircuits := [((.logup 0 0 none), 0), ((.logup 1 0 none), 0), ((.macH 250), 1)],
+    realizationCircuits := [((.logup 0 0), 0), ((.logup 1 0), 0), ((.macH 250), 1)],
     convs := [],
     rangeMessages := [],
-    redraws := [],
     sealing := .unsealed }
 
 end GordieHowe.Generated.MLDSA44.Ring.Carrier.ROMParams.Program

@@ -736,7 +736,7 @@ noncomputable def commitError : ℝ≥0 :=
   Commit.commitError C S.s
 
 /-- **The column error** of the opening: `((a − 1)_t + [np ≠ 0] (k − 1 + s)_t) / (N)_t`. -/
-noncomputable def columnError : ℝ≥0 := columnErrorOf N C.k S.s S.a S.t np
+noncomputable def columnError : ℝ≥0 := columnErrorOf N C.k S.s S.a S.t 0 np
 
 /-- **The errors of the proof phase**: `2 / |K|` at `(γ, α)`, `1 / |K|` at `ρ`, `roundError` at
 the rounds, and `columnError` at the column query. -/

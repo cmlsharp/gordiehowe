@@ -65,12 +65,21 @@ abbrev SPBCS.CompIOP.plain {m : ℕ} (P : ProtocolSpec m) : CompIOP P :=
 
 variable {ι : Type} {n : ι → ℕ} {P : (j : ι) → ProtocolSpec (n j)}
 
-/-- **A query position of a composite**: a leaf and a position of its component. -/
-structure SPBCS.CausalPos {t : SPTerm ι} (comp : (j : ι) → CompIOP (P j)) where
+/-- **A query position of a composite at the shapes it reads**: components with messages `Msg j`,
+message `i` of component `j` carrying `nTrees j i` trees with `nLeaves j i τ` leaves; a leaf and a
+position of its component (`PositionAt`). -/
+structure SPBCS.CausalPosAt {t : SPTerm ι} (Msg : ι → Type) (nTrees : ∀ j, Msg j → ℕ)
+    (nLeaves : ∀ j (i : Msg j), Fin (nTrees j i) → ℕ) where
   /-- The leaf. -/
   leaf : t.Leaf
   /-- The position in the leaf's component. -/
-  pos : Position (P leaf.label) (comp leaf.label).nTrees (comp leaf.label).nLeaves
+  pos : PositionAt (Msg leaf.label) (nTrees leaf.label) (nLeaves leaf.label)
+
+/-- **A query position of a composite**: a leaf and a position of its component (`CausalPosAt` at
+the components' prover messages and trees). -/
+abbrev SPBCS.CausalPos {t : SPTerm ι} (comp : (j : ι) → CompIOP (P j)) : Type :=
+  CausalPosAt (t := t) (fun j => (P j).MessageIdx) (fun j => (comp j).nTrees)
+    (fun j => (comp j).nLeaves)
 
 /-- **A composite IOP with non-oracle messages** over statements in `Stmt` (module docstring). -/
 structure IOP.SPIOP (P : (j : ι) → ProtocolSpec (n j)) (t : SPTerm ι) (Stmt : Type) where
@@ -128,44 +137,53 @@ abbrev SPBCS.CompWrite (I : SPIOP P t X) (k : ℕ) (j : ι) (i : (P j).MessageId
 
 namespace SPBCS.CausalIOPViews
 
-variable (I : SPIOP P t X)
+variable (comp : (j : ι) → CompIOP (P j))
 
 /-- The entries of message `i` of leaf `p`: its non-oracle part and its leaves. -/
 abbrev Idx (p : t.Leaf) (i : (P p.label).MessageIdx) : Type :=
-  Entry ((I.comp p.label).nTrees i) ((I.comp p.label).nLeaves i)
+  Entry ((comp p.label).nTrees i) ((comp p.label).nLeaves i)
 
 /-- The entry values of message `i` of leaf `p`. -/
 abbrev Ans (p : t.Leaf) (i : (P p.label).MessageIdx) : Type :=
-  EntryValue ((I.comp p.label).NonOracle i) ((I.comp p.label).nTrees i) ((I.comp p.label).Leaf i)
+  EntryValue ((comp p.label).NonOracle i) ((comp p.label).nTrees i) ((comp p.label).Leaf i)
 
-/-- Message `i` of leaf `p` read as the table of its entries. -/
+/-- Message `i` of leaf `p` read as the table of its entries (`MessageParts.entry`). -/
 def read (p : t.Leaf) (i : (P p.label).MessageIdx) (m : (P p.label).Type i.1) :
-    Idx I p i → Ans I p i
-  | .nonOracle => .nonOracle (((I.comp p.label).parts i) m).nonOracle
-  | .leaf τ l => .leaf τ ((((I.comp p.label).parts i) m).leaves τ l)
+    Idx (t := t) comp p i → Ans (t := t) comp p i :=
+  (((comp p.label).parts i) m).entry
 
 theorem read_injective (p : t.Leaf) (i : (P p.label).MessageIdx) :
-    Function.Injective (read I p i) := by
+    Function.Injective (read comp p i) := by
   intro m m' h
-  refine ((I.comp p.label).parts i).injective (MessageParts.ext ?_ (funext fun τ => funext fun l => ?_))
-  · simpa [read] using congrFun h .nonOracle
-  · simpa [read] using congrFun h (.leaf τ l)
+  refine ((comp p.label).parts i).injective (MessageParts.ext ?_ (funext fun τ => funext fun l => ?_))
+  · simpa [read, MessageParts.entry] using congrFun h .nonOracle
+  · simpa [read, MessageParts.entry] using congrFun h (.leaf τ l)
+
+variable {comp} (pos : Chs P t → List (CausalPos (t := t) comp))
 
 /-- The entries of message `i` of leaf `p` queried at the composite challenges `ch`: the
-non-oracle part and the leaves at the query positions. -/
+non-oracle part and the leaves at the query positions `pos ch`. -/
 def queries (p : t.Leaf) (i : (P p.label).MessageIdx) (ch : Chs P t) :
-    Finset (Idx I p i) :=
-  Finset.univ.filter fun o => (match o with
-    | .nonOracle => true
-    | .leaf τ l => decide ((⟨p, ⟨i, τ, l⟩⟩ : I.Pos) ∈ I.pos ch)) = true
+    Finset (Idx (t := t) comp p i) :=
+  Finset.univ.filter fun o =>
+    o.queried (fun τ l => decide ((⟨p, ⟨i, τ, l⟩⟩ : CausalPos (t := t) comp) ∈ pos ch)) = true
 
 theorem nonOracle_mem_queries (p : t.Leaf) (i : (P p.label).MessageIdx) (ch : Chs P t) :
-    .nonOracle ∈ queries I p i ch := by
-  simp [queries]
+    .nonOracle ∈ queries pos p i ch :=
+  Finset.mem_filter.2 ⟨Finset.mem_univ _, rfl⟩
 
-theorem leaf_mem_queries {ch : Chs P t} {q : I.Pos} (hq : q ∈ I.pos ch) :
-    .leaf q.pos.tree q.pos.leaf ∈ queries I q.leaf q.pos.msg ch := by
-  simpa [queries] using hq
+variable {pos} in
+/-- A leaf entry is queried exactly when its position is. -/
+theorem leaf_mem_queries_iff {p : t.Leaf} {i : (P p.label).MessageIdx} {ch : Chs P t}
+    {τ : Fin ((comp p.label).nTrees i)} {l : Fin ((comp p.label).nLeaves i τ)} :
+    Entry.leaf τ l ∈ queries pos p i ch ↔ (⟨p, ⟨i, τ, l⟩⟩ : CausalPos (t := t) comp) ∈ pos ch :=
+  ⟨fun h => of_decide_eq_true (Finset.mem_filter.1 h).2,
+    fun h => Finset.mem_filter.2 ⟨Finset.mem_univ _, decide_eq_true h⟩⟩
+
+variable {pos} in
+theorem leaf_mem_queries {ch : Chs P t} {q : CausalPos (t := t) comp} (hq : q ∈ pos ch) :
+    .leaf q.pos.tree q.pos.leaf ∈ queries pos q.leaf q.pos.msg ch :=
+  Finset.mem_filter.2 ⟨Finset.mem_univ _, decide_eq_true hq⟩
 
 end SPBCS.CausalIOPViews
 
@@ -173,10 +191,10 @@ end SPBCS.CausalIOPViews
 the table of its non-oracle part, queried at every challenge vector, and its leaves, queried at the
 query positions of the composite challenges. -/
 def IOP.SPIOP.views (I : SPIOP P t X) : CausalViews P t where
-  Idx := SPBCS.CausalIOPViews.Idx I
-  Ans := SPBCS.CausalIOPViews.Ans I
-  msg p i := ⟨SPBCS.CausalIOPViews.read I p i, SPBCS.CausalIOPViews.read_injective I p i,
-    SPBCS.CausalIOPViews.queries I p i⟩
+  Idx := SPBCS.CausalIOPViews.Idx I.comp
+  Ans := SPBCS.CausalIOPViews.Ans I.comp
+  msg p i := ⟨SPBCS.CausalIOPViews.read I.comp p i, SPBCS.CausalIOPViews.read_injective I.comp p i,
+    SPBCS.CausalIOPViews.queries I.pos p i⟩
 
 /-- **Two composite transcripts have the same view** when their challenges, their non-oracle
 parts and their leaves at the query positions agree. -/
@@ -199,8 +217,7 @@ theorem IOP.SPIOP.view_eq {I : SPIOP P t X} {f f' : FullTr P t}
     rcases o with _ | ⟨τ, l⟩
     · exact congrArg SPBCS.EntryValue.nonOracle (hn p i)
     · have hq : (⟨p, ⟨i, τ, l⟩⟩ : I.Pos) ∈ I.pos f.challenges := by
-        have ho' := Finset.mem_filter.1 ho
-        simpa using ho'.2
+        exact SPBCS.CausalIOPViews.leaf_mem_queries_iff.1 ho
       exact congrArg (SPBCS.EntryValue.leaf τ) (hl _ hq)
   · simp only [MessageView.see, ho, ite_false]
 

@@ -131,20 +131,29 @@ variable [∀ j (i : (P j).ChallengeIdx), Fintype ((P j).Challenge i)]
   [∀ j (i : (P j).ChallengeIdx), Nonempty ((P j).Challenge i)] {t : SPTerm ι} {Stmt Wit : Type}
   {R : Type} [Fintype R] [Nonempty R]
 
+/-- **The honest view at a challenge law** `μ`: challenges drawn from `μ`, with what the verifier
+sees of the run of `honest w ρ` at uniform prover coins `ρ`. `CausalViews.honestView` is this at
+the uniform law; the honest view of a composite with grinding is this at the search law
+(`CausalHVZKStmt.withGrinding`). Reducible, so that rewriting with the equation of `honestView`
+exposes the bind. -/
+@[reducible] noncomputable def CausalViews.honestViewAt (M : CausalViews P t) (μ : PMF (Chs P t))
+    (honest : Wit → R → CausalProver P t Stmt) (x : Stmt) (w : Wit) : PMF (CausalView M) :=
+  μ.bind fun ch => (PMF.uniformOfFintype R).map fun ρ => M.view ((honest w ρ).run x ch)
+
 /-- **The honest verifier's view** of a composite on `x` with the witness `w` (CY24 Definition
 23.1.7, p. 260): uniform challenges together with what the verifier sees of the run of
-`honest w ρ` at uniform prover coins `ρ`. -/
+`honest w ρ` at uniform prover coins `ρ` (`honestViewAt` at the uniform law). -/
 noncomputable def CausalViews.honestView (M : CausalViews P t)
     (honest : Wit → R → CausalProver P t Stmt) (x : Stmt) (w : Wit) : PMF (CausalView M) :=
-  (PMF.uniformOfFintype (Chs P t)).bind fun ch =>
-    (PMF.uniformOfFintype R).map fun ρ => M.view ((honest w ρ).run x ch)
+  M.honestViewAt (PMF.uniformOfFintype (Chs P t)) honest x w
 
 /-- The honest view as one uniform draw of the challenges and the coins. -/
 theorem CausalViews.honestView_eq_map (M : CausalViews P t)
     (honest : Wit → R → CausalProver P t Stmt) (x : Stmt) (w : Wit) :
     M.honestView honest x w = (PMF.uniformOfFintype (Chs P t × R)).map fun u =>
       M.view ((honest w u.2).run x u.1) := by
-  rw [CausalViews.honestView, PMF.uniformOfFintype_prod_eq_bind, PMF.map_bind]
+  rw [CausalViews.honestView, CausalViews.honestViewAt, PMF.uniformOfFintype_prod_eq_bind,
+    PMF.map_bind]
   congr 1
   funext ch
   rw [PMF.map_comp]
@@ -323,6 +332,45 @@ theorem CausalHVZK.of_offExceptions_coins {M : CausalViews P t} {rel : Set (Stmt
         rw [probUniform_equiv (Equiv.prodComm (Chs P t) Ω)]
         rfl
     _ ≤ δ x := ENNReal.toReal_le_of_le_ofReal (δ x).2 ((bad_le x w hw).trans (by simp))
+
+/-- **A map of views**: a map from the views `M₁` to the views `M₂` of the same composite,
+agreeing with `M₂` on every transcript. Zero knowledge at `M₁` carries to `M₂`
+(`CausalHVZKStmt.map`). -/
+structure CausalViews.Map (M₁ M₂ : CausalViews P t) where
+  /-- The view at `M₂` read off a view at `M₁`. -/
+  map : CausalView M₁ → CausalView M₂
+  /-- It agrees with `M₂` on every transcript. -/
+  map_view : ∀ tr, map (M₁.view tr) = M₂.view tr
+
+/-- **A simulator read through a map of views**: `S`'s view, mapped.
+
+Running time: one run of `S` and one run of `g.map` (polynomial by the map's own paragraph). This
+running time is argued here, not proved in Lean. -/
+def CausalJointSimulator.map {M₁ M₂ : CausalViews P t} {Pub : Type}
+    (S : CausalJointSimulator M₁ Pub) (g : M₁.Map M₂) : CausalJointSimulator M₂ Pub where
+  Coins := S.Coins
+  sim y c := g.map (S.sim y c)
+
+/-- **The honest view through a map of views** is the honest view at `M₁`, mapped. -/
+theorem CausalViews.Map.honestView_eq {M₁ M₂ : CausalViews P t} (g : M₁.Map M₂)
+    (honest : Wit → R → CausalProver P t Stmt) (x : Stmt) (w : Wit) :
+    M₂.honestView honest x w = (M₁.honestView honest x w).map g.map := by
+  rw [CausalViews.honestView_eq_map, CausalViews.honestView_eq_map, PMF.map_comp]
+  congr 1
+  funext u
+  exact (g.map_view _).symm
+
+/-- **Zero knowledge carries along a map of views**, with the same error. -/
+theorem CausalHVZKStmt.map {M₁ M₂ : CausalViews P t} {rel : Set (Stmt × Wit)}
+    {honest : Wit → R → CausalProver P t Stmt} {Pub : Type} {pub : Stmt → Pub}
+    {S : CausalJointSimulator M₁ Pub} {δ : Stmt → ℝ≥0} (g : M₁.Map M₂)
+    (h : CausalHVZKStmt M₁ rel honest pub S δ) :
+    CausalHVZKStmt M₂ rel honest pub (S.map g) δ := fun x w hw => by
+  have hS : (S.map g).law (pub x) = (S.law (pub x)).map g.map := by
+    rw [CausalJointSimulator.law, CausalJointSimulator.law, PMF.map_comp]
+    rfl
+  rw [g.honestView_eq, hS]
+  exact (PMF.tvDist_map_le _ _ _).trans (h x w hw)
 
 end HVZK
 

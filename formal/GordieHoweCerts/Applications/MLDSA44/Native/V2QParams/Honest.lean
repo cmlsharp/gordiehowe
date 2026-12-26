@@ -5,7 +5,7 @@ module
 
 public import GordieHoweCerts.Applications.MLDSA44.Honest.SampleInBall
 public import GordieHoweCerts.Applications.MLDSA44.Native.V2QParams.HonestWordFacts
-public import GordieHoweCerts.Applications.MLDSA44.Native.V2QParams.Frontend.Redraw
+public import GordieHoweCerts.Applications.MLDSA44.Native.V2QParams.Frontend.Shape
 
 @[expose] public section
 
@@ -13,9 +13,8 @@ public import GordieHoweCerts.Applications.MLDSA44.Native.V2QParams.Frontend.Red
 # GordieHowe: the honest facts of domain `H` of `MLDSA44.Native.V2QParams`
 
 The program facts of domain `H`'s honest values at the native ML-DSA-44 program at the V2
-parameters, from its generated names and checked facts: the honest hash's (`MldsaHHonest`),
-SampleInBall's honest cells (`MldsaHSelHonest`) and the second draw's bodies (`MldsaHCopies`, by
-`MldsaHSecondDraw.toCopies`).
+parameters, from its generated names and checked facts: the honest hash's (`MldsaHHonest`)
+and SampleInBall's honest cells (`MldsaHSelHonest`).
 -/
 
 namespace GordieHowe.MLDSA44.Native.V2QParams
@@ -42,8 +41,5 @@ instance : MldsaHSelHonest program where
   hWordCells_eq := Names.hWordCells_eq
   hBitCells_eq := Names.hBitCells_eq
   memCells_eq := Names.memCells_eq
-
-/-- The native program at the quantum-sized V2 parameters has the second draw's bodies. -/
-instance : MldsaHCopies program := MldsaHSecondDraw.toCopies Names.secondDrawPreds_eq
 
 end GordieHowe.MLDSA44.Native.V2QParams

@@ -1,6 +1,7 @@
 // Copyright 2026 Chad Sharp and Paul Grubbs
 // SPDX-License-Identifier: Apache-2.0
 #include "algebra/fp_native_wide.h"
+#include "algebra/mul_batch.h"
 #include "algebra/reed_solomon_extension_n.h"
 #include "gtest/gtest.h"
 #include "zk/zk_extension_packed.h"
@@ -116,6 +117,74 @@ template <class F> void boundaries(const typename F::BaseField &base) {
   ASSERT_TRUE(f.of_bytes_field(zero.data()));
   EXPECT_EQ(*f.of_bytes_field(zero.data()), f.zero());
 }
+// The batch hooks (algebra/mul_batch.h; lanes where the field batches)
+// against the schoolbook product: a[i] *= y[i] (also with a == y),
+// a[i] *= y, at lengths around the batch width, leaving entries past N
+// alone; and acc += sum x[i] y[i] past several flushes of the lazy sum,
+// from a nonzero Accum. Coefficients random or all m - 1.
+template <class F> void exercise_batches(const typename F::BaseField &base) {
+  using Elt = typename F::Elt;
+  F f(base);
+  std::mt19937_64 rng(23);
+  const auto sample = [&](bool top) {
+    Elt a{};
+    for (size_t i = 0; i < F::kDegree; ++i)
+      a.e[i] = base.reduce(top ? F::BaseField::m_ - 1 : rng());
+    return a;
+  };
+  for (bool top : {false, true}) {
+    for (size_t n : {0, 1, 7, 8, 9, 15, 16, 17, 64, 333}) {
+      std::vector<Elt> a(n + 3), y(n + 3);
+      for (auto &x : a) x = sample(top);
+      for (auto &x : y) x = sample(top);
+      const Elt c = sample(top);
+      auto prod = a, scaled = a, square = a;
+      mul_batch(f, prod.data(), y.data(), n);
+      scale_batch(f, scaled.data(), c, n);
+      mul_batch(f, square.data(), square.data(), n);
+      for (size_t i = 0; i < n + 3; ++i) {
+        EXPECT_EQ(prod[i], i < n ? f.mulf_schoolbook(a[i], y[i]) : a[i]);
+        EXPECT_EQ(scaled[i], i < n ? f.mulf_schoolbook(a[i], c) : a[i]);
+        EXPECT_EQ(square[i], i < n ? f.mulf_schoolbook(a[i], a[i]) : a[i]);
+      }
+    }
+    const size_t n = 3 * F::kAccumTerms + 13;
+    std::vector<Elt> x(n), y(n);
+    for (auto &e : x) e = sample(top);
+    for (auto &e : y) e = sample(top);
+    typename F::Accum acc{};
+    Elt want = f.zero();
+    for (size_t i = 0; i < 5; ++i) {
+      f.mac(acc, x[i], y[i]);
+      f.add(want, f.mulf_schoolbook(x[i], y[i]));
+    }
+    mac_batch(f, acc, x.data() + 5, y.data() + 5, n - 5);
+    for (size_t i = 5; i < n; ++i) f.add(want, f.mulf_schoolbook(x[i], y[i]));
+    EXPECT_EQ(f.reduce(acc), want);
+    // A batch that ends at the lazy sum's bound, then one product at a
+    // time past the next.
+    typename F::Accum acc2{};
+    Elt want2 = f.zero();
+    mac_batch(f, acc2, x.data(), y.data(), F::kAccumTerms);
+    for (size_t i = 0; i < n; ++i) {
+      if (i >= F::kAccumTerms) f.mac(acc2, x[i], y[i]);
+      f.add(want2, f.mulf_schoolbook(x[i], y[i]));
+    }
+    EXPECT_EQ(f.reduce(acc2), want2);
+  }
+}
+
+TEST(NativeWide, BatchesMatchSchoolbook) {
+  Fp14 b(12289);
+  Fp24 c(8380417);
+  exercise_batches<MlDsaField11>(c);
+  exercise_batches<MlDsaField12>(c);
+  exercise_batches<FalconField18>(b);
+  exercise_batches<FalconField19>(b);
+  exercise_batches<FalconField20>(b);
+  exercise_batches<FalconField24>(b);
+}
+
 TEST(NativeWide, Boundaries) {
   Fp14 b(12289);
   Fp24 c(8380417);

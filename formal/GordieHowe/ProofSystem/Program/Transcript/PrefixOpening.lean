@@ -70,6 +70,11 @@ theorem transcriptLaws : (S.toTranscript rows).Laws where
       (Load.le_max_left _ _))
     (le_trans (b := ⟨S.t, Rejection.byteLen N⟩) (Load.Le.mk (by simp) le_rfl)
       (Load.le_max_right _ _))
+  readers_last r g i hi := by
+    obtain ⟨⟨v, hv⟩, hd⟩ := i
+    change v + 1 = 3 at hi
+    obtain rfl : v = 2 := by omega
+    cases S <;> exact Load.Le.mk (Nat.mul_one _).le le_rfl
   commitReaders_allLoads r := S.commitReaders_allLoads rows r
   maxGrant_readers hr g := (S.maxGrant_readers rows hr g).trans (Nat.max_zero g).symm
   maxGrant_commitReaders hr := (S.commitReaders_ungranted rows hr).maxGrant_eq

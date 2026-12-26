@@ -66,18 +66,6 @@ std::string ring_root() {
 std::string commit() { return env_or("GH_V2_EXPORT_COMMIT", "test"); }
 std::string run_id() { return env_or("GH_V2_EXPORT_RUN", "test"); }
 
-// The names in PROGRAM of a redraw's second copy (`#2`): its predicates',
-// values' and challenges'.
-std::vector<std::string> second_copies(const ir::Program &program) {
-  std::vector<std::string> found;
-  auto look = [&](const std::string &name) {
-    if (name.find("#2") != std::string::npos) found.push_back(name);
-  };
-  for (const auto &q : program.predicates) look(q.name);
-  for (const auto &c : program.challenges) look(c.name);
-  return found;
-}
-
 // The modules of a full export at the Lean name LEAN_NAME below ROOT.
 void expect_full_export(const std::string &root, const std::string &config,
                         const std::string &profile, const std::string &lean_name) {
@@ -90,11 +78,10 @@ void expect_full_export(const std::string &root, const std::string &config,
 }
 
 // Both ML-DSA-44 rings at P, with the sources' expected Lean names (empty:
-// the single-signature export's) and whether the native ring redraws
-// SampleInBall's deltas (NATIVE_REDRAWS).
+// the single-signature export's).
 template <class P>
 void mldsa_rings(const std::string &native, const std::string &carrier_native,
-                 const std::string &carrier_emulated, bool native_redraws) {
+                 const std::string &carrier_emulated) {
   using mldsa::export_rings;
   const std::string root = ring_root<P>();
   fs::create_directories(root);
@@ -109,25 +96,6 @@ void mldsa_rings(const std::string &native, const std::string &carrier_native,
   EXPECT_NE(x.plans[1].find("MLDSA44/Ring/Carrier/" + std::string(P::kLeanParamSet) +
                             "/Plan.lean"),
             std::string::npos);
-  // Every source is at its ring's policy: its second copies (`#2`) are
-  // the ring's own, so an embedding holds a `#2` predicate only where the
-  // ring redraws it too (the native ring at V2), and a ring-owned source
-  // has none.
-  ASSERT_EQ(x.rings.size(), 2u);
-  auto within = [](const ir::Program &source, const ir::Program &ring) {
-    const std::vector<std::string> r = second_copies(ring);
-    for (const std::string &name : second_copies(source))
-      EXPECT_NE(std::find(r.begin(), r.end(), name), r.end()) << name;
-  };
-  within(x.native.program, x.rings[0]);
-  within(x.carrier_native.program, x.rings[1]);
-  within(x.carrier_emulated.program, x.rings[1]);
-  for (const mldsa::RingSource *s : {&x.native, &x.carrier_native, &x.carrier_emulated})
-    if (!s->lean_name.empty()) {
-      EXPECT_TRUE(s->program.redraws.empty()) << s->lean_name;
-      EXPECT_EQ(second_copies(s->program), std::vector<std::string>{}) << s->lean_name;
-    }
-  EXPECT_EQ(second_copies(x.rings[1]), std::vector<std::string>{});
   EXPECT_EQ(x.native.lean_name, native);
   EXPECT_EQ(x.carrier_native.lean_name, carrier_native);
   EXPECT_EQ(x.carrier_emulated.lean_name, carrier_emulated);
@@ -146,12 +114,8 @@ void mldsa_rings(const std::string &native, const std::string &carrier_native,
   for (const auto &plan : x.plans)
     EXPECT_TRUE(fs::exists(fs::path(plan).parent_path() / "Choices.lean")) << plan;
   // Each ring's names (mldsa_ring_names): the rows' vectors and matrix, the
-  // embeddings' challenges' images, and the carrier's own fields. A ring that
-  // redraws SampleInBall's deltas (the native ring at V2) takes the second
-  // draw's extension, MldsaRingNSecondDrawNames, with the check leaf Redraws
-  // in both check trees and the redraws' facts.
-  EXPECT_EQ(!x.rings[0].redraws.empty(), native_redraws);
-  EXPECT_TRUE(x.rings[1].redraws.empty());
+  // embeddings' challenges' images, and the carrier's own fields.
+  ASSERT_EQ(x.rings.size(), 2u);
   auto read = [](const fs::path &path) {
     std::ifstream in(path);
     return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
@@ -160,44 +124,18 @@ void mldsa_rings(const std::string &native, const std::string &carrier_native,
     const fs::path dir = fs::path(x.plans[i]).parent_path();
     const fs::path names = dir / "Names.lean";
     const std::string text = read(names);
-    const bool redraws = !x.rings[i].redraws.empty();
     std::vector<std::string> parts = {
-        std::string("instance names : GordieHowe.MLDSA44.Ring.MldsaRing") +
-            (i ? "C" : redraws ? "NSecondDraw" : "N") + "Names Program.program where\n",
+        std::string("instance names : GordieHowe.MLDSA44.Ring.MldsaRing") + (i ? "C" : "N") +
+            "Names Program.program where\n",
         "  rowA := Id.mat ![![", "  nativeChallenges := ⟨⟨",
         "@[shape_reads] theorem rowW_val : names.rowW = Id.vec !["};
     if (i == 1)
       parts.insert(parts.end(), {"  emulatedChallenges := ⟨⟨", "  rowQuot := Id.vec ![",
                                  "@[shape_reads] theorem signatureRelationQBase_val"});
-    if (redraws)
-      parts.insert(parts.end(), {"  sampleSelectDelta := ⟨", "  sampleMemDeltaCopy := ⟨"});
     for (const std::string &part : parts)
       EXPECT_NE(text.find(part), std::string::npos) << names << ": " << part;
-    if (!redraws) EXPECT_EQ(text.find("sampleSelectDelta"), std::string::npos) << names;
+    EXPECT_EQ(text.find("sampleSelectDelta"), std::string::npos) << names;
     EXPECT_TRUE(fs::exists(dir / "PredicateRoles.lean")) << names;
-    // The redraws' check leaf and facts.
-    std::string rel = dir.string().substr(root.size() + 1);
-    const std::string certs = "GordieHoweCerts/Generated/";
-    ASSERT_EQ(rel.rfind(certs, 0), 0u) << rel;
-    rel = rel.substr(certs.size());
-    for (const char *tree : {"Kernel", "Native"}) {
-      const fs::path leaf =
-          fs::path(root) / "Check" / tree / "GordieHoweCheck" / rel / "Redraws.lean";
-      EXPECT_EQ(fs::exists(leaf), redraws) << leaf;
-      if (redraws)
-        EXPECT_NE(read(leaf).find("theorem redrawsOk :\n    (Program.program.redraws == ["),
-                  std::string::npos)
-            << leaf;
-    }
-    const std::string facts = read(dir / "NameFacts.lean");
-    EXPECT_EQ(facts.find("theorem redraws_eq : Program.program.redraws = [") !=
-                  std::string::npos,
-              redraws)
-        << dir;
-    if (redraws)
-      for (const char *f : {"theorem redrawOf_sampleSelectDelta :",
-                            "theorem redrawOf_sampleMemDelta :"})
-        EXPECT_NE(facts.find(f), std::string::npos) << dir << ": " << f;
   }
   // A source the ring shares is the single-signature export, written here
   // too so that the root holds every module its rings import.
@@ -209,18 +147,14 @@ void mldsa_rings(const std::string &native, const std::string &carrier_native,
 
 TEST(RingV2Export, MLDSA44V2) {
   // At V2 the native ring's rounds are the native proof's; the carrier
-  // takes the set's. The native ring redraws SampleInBall's deltas.
+  // takes the set's.
   mldsa_rings<param_sets::V2Params>("", "MLDSA44.Ring.Carrier.V2Params.NativeSource",
-                                    "MLDSA44.Ring.Carrier.V2Params.EmulatedSource", true);
+                                    "MLDSA44.Ring.Carrier.V2Params.EmulatedSource");
 }
 TEST(RingV2Export, MLDSA44V2Q) {
-  // At V2Q the native proof redraws H's sampler (h2c.sample.mem#2); neither
-  // ring does.
   mldsa_rings<param_sets::V2QParams>("MLDSA44.Ring.Native.V2QParams.NativeSource",
                                      "MLDSA44.Ring.Carrier.V2QParams.NativeSource",
-                                     "MLDSA44.Ring.Carrier.V2QParams.EmulatedSource", false);
-  EXPECT_NE(second_copies(mldsa::support::export_program<param_sets::V2QParams>()),
-            std::vector<std::string>{});
+                                     "MLDSA44.Ring.Carrier.V2QParams.EmulatedSource");
 }
 
 template <class P>

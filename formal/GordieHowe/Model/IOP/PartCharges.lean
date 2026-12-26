@@ -150,6 +150,10 @@ theorem bounds_verifier (M : Type) (c : ℝ≥0) :
     (diag [c]).Bounds (fun _ : (one .V_to_P M).ChallengeIdx => c) :=
   bounds_const ((verifierIndex M).trans (Equiv.ofUnique Unit (Fin 1))) c
 
+/-- One verifier move has one challenge. -/
+instance subsingleton_verifier (M : Type) : Subsingleton (one .V_to_P M).ChallengeIdx :=
+  (verifierIndex M).subsingleton
+
 /-- **Errors on a protocol with no challenge** are within no charge. -/
 theorem bounds_none {ι : Type} [Fintype ι] [IsEmpty ι] (e : ι → ℝ≥0) : (diag []).Bounds e where
   max_le j := isEmptyElim j
@@ -171,6 +175,94 @@ theorem Bounds.append {n₁ n₂ : ℕ} {P₁ : ProtocolSpec n₁} {P₂ : Proto
     change _ ≤ (c₁.sumList ++ c₂.sumList).sum
     rw [List.sum_append]
     exact add_le_add h₁.sum_le h₂.sum_le
+
+/-- **Smaller errors are within the same charges.** -/
+theorem Bounds.of_le {c : PartCharges ℝ≥0} {ι : Type} [Fintype ι] {e e' : ι → ℝ≥0}
+    (h : c.Bounds e) (hle : ∀ j, e' j ≤ e j) : c.Bounds e' where
+  max_le j := (h.max_le j).imp fun _ ⟨hy, hj⟩ => ⟨hy, (hle j).trans hj⟩
+  sum_le := (Finset.sum_le_sum fun j _ => hle j).trans h.sum_le
+
+/-! ### Charges with one challenge apart -/
+
+/-- **A part's errors within its charges with the challenge `ℓ` apart**: the errors at the other
+challenges within the charges `c` (each at most one of `maxList`, their sum at most the sum of
+`sumList`), and the error at `ℓ` at most `x`. The challenge `ℓ` is the one whose error grinding
+scales: the column point's query, which the C++ charges the column error divided by `2^w`
+(`lib/gordiehowe/domain.h:758-763`; `BoundsAt.ground`). -/
+structure BoundsAt (c : PartCharges ℝ≥0) {ι : Type} [Fintype ι] [DecidableEq ι] (ℓ : ι)
+    (x : ℝ≥0) (e : ι → ℝ≥0) : Prop where
+  /-- Each error off `ℓ` is at most one of the charges for the largest error. -/
+  max_le : ∀ j, j ≠ ℓ → ∃ y ∈ c.maxList, e j ≤ y
+  /-- The errors off `ℓ` sum to at most the sum of the charges for the summed errors. -/
+  sum_le : ∑ j ∈ Finset.univ.erase ℓ, e j ≤ c.sumList.sum
+  /-- The error at `ℓ` is at most `x`. -/
+  le_at : e ℓ ≤ x
+
+/-- **A part with one challenge** has its error at it apart, with no other charge. -/
+theorem boundsAt_subsingleton {ι : Type} [Fintype ι] [DecidableEq ι] [Subsingleton ι] (ℓ : ι)
+    {x : ℝ≥0} {e : ι → ℝ≥0} (h : e ℓ ≤ x) : (diag []).BoundsAt ℓ x e where
+  max_le j hj := absurd (Subsingleton.elim j ℓ) hj
+  sum_le := by
+    rw [Finset.eq_empty_of_forall_notMem fun j hj =>
+      (Finset.mem_erase.1 hj).1 (Subsingleton.elim j ℓ)]
+    simp
+  le_at := h
+
+/-- **A part after another keeps its challenge apart**: the first part's errors within its charges
+`c₁`, the second's within `c₂` with `ℓ` apart, the appended errors within the concatenated charges
+with `ℓ` (in the second part) apart. -/
+theorem BoundsAt.append_left {n₁ n₂ : ℕ} {P₁ : ProtocolSpec n₁} {P₂ : ProtocolSpec n₂}
+    {e₁ : P₁.ChallengeIdx → ℝ≥0} {e₂ : P₂.ChallengeIdx → ℝ≥0} {c₁ c₂ : PartCharges ℝ≥0}
+    {ℓ : P₂.ChallengeIdx} {x : ℝ≥0} (h₁ : c₁.Bounds e₁) (h₂ : c₂.BoundsAt ℓ x e₂) :
+    (c₁.append c₂).BoundsAt (ChallengeIdx.inr ℓ) x (appendError e₁ e₂) where
+  max_le i hi := by
+    rcases h : challengeIdxEquiv i with j | j
+    · obtain rfl : i = ChallengeIdx.inl j :=
+        challengeIdxEquiv.injective (h.trans (challengeIdxEquiv_inl j).symm)
+      obtain ⟨y, hy, hj⟩ := h₁.max_le j
+      exact ⟨y, List.mem_append_left _ hy, (appendError_inl e₁ e₂ j).trans_le hj⟩
+    · obtain rfl : i = ChallengeIdx.inr j :=
+        challengeIdxEquiv.injective (h.trans (challengeIdxEquiv_inr j).symm)
+      obtain ⟨y, hy, hj⟩ := h₂.max_le j fun e => hi (e ▸ rfl)
+      exact ⟨y, List.mem_append_right _ hy, (appendError_inr e₁ e₂ j).trans_le hj⟩
+  sum_le := by
+    have h := sum_appendError e₁ e₂
+    rw [← Finset.sum_erase_add Finset.univ (appendError e₁ e₂)
+      (Finset.mem_univ (ChallengeIdx.inr ℓ)), appendError_inr,
+      ← Finset.sum_erase_add Finset.univ e₂ (Finset.mem_univ ℓ), ← add_assoc] at h
+    rw [add_right_cancel h]
+    change _ ≤ (c₁.sumList ++ c₂.sumList).sum
+    rw [List.sum_append]
+    exact add_le_add h₁.sum_le h₂.sum_le
+  le_at := (appendError_inr e₁ e₂ ℓ).trans_le h₂.le_at
+
+/-- **Grinding at the challenge apart**: errors `e'` at most `e` off `ℓ` and at most `x · p` at
+`ℓ` (`p` the pass probability of the grind there) are within the charges `c` and `x · p`. -/
+theorem BoundsAt.ground {c : PartCharges ℝ≥0} {ι : Type} [Fintype ι] [DecidableEq ι] {ℓ : ι}
+    {x p : ℝ≥0} {e e' : ι → ℝ≥0} (h : c.BoundsAt ℓ x e) (hle : ∀ j, j ≠ ℓ → e' j ≤ e j)
+    (hℓ : e' ℓ ≤ x * p) : (c.append (diag [x * p])).Bounds e' where
+  max_le j := by
+    by_cases hj : j = ℓ
+    · subst hj
+      exact ⟨x * p, List.mem_append_right _ (List.mem_singleton_self _), hℓ⟩
+    · obtain ⟨y, hy, hjy⟩ := h.max_le j hj
+      exact ⟨y, List.mem_append_left _ hy, (hle j hj).trans hjy⟩
+  sum_le := by
+    rw [← Finset.sum_erase_add Finset.univ e' (Finset.mem_univ ℓ)]
+    change _ ≤ (c.sumList ++ [x * p]).sum
+    rw [List.sum_append, List.sum_singleton]
+    exact add_le_add ((Finset.sum_le_sum fun j hj => hle j (Finset.ne_of_mem_erase hj)).trans
+      h.sum_le) hℓ
+
+/-- **Equal lists, equal charges with a challenge apart.** -/
+theorem BoundsAt.of_eq {L L' : List ℝ≥0} (h : L = L') {ι : Type} [Fintype ι] [DecidableEq ι]
+    {ℓ : ι} {x : ℝ≥0} {e : ι → ℝ≥0} (hb : (diag L).BoundsAt ℓ x e) : (diag L').BoundsAt ℓ x e :=
+  h ▸ hb
+
+/-- **Without grinding the challenge apart is charged `x`** (`BoundsAt.ground` at `p = 1`). -/
+theorem BoundsAt.bounds {c : PartCharges ℝ≥0} {ι : Type} [Fintype ι] [DecidableEq ι] {ℓ : ι}
+    {x : ℝ≥0} {e : ι → ℝ≥0} (h : c.BoundsAt ℓ x e) : (c.append (diag [x])).Bounds e := by
+  simpa using h.ground (p := 1) (fun _ _ => le_rfl) (by simpa using h.le_at)
 
 /-- **Diagonal charges in sequence** are the diagonal charges of the concatenated lists. -/
 @[simp] theorem diag_append_diag (L₁ L₂ : List α) : (diag L₁).append (diag L₂) = diag (L₁ ++ L₂) :=

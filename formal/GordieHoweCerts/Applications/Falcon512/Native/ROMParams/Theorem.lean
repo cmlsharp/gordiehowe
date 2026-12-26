@@ -82,7 +82,7 @@ noncomputable def source : Configuration.SourceFront certified VarWitness
   proj := proj
   eps := (selectEps (program := program) (FH := RealizedProgram.gf128))
   sound := .of_rbr source_rbr_knowledge_soundness (program.roundError_final interp _)
-  eps_le := Configuration.SourceFront.eps_le_of_frac certified rfl sampleEps_le
+  eps_le := Configuration.SourceFront.eps_le_of_frac certified sampleEps_le
   oneNodes := oneNodes (FH := RealizedProgram.gf128) (FA := RealizedProgram.fq9)
 
 instantiate_config GordieHowe.Falcon512.Native.ROMParams

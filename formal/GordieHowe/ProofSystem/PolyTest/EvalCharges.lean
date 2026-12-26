@@ -55,7 +55,7 @@ variable {K : Type} [Field K] [Fintype K] [DecidableEq K] {E : Subfield K} [Deci
 charges**, the column error `((a − 1)_t + [np ≠ 0] (k − 1 + s)_t) / (N)_t` at the numbers. -/
 theorem bounds_error_setup :
     (proofCharges K (FirstChallenge K L.n.first) L.n.nu
-      (columnErrorOf L.n.N L.n.k L.n.s L.n.a L.n.t np)).Bounds
+      (columnErrorOf L.n.N L.n.k L.n.s L.n.a L.n.t 0 np)).Bounds
       (L.setup np nw Full products Lin).error :=
   L.n.shape_N ▸ Setup.bounds_error (L.setup np nw Full products Lin)
 

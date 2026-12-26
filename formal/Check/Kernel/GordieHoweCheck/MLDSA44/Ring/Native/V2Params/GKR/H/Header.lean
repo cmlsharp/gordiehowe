@@ -13,7 +13,7 @@ import all GordieHoweCerts.Generated.MLDSA44.Ring.Native.V2Params.Program
 
 namespace GordieHowe.Generated.MLDSA44.Ring.Native.V2Params.GKR.H
 
-check_header_leaves cert ar 0 97
+check_header_leaves cert ar 0 91
 
 compose_header cert ar
 

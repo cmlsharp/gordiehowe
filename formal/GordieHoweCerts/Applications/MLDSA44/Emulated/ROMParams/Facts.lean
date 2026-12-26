@@ -55,10 +55,6 @@ instance : MLDSA44.MldsaHHonest (Emulated.MldsaEmbed.nat Pg) :=
 instance : MLDSA44.MldsaHSelHonest (Emulated.MldsaEmbed.nat Pg) :=
   inferInstanceAs (MLDSA44.MldsaHSelHonest Generated.MLDSA44.Native.ROMParams.Program.program)
 
-/-- The native program's second-draw bodies (none) at the emulated program's native program. -/
-instance : MLDSA44.MldsaHCopies (Emulated.MldsaEmbed.nat Pg) :=
-  inferInstanceAs (MLDSA44.MldsaHCopies Generated.MLDSA44.Native.ROMParams.Program.program)
-
 /-! ## The program's instance of the honest strategy's class -/
 
 /-- A value read in the field it was cast to and back is itself. -/
@@ -219,7 +215,7 @@ noncomputable instance honest :
         (Emulated.MldsaENames.heldPreds Pg).hi
     · left
       obtain ⟨p, hp, rfl⟩ := List.mem_map.1 (htgt ▸ RealizedProgram.IdRange.mem_toList.2 h)
-      exact ⟨p, hp, rfl, Or.inl (hheld p hp)⟩
+      exact ⟨p, hp, rfl, hheld p hp⟩
     · right
       have hm : q ∈ List.range (Emulated.MldsaENames.heldPreds Pg).lo ++
           [(Emulated.MldsaENamesV1.mac Pg),
@@ -262,7 +258,5 @@ noncomputable instance honest :
     cases hr
     exact ⟨rfl, rfl, rfl, rfl⟩
   cell_classes := cell_classes
-  secondDrawCorr _ _ h := by
-    simp [show (Emulated.MldsaEmbed.natNames (program := Pg)).secondDrawPreds = [] from rfl] at h
 
 end GordieHowe.MLDSA44.Emulated.ROMParams

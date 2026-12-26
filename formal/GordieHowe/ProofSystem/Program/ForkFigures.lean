@@ -294,132 +294,118 @@ theorem probUniform_phase_event_le (ev : ℕ → ir.Env I → Prop) (huse : Chal
     simp only [Env.setChal, envOf, hrd v (show Round.late (ir.value w).phase ≠ .chal j from
       fun e => Round.noConfusion e)]
 
-variable (ir I) in
-/-- **The generated bound of the source error at `j`**: the generated fraction `src j`, and at a
-challenge with a redraw its numerator over `|K| − U` squared (the term of `doubledSq`), `K` the
-challenge's field and `U` the largest number of values the doubled challenges of its phase and
-field avoid (`FigCheck.doubledU`). At a program with no doubled source challenge
-(`NoDoubledSource`) every source challenge's bound is its generated fraction
-(`sourceBound_of_none`). -/
-noncomputable def sourceBound (src : ℕ → ℕ × ℕ) (j : ℕ) : ℝ≥0 :=
-  match ir.redrawOf j with
-  | none => ((src j).1 : ℝ≥0) / (src j).2
-  | some _ => (((src j).1 : ℝ≥0) / (Fintype.card (I (ir.chalField j)).K -
-      FigCheck.doubledU ir ((ir.challenge j).phase - 1) (ir.chalField j) : ℕ)) ^ 2
-
-/-- **Without a redraw, the source bound is the generated fraction.** -/
-theorem sourceBound_of_none {src : ℕ → ℕ × ℕ} {j : ℕ} (h : ir.redrawOf j = none) :
-    ir.sourceBound I src j = ((src j).1 : ℝ≥0) / (src j).2 := by
-  rw [sourceBound, h]
+/-- **The generated bound of the source error at `j`**: the generated fraction `src j`. -/
+noncomputable def sourceBound (src : ℕ → ℕ × ℕ) (j : ℕ) : ℝ≥0 := ((src j).1 : ℝ≥0) / (src j).2
 
 /-- **A zero numerator gives a zero source bound.** -/
 theorem sourceBound_of_zero {src : ℕ → ℕ × ℕ} {j : ℕ} (h : (src j).1 = 0) :
-    ir.sourceBound I src j = 0 := by
-  unfold sourceBound
-  split <;> simp [h]
+    sourceBound src j = 0 := by
+  simp [sourceBound, h]
 
 variable (ir) in
-/-- **The terms of phase `k + 1`'s figure as fractions** (`phaseFigure`): per challenge drawn once,
-the source error `src j` of a source challenge and the realization's `Σ n / (c − tmax)` on
-`c = cf f` field elements; no term for a doubled challenge or a redraw; per field `f` with a
-doubled challenge in the phase, one unit `1 / cf f`. -/
+/-- **The terms of phase `k + 1`'s error as fractions** (`phaseError`): per challenge, the source
+error `src j` of a source challenge and the realization's `Σ n / (c − tmax)` on `c = cf f` field
+elements. -/
+def basePhaseTerms (cf : ℕ → ℕ) (src : ℕ → ℕ × ℕ) (k : Fin ir.phases) : List (ℕ × ℕ) :=
+  (ir.chalList k).flatMap fun j =>
+    (if ir.IsSourceChal j.1 then [src j.1] else []) ++
+      [(((ir.realErrorTerms j.1).map Prod.fst).sum, cf (ir.chalField j.1) - ir.tmaxOf j.1)]
+
+variable (ir) in
+/-- **The terms of phase `k + 1`'s figure**: `basePhaseTerms` divided by `2^w` for the phase's grind
+bits `w` (`phaseBits`; the C++ charges a ground phase's error over `2^w`,
+`lib/gordiehowe/system.h:2508-2519`). -/
 def phaseTerms (cf : ℕ → ℕ) (src : ℕ → ℕ × ℕ) (k : Fin ir.phases) : List (ℕ × ℕ) :=
-  ((ir.chalList k).flatMap fun j =>
-    if FigCheck.inRedrawPairN ir j.1 = true then [] else
-      (if ir.IsSourceChal j.1 then [src j.1] else []) ++
-        [(((ir.realErrorTerms j.1).map Prod.fst).sum, cf (ir.chalField j.1) - ir.tmaxOf j.1)]) ++
-    (FigCheck.doubledFields ir k).map fun f => (1, cf f)
+  (ir.basePhaseTerms cf src k).map fun p => (p.1, p.2 * 2 ^ ir.phaseBits k)
 
 variable (ir) in
-/-- **Every phase's figure within `num / 2^e`, as numbers** (decidable): the redraws' check
-(`FigCheck.doubledOkB`, the units' precondition), a redraw that is a source challenge has the
-source error `0` (`FigCheck.redrawSourcesB`), and per phase the terms' denominators are positive
-and their sum (`fracSum`) is within the dyadic. -/
+/-- **Every phase's error within `num / 2^e`, as numbers** (decidable): per phase the terms'
+denominators are positive and their sum (`fracSum`) is within the dyadic; and the ground phases
+are well formed. -/
 structure PhaseErrorsOk (cf : ℕ → ℕ) (src : ℕ → ℕ × ℕ) (num e : ℕ) : Prop where
-  /-- The redraws' check: the doubled challenges of a field and phase fit one unit. -/
-  doubled : FigCheck.doubledOkB ir cf src = true
-  /-- A redraw that is a source challenge has the source error `0`. -/
-  redrawSources : FigCheck.redrawSourcesB ir src = true
   /-- Every phase's terms have positive denominators and sum to at most `num / 2^e`. -/
   phases : ∀ k, (∀ p ∈ ir.phaseTerms cf src k, 0 < p.2) ∧
     (fracSum (ir.phaseTerms cf src k)).1 * 2 ^ e ≤ num * (fracSum (ir.phaseTerms cf src k)).2
+  /-- The ground phases are well formed (`GrindsOk`). -/
+  grinds : ir.GrindsOk
 
 variable (ir) in
-/-- **`PhaseErrorsOk` as one conjunction**, for its decision. -/
+/-- **`PhaseErrorsOk` as one statement**, for its decision. -/
 theorem phaseErrorsOk_iff (cf : ℕ → ℕ) (src : ℕ → ℕ × ℕ) (num e : ℕ) :
     ir.PhaseErrorsOk cf src num e ↔
-      FigCheck.doubledOkB ir cf src = true ∧ FigCheck.redrawSourcesB ir src = true ∧
-        ∀ k, (∀ p ∈ ir.phaseTerms cf src k, 0 < p.2) ∧
-          (fracSum (ir.phaseTerms cf src k)).1 * 2 ^ e ≤
-            num * (fracSum (ir.phaseTerms cf src k)).2 :=
-  ⟨fun h => ⟨h.doubled, h.redrawSources, h.phases⟩, fun ⟨h1, h2, h3⟩ => ⟨h1, h2, h3⟩⟩
+      (∀ k, (∀ p ∈ ir.phaseTerms cf src k, 0 < p.2) ∧
+        (fracSum (ir.phaseTerms cf src k)).1 * 2 ^ e ≤
+          num * (fracSum (ir.phaseTerms cf src k)).2) ∧ ir.GrindsOk :=
+  ⟨fun h => ⟨h.phases, h.grinds⟩, fun h => ⟨h.1, h.2⟩⟩
 
 instance (cf : ℕ → ℕ) (src : ℕ → ℕ × ℕ) (num e : ℕ) :
     Decidable (ir.PhaseErrorsOk cf src num e) :=
   decidable_of_iff _ (phaseErrorsOk_iff ir cf src num e).symm
 
-/-- **Phase `k + 1`'s figure is at most `num / 2^e`** (`phaseFigure`): field `f` has `cf f`
-elements, every source challenge's error `ε₀ j` is at most its source bound (`sourceBound`), and
-the phase's terms have positive denominators and sum to at most `num / 2^e`. -/
-theorem phaseFigure_le_at (ε₀ : ℕ → ℝ≥0) {cf : ℕ → ℕ} {src : ℕ → ℕ × ℕ} {num e : ℕ}
+/-- **Phase `k + 1`'s error is at most its base terms' sum** (`basePhaseTerms`): field `f` has
+`cf f` elements and every source challenge's error `ε₀ j` is at most its source bound. -/
+theorem phaseError_le_basePhaseTerms (ε₀ : ℕ → ℝ≥0) {cf : ℕ → ℕ} {src : ℕ → ℕ × ℕ}
     (hcard : ∀ f, Fintype.card (I f).K = cf f)
-    (hsrc : ∀ j, ir.IsSourceChal j → ε₀ j ≤ ir.sourceBound I src j)
-    (k : Fin ir.phases) (hpos : ∀ p ∈ ir.phaseTerms cf src k, 0 < p.2)
-    (hle : (fracSum (ir.phaseTerms cf src k)).1 * 2 ^ e ≤
-      num * (fracSum (ir.phaseTerms cf src k)).2) :
-    ir.phaseFigure I (ir.roundError I ε₀) k ≤ (num : ℝ≥0) / 2 ^ e := by
-  obtain ⟨hden, hsum⟩ := fracSum_eq _ hpos
-  have hl : ir.phaseFigure I (ir.roundError I ε₀) k =
+    (hsrc : ∀ j, ir.IsSourceChal j → ε₀ j ≤ sourceBound src j) (k : Fin ir.phases) :
+    ir.phaseError I (ir.roundError I ε₀) k ≤
+      ((ir.basePhaseTerms cf src k).map fun p => (p.1 : ℝ≥0) / p.2).sum := by
+  have hl : ir.phaseError I (ir.roundError I ε₀) k =
       ((ir.chalList k).map fun j : ir.ChalAt k =>
-        if FigCheck.inRedrawPairN ir j.1 = true then 0
-        else ir.chalError I (ir.roundError I ε₀) j.1 + ir.realError I j.1).sum +
-        ir.doubledUnits I k := by
-    rw [phaseFigure, ← List.sum_toFinset _ (chalList_nodup k)]
-    refine congrArg (· + _) ?_
+        ir.chalError I (ir.roundError I ε₀) j.1 + ir.realError I j.1).sum := by
+    rw [phaseError, ← List.sum_toFinset _ (chalList_nodup k)]
     congr 1
     exact (Finset.eq_univ_of_forall fun j => List.mem_toFinset.2 (mem_chalList k j)).symm
   rw [hl]
-  refine le_trans ?_ (hsum.le.trans ?_)
-  · have key : ∀ (L : List (ir.ChalAt k)) (g : ir.ChalAt k → List (ℕ × ℕ)),
-        ((L.flatMap g).map fun p => (p.1 : ℝ≥0) / p.2).sum =
-          (L.map fun x => ((g x).map fun p => (p.1 : ℝ≥0) / p.2).sum).sum := by
-      intro L g
-      induction L with
-      | nil => rfl
-      | cons x L ih => rw [List.flatMap_cons, List.map_append, List.sum_append, ih]; rfl
-    rw [phaseTerms, List.map_append, List.sum_append, key]
-    refine add_le_add (List.sum_le_sum fun j _ => ?_) (le_of_eq ?_)
-    · split_ifs with hd hj
-      · simp
-      · have hn : ir.redrawOf j.1 = none := by
-          simp only [FigCheck.inRedrawPairN, Bool.or_eq_true, not_or, Bool.not_eq_true,
-            Option.isSome_eq_false_iff, Option.isNone_iff_eq_none] at hd
-          exact hd.1
-        rw [chalError_roundError, realError_eq hn, hcard, if_pos hj]
-        simp only [List.singleton_append, List.map_cons, List.map_nil, List.sum_cons,
-          List.sum_nil, add_zero]
-        exact add_le_add ((hsrc _ hj).trans_eq (sourceBound_of_none hn)) le_rfl
-      · have hn : ir.redrawOf j.1 = none := by
-          simp only [FigCheck.inRedrawPairN, Bool.or_eq_true, not_or, Bool.not_eq_true,
-            Option.isSome_eq_false_iff, Option.isNone_iff_eq_none] at hd
-          exact hd.1
-        rw [chalError_roundError, realError_eq hn, hcard, if_neg hj]
-        simp
-    · rw [doubledUnits, List.map_map]
-      refine congrArg List.sum (List.map_congr_left fun f _ => ?_)
-      simp only [Function.comp_apply, hcard, Nat.cast_one]
-  · rw [div_le_div_iff₀ (by exact_mod_cast hden) (by positivity)]
-    exact_mod_cast hle
+  have key : ∀ (L : List (ir.ChalAt k)) (g : ir.ChalAt k → List (ℕ × ℕ)),
+      ((L.flatMap g).map fun p => (p.1 : ℝ≥0) / p.2).sum =
+        (L.map fun x => ((g x).map fun p => (p.1 : ℝ≥0) / p.2).sum).sum := by
+    intro L g
+    induction L with
+    | nil => rfl
+    | cons x L ih => rw [List.flatMap_cons, List.map_append, List.sum_append, ih]; rfl
+  rw [basePhaseTerms, key]
+  refine List.sum_le_sum fun j _ => ?_
+  split_ifs with hj
+  · rw [chalError_roundError, realError_eq, hcard, if_pos hj]
+    simp only [List.singleton_append, List.map_cons, List.map_nil, List.sum_cons,
+      List.sum_nil, add_zero]
+    exact add_le_add (hsrc _ hj) le_rfl
+  · rw [chalError_roundError, realError_eq, hcard, if_neg hj]
+    simp
 
-/-- **Every phase's figure is at most `num / 2^e`** (`phaseFigure`): field `f` has `cf f`
+/-- **Phase `k + 1`'s error over `2^w` is at most `num / 2^e`** (`phaseError`, `w` the phase's
+grind bits `phaseBits`): field `f` has `cf f` elements, every source challenge's error `ε₀ j` is at
+most its source bound (`sourceBound`), and the phase's terms have positive denominators and sum to
+at most `num / 2^e`. -/
+theorem phaseError_le_at (ε₀ : ℕ → ℝ≥0) {cf : ℕ → ℕ} {src : ℕ → ℕ × ℕ} {num e : ℕ}
+    (hcard : ∀ f, Fintype.card (I f).K = cf f)
+    (hsrc : ∀ j, ir.IsSourceChal j → ε₀ j ≤ sourceBound src j)
+    (k : Fin ir.phases) (hpos : ∀ p ∈ ir.phaseTerms cf src k, 0 < p.2)
+    (hle : (fracSum (ir.phaseTerms cf src k)).1 * 2 ^ e ≤
+      num * (fracSum (ir.phaseTerms cf src k)).2) :
+    ir.phaseError I (ir.roundError I ε₀) k * (2 ^ ir.phaseBits k)⁻¹ ≤ (num : ℝ≥0) / 2 ^ e := by
+  obtain ⟨hden, hsum⟩ := fracSum_eq _ hpos
+  have hbase := phaseError_le_basePhaseTerms (src := src) ε₀ hcard hsrc k
+  have hmap : ((ir.basePhaseTerms cf src k).map fun p => (p.1 : ℝ≥0) / p.2).sum *
+      (2 ^ ir.phaseBits k)⁻¹ = ((ir.phaseTerms cf src k).map fun p => (p.1 : ℝ≥0) / p.2).sum := by
+    rw [phaseTerms, List.map_map, ← List.sum_map_mul_right]
+    congr 1
+    refine List.map_congr_left fun p _ => ?_
+    simp only [Function.comp_apply, Nat.cast_mul, Nat.cast_pow, Nat.cast_ofNat, div_eq_mul_inv,
+      mul_inv, mul_assoc]
+  refine (mul_le_mul_left hbase _).trans ?_
+  rw [hmap, hsum, div_le_div_iff₀ (by exact_mod_cast hden) (by positivity)]
+  exact_mod_cast hle
+
+/-- **Every phase's error is at most `num / 2^e`** (`phaseError`): field `f` has `cf f`
 elements, every source challenge's error `ε₀ j` is at most its source bound (`sourceBound`), and
 the phases' terms pass `PhaseErrorsOk`. -/
-theorem phaseFigure_le_of (ε₀ : ℕ → ℝ≥0) {cf : ℕ → ℕ} {src : ℕ → ℕ × ℕ} {num e : ℕ}
+theorem phaseError_le_of (ε₀ : ℕ → ℝ≥0) {cf : ℕ → ℕ} {src : ℕ → ℕ × ℕ} {num e : ℕ}
     (hcard : ∀ f, Fintype.card (I f).K = cf f)
-    (hsrc : ∀ j, ir.IsSourceChal j → ε₀ j ≤ ir.sourceBound I src j)
+    (hsrc : ∀ j, ir.IsSourceChal j → ε₀ j ≤ sourceBound src j)
     (h : ir.PhaseErrorsOk cf src num e) (k : Fin ir.phases) :
-    ir.phaseFigure I (ir.roundError I ε₀) k ≤ (num : ℝ≥0) / 2 ^ e :=
-  phaseFigure_le_at ε₀ hcard hsrc k (h.phases k).1 (h.phases k).2
+    ir.phaseError I (ir.roundError I ε₀) k * (2 ^ ir.phaseBits k)⁻¹ ≤ (num : ℝ≥0) / 2 ^ e :=
+  phaseError_le_at ε₀ hcard hsrc k (h.phases k).1 (h.phases k).2
 
 end PhaseErrors
 
@@ -708,7 +694,8 @@ theorem fieldForkTranscript_bounds (Nm : ForkNumbers R)
     {appReaders : SpecReaders (B.fieldIop R Lw f).app.spec}
     (hpre : ∀ x, (stmt.ser x).length ≤ 2 ^ 20) (hlabel : label.length ≤ 2 ^ 10)
     (hk : k ≤ 2 ^ 10) (hk0 : 0 < k) (hname : ∀ a, (name a).length ≤ 2 ^ 10)
-    (hok : Nm.BoundsOk) {mg : ℕ} (hmg : mg = fieldForkGrant R Nm.grants appReaders) :
+    (hok : Nm.BoundsOk) {mg : ℕ} (hmg : mg = fieldForkGrant R Nm.grants appReaders)
+    (hg : ir.GrindsOk) :
     (B.fieldForkTranscript R Lw f (Nm.fits B.enforce) label k stmt name appWrites
       appReaders mg).Bounds where
   pre_le := hpre
@@ -722,6 +709,7 @@ theorem fieldForkTranscript_bounds (Nm : ForkNumbers R)
   n_le := (B.fieldIop_rounds_le Lw f).trans hok.2.2.2.1
   maxGrant_le := (B.sup_fieldForkTranscript_maxGrant R Lw f (Nm.fits B.enforce)
     hok.2.2.2.2).trans hmg.symm.le
+  nonce_le := (B.fieldIop_nonce_le R Lw f hg)
 
 /-- **The facts the setting is built from**, for the transcript of the composite read through `f`
 and checked by `chk` (as `fieldForkTranscript_bounds`). -/
@@ -733,7 +721,8 @@ theorem fieldForkTranscriptWith_bounds (Nm : ForkNumbers R)
     {appReaders : SpecReaders (B.fieldIopWith R Lw f chk).app.spec}
     (hpre : ∀ x, (stmt.ser x).length ≤ 2 ^ 20) (hlabel : label.length ≤ 2 ^ 10)
     (hk : k ≤ 2 ^ 10) (hk0 : 0 < k) (hname : ∀ a, (name a).length ≤ 2 ^ 10)
-    (hok : Nm.BoundsOk) {mg : ℕ} (hmg : mg = fieldForkGrant R Nm.grants appReaders) :
+    (hok : Nm.BoundsOk) {mg : ℕ} (hmg : mg = fieldForkGrant R Nm.grants appReaders)
+    (hg : ir.GrindsOk) :
     (B.fieldForkTranscriptWith R Lw f (Nm.fits B.enforce) chk label k stmt name appWrites
       appReaders mg).Bounds where
   pre_le := hpre
@@ -747,6 +736,7 @@ theorem fieldForkTranscriptWith_bounds (Nm : ForkNumbers R)
   n_le := (B.fieldIopWith_rounds_le Lw f chk).trans hok.2.2.2.1
   maxGrant_le := (B.sup_fieldForkTranscriptWith_maxGrant R Lw f (Nm.fits B.enforce)
     hok.2.2.2.2).trans hmg.symm.le
+  nonce_le := (B.fieldIopWith_nonce_le R Lw f chk hg)
 
 /-- **The figures of the composite read through `f`** from their numbers (`FiguresOk`) under the
 circuits' correspondence (`CircuitsEnforce`). -/
@@ -777,12 +767,13 @@ variable {Inp : Type} {relH : Set (ir.Valuation I × Inp)}
 (`fieldForkSims`) and the phased application phase's simulator at `Lw`
 (`FieldBranches.simDataAt`), read through `f` (`IOP.SimData.comap`). -/
 def fieldIopSimData : (B.fieldIop R Lw f).SimData :=
-  ((B.fieldBranches R).simDataAt Lw (B.fieldForkSims R)).comap f
+  (((B.fieldBranches R).simDataAt Lw (B.fieldForkSims R)).withPoints (B.fieldPoints R Lw)).comap f
 
 /-- **The simulator data of the composite read through `f` and checked by `chk`**
 (`IOP.SimData.comapWith`). -/
 def fieldIopWithSimData (chk : Stmt → Bool) : (B.fieldIopWith R Lw f chk).SimData :=
-  ((B.fieldBranches R).simDataAt Lw (B.fieldForkSims R)).comapWith f chk
+  (((B.fieldBranches R).simDataAt Lw (B.fieldForkSims R)).withPoints (B.fieldPoints R Lw)).comapWith
+    f chk
 
 /-- **The honest prover of the composite read through `f`** at the strategy `H`: the honest prover at
 `Lw` (`FieldBranches.honestAt`) on every domain's generic honest provers (`fieldHonestDomains`,
@@ -790,7 +781,8 @@ def fieldIopWithSimData (chk : Stmt → Bool) : (B.fieldIopWith R Lw f chk).SimD
 noncomputable def fieldIopHonest
     (H : ir.HonestCore I relH) :
     (B.fieldIop R Lw f).Honest (B.fieldIopSimData Lw f) Inp {p | (f p.1, p.2) ∈ relH} :=
-  ((B.fieldBranches R).honestAt Lw (B.fieldHonestDomains R) (B.fieldForkHonestDomains R) H).comap f
+  (((B.fieldBranches R).honestAt Lw (B.fieldHonestDomains R) (B.fieldForkHonestDomains R)
+    H).withPoints (B.fieldPoints R Lw)).comap f
 
 /-- **The honest prover of the composite read through `f` and checked by `chk`** (as
 `fieldIopHonest`, `IOP.Honest.comapWith`). -/
@@ -798,8 +790,8 @@ noncomputable def fieldIopWithHonest (chk : Stmt → Bool)
     (H : ir.HonestCore I relH) :
     (B.fieldIopWith R Lw f chk).Honest (B.fieldIopWithSimData Lw f chk) Inp
       (checkedRel f chk relH) :=
-  ((B.fieldBranches R).honestAt Lw (B.fieldHonestDomains R) (B.fieldForkHonestDomains R)
-    H).comapWith f chk
+  (((B.fieldBranches R).honestAt Lw (B.fieldHonestDomains R) (B.fieldForkHonestDomains R)
+    H).withPoints (B.fieldPoints R Lw)).comapWith f chk
 
 end ProofSystem
 

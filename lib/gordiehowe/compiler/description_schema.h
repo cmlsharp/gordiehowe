@@ -187,6 +187,9 @@ RangeMessage.size
 RangeMessage.half
 RangeMessage.after
 RangeMessage.reads
+PhaseGrind.phase
+PhaseGrind.bits
+PhaseGrind.nonceBytes
 RealizedProgram.phases
 RealizedProgram.statement
 RealizedProgram.fields
@@ -202,8 +205,8 @@ RealizedProgram.circuits
 RealizedProgram.realizationCircuits
 RealizedProgram.convs
 RealizedProgram.rangeMessages
-RealizedProgram.redraws
 RealizedProgram.sealing
+RealizedProgram.phaseGrinds := []
 JohnsonDesc.rate
 JohnsonDesc.nreq
 JohnsonDesc.blockEnc
@@ -223,6 +226,8 @@ EvalNums.N
 EvalNums.k
 EvalNums.s
 EvalNums.t
+EvalNums.w := 0
+EvalNums.nb := 0
 DomainParams.packing
 DomainParams.opening
 ProofParams.hash

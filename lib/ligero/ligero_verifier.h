@@ -473,6 +473,8 @@ class LigeroVerifier {
     std::vector<Elt> r;       // [nk], the high bit's first
     std::vector<Elt> gamma;   // [ngamma], one per witness row
     std::vector<size_t> idx;  // [nreq]
+    // Whether the column round's grind passed (true without one).
+    bool ground = true;
   };
 
   // The evaluation test's challenges and the responses' writes after the
@@ -516,6 +518,9 @@ class LigeroVerifier {
     }
     // P -> V E
     ts.write_segment(&proof.y_dot[1 + 2 * nk], k, F, response_segment(trace, 1));
+    // P -> V the column round's nonce, and its test on the leaves' point
+    // (LigeroMode::grind_bits); the leaves follow on the same point.
+    d.ground = ts.ground(proof.grind_nonce.data(), p.mode.grind_bits);
     // V -> P
     LigeroTranscript<Field>::gen_idx(d.idx.data(), p, ts, F);
   }
@@ -600,13 +605,18 @@ class LigeroVerifier {
         proof.y_dot.size() != 1 + 2 * nk + k ||
         !proof.y_quad_0.empty() || !proof.y_quad_2.empty() ||
         proof.req.size() != p.nrow * p.nreq ||
-        proof.merkle.nonce.size() != p.nreq) {
+        proof.merkle.nonce.size() != p.nreq ||
+        proof.grind_nonce.size() != p.grind_nonce_bytes()) {
       *why = "evaluation test: a response of the wrong length";
       return false;
     }
 
     EvaluationChallenges ch;
     evaluation_challenges(p, proof, ts, nl, ch, F, trace);
+    if (!ch.ground) {
+      *why = "evaluation test: the column round's nonce fails its grind";
+      return false;
+    }
     if (trace != nullptr && trace->options.evaluation) {
       auto& rec = trace->evaluation.emplace();
       rec.rho = encode(&ch.rho, 1, F);

@@ -449,7 +449,7 @@ void expect_program_export() {
   }
   // The LogUp circuits are written as table groups, never by name.
   EXPECT_EQ(p.text.find("range.lookup:"), std::string::npos);
-  EXPECT_NE(p.text.find(".realization (.logup 0 0 none)"), std::string::npos);
+  EXPECT_NE(p.text.find(".realization (.logup 0 0)"), std::string::npos);
   size_t late = 0;
   for (const auto &v : p.values) late += v.kind == "late";
   EXPECT_EQ(late, p.messages.size());
@@ -485,17 +485,14 @@ void expect_program_export() {
   }
 }
 // At a V2 parameter set the application's own per-round target makes the
-// MAC take independent chunk keys and draws the hash-to-point's selection
-// twice (compiler/mac.h, compiler/round_target.h), both of which the
-// program describes: the program of the system the bench builds is built
-// and passes its structural checks, the frontend's named expression paths
-// among them (falcon_hash.h's shape_expr: Falcon-512's walk the selection's
-// predicate h2p.select.route), and the predicates of the gadget drawn twice
-// have the forms they have in the program of the same format at the
-// export's targets (v2_stage_profiles.h's ExportTargets), under which
-// nothing is strengthened: a second copy shares none of the first copy's
-// subexpressions anew. The program checked in full is the one at the
-// export's targets. At a published parameter set the two are one system.
+// MAC take independent chunk keys and grinds a phase (compiler/mac.h,
+// compiler/round_target.h): the program of the system the bench builds is
+// built and passes its structural checks, the frontend's named expression
+// paths among them (falcon_hash.h's shape_expr: Falcon-512's walk the
+// selection's predicate h2p.select.route), and it draws no challenge
+// twice. The program checked in full is the one at the export's targets
+// (v2_stage_profiles.h's ExportTargets). At a published parameter set the
+// two are one system.
 TYPED_TEST_P(FalconNative, ProgramExport) {
   using P = typename TypeParam::Profile;
   using S = typename TypeParam::Set;
@@ -509,7 +506,7 @@ TYPED_TEST_P(FalconNative, ProgramExport) {
       for (const auto &mk : c->compiled_domain(d).plan().mac_keys)
         independent = independent || mk.independent;
     EXPECT_TRUE(independent);
-    EXPECT_FALSE(c->program().redraws.empty());
+    EXPECT_FALSE(c->phase_grinds().empty());
     std::string why;
     try {
       const auto p = compiler::build_program(
@@ -521,16 +518,6 @@ TYPED_TEST_P(FalconNative, ProgramExport) {
       why = e.what();
     }
     EXPECT_EQ(why, "");
-    std::vector<std::string> gadgets;
-    for (const auto &st : c->records().strengthened)
-      gadgets.push_back(st.gadget);
-    const Env<Q> env_q;
-    FalconNativeSystem<Q, S> tq(env_q, 32);
-    const auto cq = tq.compile();
-    EXPECT_TRUE(cq->program().redraws.empty());
-    EXPECT_GE(expect_first_copies_unchanged(cq->program(), c->program(),
-                                            gadgets),
-              1u);
   }
   expect_program_export<Q, S>();
 }

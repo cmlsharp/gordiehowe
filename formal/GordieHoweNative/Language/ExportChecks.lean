@@ -282,7 +282,7 @@ def Domain.modeledB (d : Domain) : Bool :=
   d.batches.all (·.modeledB) && d.ownRounds.all fun c => !unmodeledRounds.contains c.name
 
 /-- **A plan has only record forms the reader accepts**: `Domain.modeledB` in every domain. Not
-checked: the plan's other fields. The modular MAC tail, second draws and independent MAC keys
+checked: the plan's other fields. The modular MAC tail and independent MAC keys
 have no record, so a plan's text cannot state them; the link in the exponent has its records
 (`Domain.link`, `Domain.linkCircuit`), checked by `Domain.formatValidB`. The check is a
 syntactic condition of the reader; it states no property of the proof system the plan

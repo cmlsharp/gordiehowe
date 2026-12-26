@@ -94,14 +94,13 @@ class MldsaRingExec (program : RealizedProgram) [RN : MldsaRingNNames program]
     program.inSource (program.predicate q) = false
   /-- **Every predicate is a held one, one of the ring program's own or a realization's**: the
   ring predicate of a held native predicate of domain `H`'s core (`MldsaNNames.corePreds`), of
-  domain `A`'s gadget source predicates (`MldsaNNames.aGadgetSourcePreds`) or of SampleInBall's
-  second draw (`MldsaNNames.secondDrawPreds`); the
+  domain `A`'s gadget source predicates (`MldsaNNames.aGadgetSourcePreds`); the
   table's selection, the signature relation's four rows, `member.mu`'s Booleanity, the index
   bits' check or the crossing; or one of the realization's. -/
   coverage : ∀ q < program.predicates.length,
     (∃ p ∈ MldsaRingEmbed.held program, p.2 = q ∧
       ((((NN).corePreds.lo : ℕ) ≤ p.1 ∧ p.1 ≤ (NN).corePreds.hi) ∨
-        (∃ k ∈ (NN).aGadgetSourcePreds, p.1 = k) ∨ ∃ k ∈ (NN).secondDrawPreds, p.1 = k)) ∨
+        ∃ k ∈ (NN).aGadgetSourcePreds, p.1 = k)) ∨
       q ∈ [(TableSelect.shape program).pred, (RN.signatureRelation.get 0 : ℕ),
         (RN.signatureRelation.get 1 : ℕ), (RN.signatureRelation.get 2 : ℕ),
         (RN.signatureRelation.get 3 : ℕ), (RN.memberMuBoolean : ℕ),
@@ -375,15 +374,12 @@ theorem source_holds (y : RingIn msgLen) (x : program.Valuation interp)
     (hs : program.inSource (program.predicate q) = true) :
     program.HoldsAt (program.srcEnv interp x (honestVal program F0 FH y) c π)
       (program.predicate q).body := by
-  rcases MldsaRingExec.coverage (program := program) q hq with ⟨p, hp, rfl, hk | hk | hk⟩ | ho | hr
+  rcases MldsaRingExec.coverage (program := program) q hq with ⟨p, hp, rfl, hk | hk⟩ | ho | hr
   · rw [← MldsaRingEmbed.pred_held p hp]
     exact core_holds y x c π hk.1 hk.2
   · obtain ⟨k, hk, hpk⟩ := hk
     rw [← MldsaRingEmbed.pred_held p hp, hpk]
     exact aSource_holds y x c π hk
-  · obtain ⟨k, hk, hpk⟩ := hk
-    rw [← MldsaRingEmbed.pred_held p hp, hpk]
-    exact copy_holds y x c π hk
   rotate_left
   · rw [MldsaRingExec.nonSource q hr] at hs
     cases hs

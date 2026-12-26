@@ -30,6 +30,7 @@
 #include <utility>
 #include <vector>
 
+#include "algebra/mul_batch.h"
 #include "ligero/ligero_param.h"
 #include "random/transcript.h"
 #include "sumcheck/circuit.h"
@@ -70,9 +71,12 @@ class ZkSingleHand {
     std::vector<typename SH::LayerChallenges> ch;
     InputClaim in;
     SH::replay(c, ix, msg, ts, ch, in.weights, aux, F, work, cut);
-    // The claim: zero on the circuit's outputs.
+    // The claim: zero on the circuit's outputs. Its pad terms: pad
+    // TERM_PAD[i] with coefficient TERM_COEF[i], apart so that a round
+    // scales the coefficients in one batch (algebra/mul_batch.h).
     Elt known = F.zero();
-    std::vector<std::pair<size_t, Elt>> terms;
+    std::vector<size_t> term_pad;
+    std::vector<Elt> term_coef;
     size_t at = 0;
     for (size_t ly = 0; ly < c.nl; ++ly) {
       const size_t logw = c.l[ly].logw;
@@ -82,31 +86,33 @@ class ZkSingleHand {
         const Elt z2 = F.mulf(z, z);
         const Elt k0 = F.subf(F.one(), z2);
         F.mul(known, z2);
-        for (auto &t : terms) F.mul(t.second, z2);
+        scale_batch(F, term_coef.data(), z2, term_coef.size());
         F.add(known, F.mulf(k0, msg[at]));
         F.add(known, F.mulf(z, msg[at + 1]));
-        terms.push_back({pi + 2 * j, k0});
-        terms.push_back({pi + 2 * j + 1, z});
+        term_pad.push_back(pi + 2 * j);
+        term_coef.push_back(k0);
+        term_pad.push_back(pi + 2 * j + 1);
+        term_coef.push_back(z);
         at += 2;
       }
       const Elt &d = msg[at], &ma = msg[at + 1], &mb = msg[at + 2];
       at += 3;
       // sum coef pad + r p_D + r^2 p_AB = m_A m_B - r d - known.
-      for (const auto &t : terms) a.push_back(Llc{ci, t.first, t.second});
+      for (size_t i = 0; i < term_pad.size(); ++i)
+        a.push_back(Llc{ci, term_pad[i], term_coef[i]});
       a.push_back(Llc{ci, pi + SH::pad_d(logw), lc.r});
       a.push_back(Llc{ci, pi + SH::pad_ab(logw), F.mulf(lc.r, lc.r)});
       b.push_back(F.subf(F.subf(F.mulf(ma, mb), F.mulf(lc.r, d)), known));
       ++ci;
       // The next claim.
       known = F.addf(ma, F.mulf(lc.alpha, mb));
-      terms.clear();
-      terms.push_back({pi + SH::pad_a(logw), F.negf(lc.r)});
-      terms.push_back(
-          {pi + SH::pad_b(logw), F.negf(F.mulf(lc.alpha, lc.r))});
+      term_pad.assign({pi + SH::pad_a(logw), pi + SH::pad_b(logw)});
+      term_coef.assign({F.negf(lc.r), F.negf(F.mulf(lc.alpha, lc.r))});
       pi += SH::pads(logw);
     }
     in.known = known;
-    for (const auto &t : terms) in.pads.push_back({t.first, F.negf(t.second)});
+    for (size_t i = 0; i < term_pad.size(); ++i)
+      in.pads.push_back({term_pad[i], F.negf(term_coef[i])});
     return in;
   }
 };

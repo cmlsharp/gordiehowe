@@ -1293,15 +1293,14 @@ instance : Inhabited Batch :=
      terminal := .products }⟩
 
 /-- **A realization circuit**: a lowering's own circuit, not a predicate of the realized program.
-`logup table group redraw`: the LogUp sum of group `group` of lookup table `table` at the table's
-challenge `α` (`redraw = none`, `range.lookup:<D>.<T>[.g<k>]`) or at the challenge `j` of its second
-draw (`redraw = some j`); `macH pred`: the H part of the cross-field `equal` `pred` stated by the
-compiler's own circuit (the non-affine `<mac>.H`); `named name`: a realization circuit by its C++
-name; `unmodeled k`: a realization circuit the program does not model (an `assert_in` lookup,
-`<table>.lookup`). -/
+`logup table group`: the LogUp sum of group `group` of lookup table `table` at the table's
+challenge `α` (`range.lookup:<D>.<T>[.g<k>]`); `macH pred`: the H part of the cross-field `equal`
+`pred` stated by the compiler's own circuit (the non-affine `<mac>.H`); `named name`: a realization
+circuit by its C++ name; `unmodeled k`: a realization circuit the program does not model (an
+`assert_in` lookup, `<table>.lookup`). -/
 inductive RealCircuit where
-  /-- The LogUp sum of a table group, at the table's challenge or at its second draw. -/
-  | logup (table group : Nat) (redraw : Option Nat)
+  /-- The LogUp sum of a table group at the table's challenge. -/
+  | logup (table group : Nat)
   /-- The H part of a cross-field `equal`. -/
   | macH (pred : Nat)
   /-- A realization circuit by its C++ name. -/
@@ -1312,14 +1311,14 @@ inductive RealCircuit where
   | linkTree (pred tree : Nat)
   deriving Repr, DecidableEq, Inhabited
 
-/-- **A public input only a realization circuit reads**: `weights table redraw`, the weights
-`1/(α − i)`, `i < T`, of lookup table `table`, `α` the table's challenge (`redraw = none`,
-`range.weights:<D>.<T>`) or the challenge `j` of its second draw (`redraw = some j`); `named name`:
+/-- **A public input only a realization circuit reads**: `weights table`, the weights
+`1/(α − i)`, `i < T`, of lookup table `table`, `α` the table's challenge
+(`range.weights:<D>.<T>`); `named name`:
 a realization input by its C++ name; `unmodeled k`: an input only an unmodeled realization circuit
 reads. -/
 inductive RealPub where
-  /-- The lookup weights of a table, at the table's challenge or at its second draw. -/
-  | weights (table : Nat) (redraw : Option Nat)
+  /-- The lookup weights of a table at the table's challenge. -/
+  | weights (table : Nat)
   /-- A realization input by its C++ name. -/
   | named (name : String)
   /-- The `k`-th input only an unmodeled realization circuit reads. -/
@@ -1625,16 +1624,6 @@ theorem RangeMessage.bytes_eq_two_of_lt (m : RangeMessage) (h : m.half < 2 ^ 16)
   · rfl
   · rw [byteLength, if_pos (by omega)]; rfl
 
-/-- **A redraw**: a challenge (`chal`) and the challenge of its second draw (`second`), printed as
-the pair `(chal, second)`. -/
-abbrev Redraw := Nat × Nat
-
-/-- The challenge a redraw draws a second time. -/
-def Redraw.chal (r : Redraw) : Nat := r.1
-
-/-- The challenge of the second draw. -/
-def Redraw.second (r : Redraw) : Nat := r.2
-
 /-- **The realized program of a plan**: the phases, the statement's parameters, fields, domains,
 values, shared expressions, predicates, lookup tables, challenges, messages (in `MsgBefore`
 order), batches, GKR circuits, the realization circuits (the compiler's own circuits,
@@ -1671,24 +1660,43 @@ structure _root_.GordieHowe.RealizedProgram where
   convs : List SpectralConv
   /-- The range messages. -/
   rangeMessages : List RangeMessage
-  /-- The redraws: each a challenge and the challenge of its second draw (`Redraw`). -/
-  redraws : List Redraw
   /-- Whether the argument is sealed. -/
   sealing : SealForm
+  /-- The ground phases (`Export.PhaseGrind`, `CompilePlan::phase_grind` in
+  lib/gordiehowe/compiler/round_target.h; empty: none). -/
+  phaseGrinds : List Export.PhaseGrind := []
   deriving Repr
 
 section
 
 variable (ir : RealizedProgram)
 
+/-- **The grinds of phase `k + 1`** (`phaseGrinds`): one when it is ground, none otherwise
+(`GrindsOk`). -/
+def phaseGrindList (k : Nat) : List Export.PhaseGrind :=
+  ir.phaseGrinds.filter fun g => g.phase == k + 1
+
+/-- **The grind bits of phase `k + 1`** (`phaseGrinds`; `0` when it is not ground). -/
+def phaseBits (k : Nat) : Nat :=
+  ((ir.phaseGrindList k).map Export.PhaseGrind.bits).sum
+
+/-- **The ground phases are well formed**: each a phase of the program (from `1`), in increasing
+phase order (the order `CompilePlan::phase_grind` keeps them in, a `std::map`), its nonce within
+the transcript's message bound `2^20` with its byte string's 9-byte header (the C++ writes the
+nonce as one byte string, `lib/random/transcript.h:403-408` at v2-grind f34e391a7), and of at most
+`2^8` bytes (the C++ nonce width `grind_nonce_bytes(w, k)` is at most `4` at
+`w ≤ kMaxGrindBits = 16` and `k ≤ 48`, `lib/random/transcript.h:176`, `:198-209`). -/
+def GrindsOk : Prop :=
+  (ir.phaseGrinds.map Export.PhaseGrind.phase).Pairwise (· < ·) ∧
+    ∀ g ∈ ir.phaseGrinds, 1 ≤ g.phase ∧ g.phase ≤ ir.phases ∧ 9 + g.nonceBytes ≤ 2 ^ 20 ∧
+      g.nonceBytes ≤ 2 ^ 8
+
+instance : Decidable ir.GrindsOk := by unfold GrindsOk; infer_instance
+
 /-- Value `v` (a default value when out of range): entry `v` of the values (`value_eq_getD`), read
 through their trie (`NatTrie.ofSeq`), so the kernel reads `O(log v)` nodes where a list lookup
 reads `v` cells. -/
 def value (v : Nat) : Value := (NatTrie.ofSeq ir.values).getD v default
-
-/-- **The redraw of challenge `j`**: the second draw of the first redraw of `j`, `none` for a
-challenge drawn once. -/
-def redrawOf (j : Nat) : Option Nat := (ir.redraws.find? fun r => r.chal == j).map Redraw.second
 
 /-- Predicate `p`: entry `p` of the predicates (`predicate_eq_getD`), read through their trie. -/
 def predicate (p : Nat) : Predicate := (NatTrie.ofSeq ir.predicates).getD p default

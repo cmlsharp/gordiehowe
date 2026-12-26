@@ -23,12 +23,12 @@ namespace GordieHowe.MLDSA44.Emulated.V2Params
 
 open GordieHowe RealizedProgram GordieHowe.Generated.MLDSA44.Emulated.V2Params
 
-/-- **The numeric summed round errors are at most `5819160`**, in units of `2^-errorExp`. -/
+/-- **The numeric summed round errors are at most `5935290`**, in units of `2^-errorExp`. -/
 theorem errorSumN_le :
     FigCheck.errorSumN data.program
       (@ProgramData.figuresDomains data (CellsReader.ofProgram data.program))
       data.fieldTable.interp.cardN data.sourceErrors data.figs.errorExp ≤
-        5819160 := by
+        5935290 := by
   decide +kernel
 
 /-- **The program has `2` domains.** -/

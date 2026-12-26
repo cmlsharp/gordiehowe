@@ -32,6 +32,7 @@
 #include "algebra/blas.h"
 #include "merkle/merkle_commitment.h"
 #include "merkle/merkle_tree.h"
+#include "random/transcript.h"
 #include "util/parallel.h"
 #include "util/ceildiv.h"
 #include "util/crypto.h"
@@ -286,6 +287,15 @@ enum class LigeroMasking { kUntested, kSplit, kPolynomial };
 //     evaluation test" above).  Needs LDT_REPS = 1 and no products.
 //   SALT_BYTES: the length of a leaf's salt (its Merkle nonce,
 //     merkle/merkle_commitment.h), at most two digests; 0 is two digests.
+//   GRIND_BITS: with the evaluation test, the column round's grind w in
+//     [0, kMaxGrindBits] (random/transcript.h; 0: none): after E the prover
+//     writes a nonce of grind_nonce_bytes(w, k) bytes, the leaves' point
+//     reads its first ceil(w / 8) stream bytes first, the verifier rejects
+//     unless their first w bits are zero, and the leaves are drawn from the
+//     stream bytes after them (LigeroProof::grind_nonce). The column
+//     round's error is then its bound times 2^-w (compiler/
+//     ligero_choice.h). Unread without the evaluation test, where it must
+//     be 0.
 struct LigeroMode {
   bool list_radius = false;
   LigeroMasking masking = LigeroMasking::kUntested;
@@ -294,6 +304,7 @@ struct LigeroMode {
   size_t poly_s = 0;
   size_t salt_bytes = 0;
   bool poly_evaluation = false;
+  unsigned grind_bits = 0;
   bool split() const { return masking == LigeroMasking::kSplit; }
   bool polynomial() const { return masking == LigeroMasking::kPolynomial; }
   bool evaluation() const { return polynomial() && poly_evaluation; }
@@ -512,6 +523,11 @@ struct LigeroParam {
   size_t salt_bytes() const {
     return mode.salt_bytes != 0 ? mode.salt_bytes
                                 : BasicMerkleNonce<Hash>::kLength;
+  }
+  // The column round's nonce: grind_nonce_bytes(GRIND_BITS, k) bytes, none
+  // without a grind (LigeroMode::grind_bits).
+  size_t grind_nonce_bytes() const {
+    return proofs::grind_nonce_bytes(mode.grind_bits, Hash::kDigestSize);
   }
 
   // Return an estimate of the proof size.
@@ -747,7 +763,8 @@ struct LigeroParam {
     // H, every repetition, and Z (or sigma, the rounds and E)
     sz += (static_cast<uint64_t>(mode.ldt_reps) * ny_ldt + ny_dot) *
           static_cast<uint64_t>(Field::kBytes);
-    // nonces
+    // the column round's grind nonce, then the leaves' salts
+    sz += grind_nonce_bytes();
     sz += static_cast<uint64_t>(nreq) * static_cast<uint64_t>(salt_bytes());
     // req, every element in the subfield
     sz += static_cast<uint64_t>(sent_rows()) * static_cast<uint64_t>(nreq) *
@@ -822,10 +839,14 @@ struct LigeroParam {
   static constexpr char kCutoffError[] =
       "evaluation test: the cutoff k + 2s + 1 exceeds the leaves";
   void check_evaluation() const {
+    proofs::check(mode.grind_bits <= kMaxGrindBits,
+                  "the column round's grind: w above kMaxGrindBits");
     if (!mode.evaluation()) {
       proofs::check(!mode.poly_evaluation,
                     "evaluation test: needs the polynomial test");
       proofs::check(nk == 0, "polynomial test: no evaluation test");
+      proofs::check(mode.grind_bits == 0,
+                    "the column round's grind needs the evaluation test");
       return;
     }
     proofs::check(mode.ldt_reps == 1,
@@ -918,6 +939,7 @@ struct LigeroProof {
         y_dot(p->ny_dot),
         y_quad_0(p->ny_quad_0),
         y_quad_2(p->ny_quad_2),
+        grind_nonce(p->grind_nonce_bytes()),
         req(p->nrow * p->nreq),
         merkle(p->nreq) {}
 
@@ -940,6 +962,10 @@ struct LigeroProof {
   std::vector<Elt> y_quad_0;  // [r] first part of y_quad.
   // The middle part [w] of y_quad is zero and not transmitted.
   std::vector<Elt> y_quad_2;  // [dblock - block] last part of y_quad
+  // The evaluation test's column-round nonce (LigeroMode::grind_bits):
+  // LigeroParam::grind_nonce_bytes() bytes, written after E; empty
+  // without a grind.
+  std::vector<uint8_t> grind_nonce;
   // [nrow, nreq].  With kPolynomial the entries of the rows fstar and u
   // (the first LigeroParam::solved_rows() rows) are no part of the proof:
   // the serialization leaves them out and the verifier computes them.

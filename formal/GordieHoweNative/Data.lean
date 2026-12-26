@@ -399,8 +399,7 @@ structure LogupCert where
   needles : List Nat
   /-- The table nodes of the static, then the late histogram's view (the present ones). -/
   hists : List Nat
-  /-- The circuit's input block of the weights (`.realizationPub (.weights t w) a T`, `w` the
-  entry's copy). -/
+  /-- The circuit's input block of the weights (`.realizationPub (.weights t) a T`). -/
   weights : Nat
   /-- The fraction tree over the needles. -/
   tree : FracTree

@@ -20,13 +20,13 @@ bundles of the headline templates (`KnowledgeFacts`, `CompletenessFacts`, `Priva
 sealed setting (`GordieHowe/ProofSystem/Program/Transcript/SealedGuarantees.lean`) and the sealed
 facts of the configuration (`SealedFacts`).
 
-The configuration's figure fields hold the sealed values: `SealedFacts` states that `rounds`
-counts the seal leaf's round and that `kq` bounds the verifier's queries at the sealed term
-(`SealedFacts.rounds_lt`, `SealedFacts.kq_ge_sealed`). One sealed simulator (`Sealed.simulator`:
+The configuration's figure fields hold the sealed values: `SealedFacts` states that `rounds` and
+`keys` count the seal leaf's round and that `kq` bounds the verifier's queries at the sealed term
+(`SealedFacts.rounds_lt`, `SealedFacts.keys_lt`, `SealedFacts.kq_ge_sealed`). One sealed simulator (`Sealed.simulator`:
 the simulator of the sealed views followed by the seal program) is the simulator of the
 zero-knowledge and the simulation-extraction statements, as at an unsealed configuration. The seal
 program recomputes the verifier's chains, so its queries per proof query are within
-`simQueriesBound`, `2 pos + 2 kq` at a sealed configuration, by those two facts
+`simQueriesBound`, `2 pos + 2 kq + (keys − rounds)` at a sealed configuration, by those facts
 (`Sealed.simQueries_le`). The quantum knowledge and the simulation-extraction errors are the slot
 forms (the `m` Merkle trees and no digest term), so they read none of the hidden branches of the
 sealed term: the sealed verifier accepts less than the unsealed one.
@@ -44,7 +44,7 @@ challenge, so it is charged no round error.
 namespace GordieHowe.Configuration
 
 open IOP IOP.ProtocolSpec IOP.SPTerm GordieHowe.SPBCS GordieHowe.QROM SPBCS.Configurations
-open RealizedProgram.ProofSystem.IOP (sealedHonest sealedSimulator)
+open RealizedProgram.ProofSystem.IOP (baseSealedHonest sealedSimulator)
 open scoped NNReal ENNReal
 
 variable (R : Configuration) (F : R.GrantedFacts)
@@ -56,6 +56,8 @@ are
   had at a sealed configuration only, as the unsealed ones (`KnowledgeFacts.published`) at an
   unsealed one.
 * `rounds_lt`: the figure `rounds` counts the seal leaf's round besides the composite's.
+* `keys_lt`: the figure `keys` counts the seal leaf's round besides the honest prover's chain
+  inputs.
 * `kq_ge_sealed`: `kq` bounds the sealed verifier's queries, two per round, one final query per
   domain and per branch, and `1 + log₂ (2N)` per queried leaf (`kqOf_sealed`).
 * `errorBound`: the completeness events of the honest prover at every strategy have together
@@ -65,6 +67,8 @@ structure SealedFacts : Prop where
   sealing_eq : R.sealing = .sealed
   /-- The composite's rounds and the seal leaf's round are at most `rounds`. -/
   rounds_lt : ∀ C, ∑ q : (R.iop C).shape.term.Leaf, (R.iop C).rounds q.label + 1 ≤ R.rounds
+  /-- The honest prover's chain inputs and the seal leaf's round are at most `keys`. -/
+  keys_lt : ∀ C (hb : (R.T C).MergeBounds R.kS), ((R.T C).model R.kS hb).keyCount + 1 ≤ R.keys
   /-- `kq` bounds the sealed verifier's queries. -/
   kq_ge_sealed : ∀ C, 2 * R.rounds + ((R.iop C).m + ∑ d, (R.iop C).shape.nb d) +
     R.nq * (1 + Nat.log 2 (2 * R.N)) ≤ R.kq
@@ -86,11 +90,19 @@ open Common
 
 /-! ## The named objects of the sealed argument -/
 
-/-- **The sealed setting of the configuration** (`ProofSystemTranscript.sealedSetting` of its
-transcript at `kS`-byte salts). -/
+/-- The sealed setting of the configuration's IOP without grinding
+(`ProofSystemTranscript.sealedSetting` of its transcript at `kS`-byte salts), from which `setting`
+is built. -/
+@[config_template sealedBaseSetting]
+abbrev baseSetting (C : R.ProofSystem) :=
+  (R.T C).sealedSetting R.kS (F.hb C)
+
+/-- **The sealed setting of the configuration**: the grinding of the sealed setting of its IOP
+without grinding (`ProofSystemTranscript.sealedGrinding` of its transcript at `kS`-byte salts;
+ethSTARK v1.2 §6.3). -/
 @[config_template sealedSetting]
 abbrev setting (C : R.ProofSystem) :=
-  (R.T C).sealedSetting R.kS (F.hb C)
+  (R.T C).sealedGrinding R.kS (F.hb C)
 
 /-- **The sealed proofs of the configuration are inhabited** at nonempty statements
 (`ProofSystemTranscript.nonempty_sealedNIProof` at the simulator data `sim C`). -/
@@ -126,15 +138,15 @@ theorem proofFormat (C : R.ProofSystem) :
     fun ch => (F.queries_le C ch).trans (le_max_right _ _)
 
 /-- **The coin law of the sealed honest prover at the strategy `H`**: uniform on the coins of the
-sealed setting's prover of the sealed honest prover (`sealedHonest`) followed by the seal program
+sealed setting's prover of the sealed honest prover (`baseSealedHonest`) followed by the seal program
 (`sealedProver`). The prover itself is written out where a statement reads it: it has no compiled
-code exactly because `sealedHonest` has none, which the cost lint's runtime allowance already
+code exactly because `baseSealedHonest` has none, which the cost lint's runtime allowance already
 counts, so a named sealed prover would count that one failure twice. -/
 @[config_template sealedCoinLaw]
 noncomputable abbrev coinLaw (C : R.ProofSystem) {Inp : Type}
     {relH : Set (Valuation R F × Inp)} (H : HonestStrategy R F relH) :=
   ((R.T C).sealedProver R.kS (F.hb C) (proofFormat R F C)
-    (sealedHonest (honestProver R F C H))).uniformLaw
+    (baseSealedHonest (honestProver R F C H))).uniformLaw
 
 /-- **The sealed simulator** (`sealedSimulatorProg`): the simulator of every zero-knowledge and
 simulation-extraction statement of the sealed argument.
@@ -171,8 +183,10 @@ sealed verifier on it). -/
 noncomputable abbrev honestProof (C : R.ProofSystem) {Inp : Type}
     {relH : Set (Valuation R F × Inp)} (H : HonestStrategy R F relH) (h : Oracle (setting R F C))
     (s : R.Stmt) (y : Inp) (r : HonestCoins R F C H) : (argument (setting R F C)).NIProof :=
-  SPBCS.prove (sealedHonest (honestProver R F C H) y r.coins.iop) s r.salt
-    (setting R F C).encoder r.coins.merkleSalts h ((setting R F C).queries s)
+  (setting R F C).prove (baseSealedHonest (honestProver R F C H) y r.coins.iop) s r.salt
+    (baseSetting R F C).encoder
+    (r.coins.merkleSalts ∘ Pos.withGrinding (R.iop C).sealedGrind (setting R F C)) h
+    ((baseSetting R F C).queries s)
 
 /-- **The rejection event of the sealed verifier**: under the oracle `h`, the sealed verifier
 rejects the honest sealing of the proof `π` at the statement `s`. -/
@@ -180,12 +194,12 @@ rejects the honest sealing of the proof `π` at the statement `s`. -/
 abbrev Rejects (C : R.ProofSystem) (h : Oracle (setting R F C)) (s : R.Stmt)
     (π : (argument (setting R F C)).NIProof) : Prop :=
   ¬ (argument (setting R F C)).AcceptsSealed (R.iop C).sealLeaf h s
-    ((argument (setting R F C)).sealProof (R.iop C).sealLeaf h s π) ((setting R F C).queries s)
+    ((argument (setting R F C)).sealProof (R.iop C).sealLeaf h s π) ((R.T C).sealedQueries R.kS (F.hb C) s)
 
 /-- **The claim of the sealed honest prover's output**: the statement and the sealed proof. -/
 abbrev claimOf (C : R.ProofSystem) :=
   fun (x : R.Stmt) (p : (argument (setting R F C)).BProof R.proofBound ×
-      Digest (setting R F C).k) =>
+      Digest (baseSetting R F C).k) =>
     Claim.mk x (SealedProof.ofBounded p)
 
 /-- **The sealed simulator's queries per proof query** (`sealedSimQueries`). -/
@@ -258,28 +272,31 @@ theorem queryBudget (SF : R.SealedFacts) (C : R.ProofSystem) :
   have h2 := SF.kq_ge_sealed C
   omega
 
-/-- **The sealed simulator's queries per proof query are within `simQueriesBound`**, `2 pos + 2 kq`
-at a sealed configuration (`SealedFacts.sealing_eq`): two per position (`card_pos_sealed`); for
-the simulator of the sealed views one per round of the sealed composite and one per site; for the
-seal program two per round of the sealed composite, one per site and the seal
-(`sealedSimQueries`); the rounds and sites within `kq` (`SealedFacts.kq_ge_sealed`,
-`SealedFacts.size_add_one_le`). -/
+/-- **The sealed simulator's queries per proof query are within `simQueriesBound`**,
+`2 pos + 2 kq + (keys − rounds)` at a sealed configuration (`SealedFacts.sealing_eq`): two per
+position (`card_pos_sealed`); for the simulator of the sealed views one per chain input of the
+sealed setting's honest prover (`SealedFacts.keys_lt`) and one per site; for the seal program two
+per round of the sealed composite, one per site and the seal (`sealedSimQueries`); the rounds and
+sites within `kq` (`SealedFacts.kq_ge_sealed`, `SealedFacts.size_add_one_le`). -/
 theorem simQueries_le (SF : R.SealedFacts) (C : R.ProofSystem) :
     simQueries R F C ≤ simQueriesBound R F := by
   have h1 : Fintype.card (argument (setting R F C)).Pos = R.pos :=
     ProofSystemTranscript.card_pos_sealed.trans (F.pos_eq C)
   have h2 := SF.size_add_one_le C
   have h3 := SF.kq_ge_sealed C
-  have hs : simQueriesBound R F = 2 * R.pos + 2 * R.kq := by
-    show simQueriesBoundOf R.pos R.kq R.sealing = _
+  have h4 := SF.keys_lt C (F.hb C)
+  have h5 := ProofSystemTranscript.keyCount_sealed (R.T C) R.kS (F.hb C)
+  have hs : simQueriesBound R F = 2 * R.pos + 2 * R.kq + (R.keys - R.rounds) := by
+    show simQueriesBoundOf R.pos R.kq R.sealing + _ = _
     rw [SF.sealing_eq]
     rfl
   rw [hs]
   show 2 * Fintype.card (argument (setting R F C)).Pos +
-      ((R.iop C).term.size (R.iop C).rounds + 1) + ((R.iop C).m + ∑ d, (R.iop C).shape.nb d) +
+      ((R.T C).sealedModel R.kS (F.hb C)).keyCount +
+      ((R.iop C).m + ∑ d, (R.iop C).shape.nb d) +
       (2 * ((R.iop C).term.size (R.iop C).rounds + 1) +
         ((R.iop C).m + ∑ d, (R.iop C).shape.nb d) + 1) ≤
-    2 * R.pos + 2 * R.kq
+    2 * R.pos + 2 * R.kq + (R.keys - R.rounds)
   omega
 
 include F in
@@ -293,7 +310,7 @@ theorem maxError_le (C : R.ProofSystem) :
 error**: the `m` trees (`card_treeSig_sealed`), the sealed round errors within the configuration's
 bound (`maxError_le`) and the digests' `k` bytes (`GrantedFacts.k_eq`). -/
 theorem knowledgeErrorROMSealed_le_extractionErrorROM (C : R.ProofSystem) (t : ℕ) :
-    knowledgeErrorROMSealed (setting R F C).k t R.kq
+    knowledgeErrorROMSealed (baseSetting R F C).k t R.kq
         (Fintype.card (argument (setting R F C)).TreeSig) (maxError (R.sound C).sealedError) ≤
       extractionErrorROM R C t := by
   rw [ProofSystemTranscript.card_treeSig_sealed]
@@ -367,27 +384,31 @@ theorem KnowledgeFacts.sealed (R : Configuration) (F : R.GrantedFacts) (SF : R.S
 probability at most the completeness error (`sealedCompleteness_acceptsSealed`), completeness in
 the ROM and the QROM against adversaries choosing the statement (`sealedCompleteROM`,
 `sealedCompleteQROM`), the overrun of the unsealed setting (`overrun_sealed`) and the key
-collisions of one round more (`keyCollisionBound_sealed`, `SealedFacts.rounds_lt`). -/
+collisions of one chain input more (`keyCollisionBound_sealed`, `SealedFacts.keys_lt`), and the
+search failure of the unsealed setting (`searchFailure_sealed`). -/
 theorem CompletenessFacts.sealed (R : Configuration) (F : R.GrantedFacts) (SF : R.SealedFacts)
     (C : R.ProofSystem) :
     CompletenessFacts R F (Sealed.setting R F C) (Sealed.Rejects R F C)
       (Sealed.honestProof R F C)
       (fun {_} {_} H => (R.T C).sealedProver R.kS (F.hb C) (Sealed.proofFormat R F C)
-        (sealedHonest (honestProver R F C H)))
+        (baseSealedHonest (honestProver R F C H)))
       (Sealed.coinLaw R F C)
       (Sealed.verifierROM R F C) (Sealed.verifierQROM R F C) (Sealed.claimOf R F C) where
   complete := by
     intro Inp relH H r s y hy
     rcases r with ⟨σ, c, ν⟩
     have h := ProofSystemTranscript.sealedCompleteness_acceptsSealed (honestProver R F C H)
-      (SF.errorBound C H) c s y ν σ hy
+      (SF.errorBound C H) c s y (ν ∘ Pos.withGrinding (R.iop C).sealedGrind (Sealed.setting R F C))
+      σ hy
     rwa [ROM.probUniform_unit_prod] at h
   overrun_le := (ProofSystemTranscript.overrun_sealed (R.T C) R.kS (F.hb C)).trans_le
     (Common.overrun_le R F C)
   keyCollision_le := by
-    show _ ≤ SPBCS.keyCollision R.rounds R.k
+    show _ ≤ SPBCS.keyCollision R.keys R.k
     rw [ProofSystemTranscript.keyCollisionBound_sealed, ← F.k_eq C]
-    exact SPBCS.keyCollision_mono (SF.rounds_lt C) _
+    exact SPBCS.keyCollision_mono (SF.keys_lt C (F.hb C)) _
+  searchFailure_le := (ProofSystemTranscript.searchFailure_sealed (R.T C) R.kS (F.hb C)).trans_le
+    (F.searchFailure_le C)
   kS_eq := rfl
   completeROM H := ProofSystemTranscript.sealedCompleteROM (honestProver R F C H)
     (SF.errorBound C H) (Sealed.proofFormat R F C) R.kq
@@ -404,14 +425,14 @@ theorem PrivacyFacts.sealed (R : Configuration) (F : R.GrantedFacts) (SF : R.Sea
     (C : R.ProofSystem) :
     PrivacyFacts R F (Sealed.setting R F C)
       (fun {_} {_} H => (R.T C).sealedProver R.kS (F.hb C) (Sealed.proofFormat R F C)
-        (sealedHonest (honestProver R F C H)))
+        (baseSealedHonest (honestProver R F C H)))
       (Sealed.coinLaw R F C)
       (Sealed.simulator R F C)
       (fun {_} {_} H {_} D => (R.T C).sealedProver R.kS (F.hb C) (Sealed.proofFormat R F C)
-        (drawProver (sealedHonest (honestProver R F C H)) D.draw))
+        (drawProver (baseSealedHonest (honestProver R F C H)) D.draw))
       (fun H => (argument (Sealed.setting R F C)).sealedProofLaw
         ((R.T C).sealedProver R.kS (F.hb C) (Sealed.proofFormat R F C)
-          (sealedHonest (honestProver R F C H))) (Sealed.coinLaw R F C H)) where
+          (baseSealedHonest (honestProver R F C H))) (Sealed.coinLaw R F C H)) where
   zeroKnowledge := by
     intro Inp relH H X' W' _ _ _ _ fx fw
     exact .of_everlastingZeroKnowledge
@@ -437,9 +458,9 @@ theorem PrivacyFacts.sealed (R : Configuration) (F : R.GrantedFacts) (SF : R.Sea
   overrun_le := (ProofSystemTranscript.overrun_sealed (R.T C) R.kS (F.hb C)).trans_le
     (Common.overrun_le R F C)
   keyCollision_le := by
-    show _ ≤ SPBCS.keyCollision R.rounds R.k
+    show _ ≤ SPBCS.keyCollision R.keys R.k
     rw [ProofSystemTranscript.keyCollisionBound_sealed, ← F.k_eq C]
-    exact SPBCS.keyCollision_mono (SF.rounds_lt C) _
+    exact SPBCS.keyCollision_mono (SF.keys_lt C (F.hb C)) _
   kS_eq := rfl
   kN_eq := by
     change 2 * (R.T C).k = _
@@ -458,15 +479,15 @@ theorem SimExtractionFacts.sealed (R : Configuration) (F : R.GrantedFacts) (SF :
     (C : R.ProofSystem) :
     SimExtractionFacts R F
       (fun ε => ((argument (Sealed.setting R F C)).claimCheckSealed (R.iop C).sealLeaf
-        (Sealed.setting R F C).queries).WeakOnlineSimulationExtractable
+        ((R.T C).sealedQueries R.kS (F.hb C))).WeakOnlineSimulationExtractable
         (argument (Sealed.setting R F C)) R.rel (Sealed.extractor R C) R.kq
         (Sealed.simulatorQROM R F C) ε)
       (fun ε => ((argument (Sealed.setting R F C)).claimCheckSealed (R.iop C).sealLeaf
-        (Sealed.setting R F C).queries).SimulationSoundExtractableFresh
+        ((R.T C).sealedQueries R.kS (F.hb C))).SimulationSoundExtractableFresh
         (argument (Sealed.setting R F C)) R.rel (Sealed.extractor R C) R.kq
         (Sealed.simulatorQROM R F C) ε)
       (fun ε => ((argument (Sealed.setting R F C)).claimCheckSealed (R.iop C).sealLeaf
-        (Sealed.setting R F C).queries).SimulationSoundExtractableSimOracle SealedProof.proof
+        ((R.T C).sealedQueries R.kS (F.hb C))).SimulationSoundExtractableSimOracle SealedProof.proof
         R.rel (Sealed.extractor R C) R.kq (Sealed.simulatorQROM R F C) ε)
       (Sealed.simExtractionErrorQROM R F C) (Sealed.simExtractionErrorSimOracle R F C) where
   weakOnline := by
@@ -502,7 +523,7 @@ theorem SimExtractionROMFacts.sealed (R : Configuration) (F : R.GrantedFacts) (S
     (C : R.ProofSystem) :
     SimExtractionROMFacts
       (fun ε => ((argument (Sealed.setting R F C)).claimCheckSealed (R.iop C).sealLeaf
-        (Sealed.setting R F C).queries).WeakOnlineSimulationExtractableROM
+        ((R.T C).sealedQueries R.kS (F.hb C))).WeakOnlineSimulationExtractableROM
         (argument (Sealed.setting R F C)) R.rel (Sealed.extractor R C) R.kq
         (Sealed.simulator R F C).prog (Sealed.simQueries R F C) ε)
       (Sealed.simExtractionErrorROM R F C) (Sealed.simExtractionErrorROMAtFigures R F) where

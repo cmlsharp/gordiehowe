@@ -13,7 +13,7 @@ import all GordieHoweCerts.Generated.Falcon512.Emulated.V2QParams.Program
 
 namespace GordieHowe.Generated.Falcon512.Emulated.V2QParams.GKR.H
 
-check_header_leaves cert ar 0 89
+check_header_leaves cert ar 0 85
 
 compose_header cert ar
 

@@ -424,7 +424,7 @@ theorem realizedAt_of_honest_derivs (hwf : ir.WellFormed) {sr : List (ℕ × ℕ
     rw [hf] at this
     exact ⟨lo, hi, this⟩
   refine ⟨fun p hp _ => hsat.preds p hp, fun p hp d lhs rhs real hb => ?_, fun t ht g hg => ?_,
-    fun t ht g hg j hj => ?_, hsat.types, fun p hp c hb hmac hn =>
+    hsat.types, fun p hp c hb hmac hn =>
       (hm.tag p hp c hb hmac (MacRealization.namesH_eq_false_of_ownH hn)).trans
         (tagGen_of_hosted (MacRealization.hosted_of_ownH hn) _),
     hR, hlk⟩
@@ -454,23 +454,6 @@ theorem realizedAt_of_honest_derivs (hwf : ir.WellFormed) {sr : List (ℕ × ℕ
       exact rangeArgument_complete le_rfl
         (IntLift.finCast_injective (((hv.tables t ht).tmax hr).trans (hv.tables t ht).char.le))
         (alpha_notMem_tableValues (hv.tables t ht) hr hI he)
-        ((needlesIn_iff_inTable hr _ g).1 hin') fun j => congrFun hc j
-    · simp only [hrows] at hc ⊢
-      exact committedArgument_complete _ hin' fun j => congrFun hc j
-    · simp only [hrows] at hc ⊢
-      exact committedArgument_complete _ hin' fun j => congrFun hc j
-  · have := charP_field hI (hv.tables t ht).field
-    have hin' := hin t ht g hg
-    have hc := hh t ht g hg
-    unfold LogupHolds logupAt
-    unfold honestCounts at hc
-    rcases hrows : (ir.table t).rows with T | cols | e'
-    · have hr := isRange_of_rows hrows
-      simp only [hrows] at hc ⊢
-      exact rangeArgument_complete le_rfl
-        (IntLift.finCast_injective (((hv.tables t ht).tmax hr).trans (hv.tables t ht).char.le))
-        (redraw_notMem_tableValues (hv.tables t ht) hr hI he
-          (hv.redraws.each _ (hv.tables t ht).alpha.1 _ hj))
         ((needlesIn_iff_inTable hr _ g).1 hin') fun j => congrFun hc j
     · simp only [hrows] at hc ⊢
       exact committedArgument_complete _ hin' fun j => congrFun hc j

@@ -10,7 +10,6 @@ public import GordieHoweNative.Language.Realizations.Derivation.Mac
 public import GordieHoweNative.Language.Realizations.Derivation.OpIvl
 public import GordieHoweNative.Language.Realizations.Derivation.Solve
 public import GordieHoweNative.Language.Realizations.Derivation.Events
-public import GordieHoweNative.Language.RealizedProgram.Redraws
 
 /-!
 # GordieHowe: the compiled definitions of `GordieHowe.Language.Realizations.Derivation`
@@ -252,8 +251,7 @@ def fieldRowOkE (S : Structure) (pid : ℕ) : PredBody → Except StructFailure 
 def fieldRowOkB (S : Structure) (pid : ℕ) (b : PredBody) : Bool := Twin.okB (ir.fieldRowOkE S pid b)
 
 /-- **The checker of `DerivationsValid`**: one derivation per predicate and every shared entry,
-each checking at its rank, the field rows at the structure records' pointers (`S`), and the
-redraws (`FigCheck.redrawsOkB`, `FigCheck.doubledReadsEarlyB`). -/
+each checking at its rank, and the field rows at the structure records' pointers (`S`). -/
 def derivsB (primeNodes : ℕ → List String) (sr : List (ℕ × ℕ)) (S : Structure)
     (D : Derivations) : Bool :=
   ir.allDerivsB primeNodes sr D.ctx D.shared 0 ir.predicates D.derivs &&
@@ -262,8 +260,7 @@ def derivsB (primeNodes : ℕ → List String) (sr : List (ℕ × ℕ)) (S : Str
     (ir.predicates.zipIdx.all fun pq => ir.macBodyOkB pq.2 pq.1.body) &&
     allIdx (fun pid p => ir.lookupCoreB pid p.body) ir.predicates 0 &&
     allIdx (fun _ x => ir.boundOkV x) ir.values 0 &&
-    allIdx (fun pid p => ir.fieldRowOkB S pid p.body) ir.predicates 0 &&
-    FigCheck.redrawsOkB ir && FigCheck.doubledReadsEarlyB ir
+    allIdx (fun pid p => ir.fieldRowOkB S pid p.body) ir.predicates 0
 
 end
 

@@ -5,7 +5,7 @@ module
 
 public import GordieHowe.Language.RealizedProgram.Encoding
 
-gh_format 7
+gh_format 8
 
 @[expose] public section
 
@@ -27342,7 +27342,7 @@ def «c.H» : Circuit :=
 
 /-- A GKR circuit of the program. -/
 def «c.A» : Circuit :=
-  { name := "A", domain := 1, predicates := [4554, 4555, 4558, 4559, 4560, 4561, 4562, 4563, 4564, 4565], entries := [.pred 4554, .pred 4555, .pred 4558, .pred 4559, .pred 4560, .pred 4561, .pred 4562, .pred 4563, .pred 4564, .pred 4565, .realization (.logup 0 0 none)], inputs := [.pub 7423 1 256, .pub 7885 257 128, .pub 7886 385 128, .pub 7887 513 128, .pub 7902 641 1, .pub 7924 642 1, .pub 7934 643 482, .pub 7935 1125 1, .realizationPub (.weights 0 none) 1126 4096, .committed 1596 5222 1024, .committed 1597 6246 512, .committed 1600 6758 6144, .committed 1601 12902 1024, .committed 7415 13926 94208, .committed 7416 108134 10240, .committed 7418 118374 1024, .committed 7419 119398 512, .committed 7424 119910 1024, .committed 7425 120934 1024, .committed 7426 121958 4096, .committed 7428 126054 6144, .committed 7429 132198 1024, .committed 7880 133222 128, .committed 7891 133350 1024, .committed 7892 134374 1024, .committed 7893 135398 1024, .committed 7894 136422 1024, .committed 7895 137446 1024, .committed 7896 138470 1024, .committed 7898 139494 1024, .committed 7899 140518 1024, .committed 7900 141542 1024, .committed 7901 142566 1024, .committed 7903 143590 1024, .committed 7904 144614 1024, .committed 7905 145638 1024, .committed 7906 146662 1024, .committed 7907 147686 256, .committed 7908 147942 256, .committed 7909 148198 256, .committed 7910 148454 256, .committed 7912 148710 1024, .committed 7913 149734 1024, .committed 7915 150758 1024, .committed 7916 151782 1024, .committed 7917 152806 1024, .committed 7918 153830 1024, .committed 7920 154854 1024, .committed 7921 155878 1024, .committed 7922 156902 1024, .committed 7923 157926 1024, .committed 7925 158950 1024, .committed 7926 159974 1024, .committed 7927 160998 1024, .committed 7928 162022 1024, .committed 7929 163046 1024, .committed 7930 164070 1024, .committed 7931 165094 256, .committed 7932 165350 256, .committed 7933 165606 4096, .pad 7886 169702 128, .pad 7887 169830 128, .pad 7934 169958 482, .batchPads 1 170440 35], publicInputs := 5222, inputCount := 170475, layers := 18, wires := 419180 }
+  { name := "A", domain := 1, predicates := [4554, 4555, 4558, 4559, 4560, 4561, 4562, 4563, 4564, 4565], entries := [.pred 4554, .pred 4555, .pred 4558, .pred 4559, .pred 4560, .pred 4561, .pred 4562, .pred 4563, .pred 4564, .pred 4565, .realization (.logup 0 0)], inputs := [.pub 7423 1 256, .pub 7885 257 128, .pub 7886 385 128, .pub 7887 513 128, .pub 7902 641 1, .pub 7924 642 1, .pub 7934 643 482, .pub 7935 1125 1, .realizationPub (.weights 0) 1126 4096, .committed 1596 5222 1024, .committed 1597 6246 512, .committed 1600 6758 6144, .committed 1601 12902 1024, .committed 7415 13926 94208, .committed 7416 108134 10240, .committed 7418 118374 1024, .committed 7419 119398 512, .committed 7424 119910 1024, .committed 7425 120934 1024, .committed 7426 121958 4096, .committed 7428 126054 6144, .committed 7429 132198 1024, .committed 7880 133222 128, .committed 7891 133350 1024, .committed 7892 134374 1024, .committed 7893 135398 1024, .committed 7894 136422 1024, .committed 7895 137446 1024, .committed 7896 138470 1024, .committed 7898 139494 1024, .committed 7899 140518 1024, .committed 7900 141542 1024, .committed 7901 142566 1024, .committed 7903 143590 1024, .committed 7904 144614 1024, .committed 7905 145638 1024, .committed 7906 146662 1024, .committed 7907 147686 256, .committed 7908 147942 256, .committed 7909 148198 256, .committed 7910 148454 256, .committed 7912 148710 1024, .committed 7913 149734 1024, .committed 7915 150758 1024, .committed 7916 151782 1024, .committed 7917 152806 1024, .committed 7918 153830 1024, .committed 7920 154854 1024, .committed 7921 155878 1024, .committed 7922 156902 1024, .committed 7923 157926 1024, .committed 7925 158950 1024, .committed 7926 159974 1024, .committed 7927 160998 1024, .committed 7928 162022 1024, .committed 7929 163046 1024, .committed 7930 164070 1024, .committed 7931 165094 256, .committed 7932 165350 256, .committed 7933 165606 4096, .pad 7886 169702 128, .pad 7887 169830 128, .pad 7934 169958 482, .batchPads 1 170440 35], publicInputs := 5222, inputCount := 170475, layers := 18, wires := 419180 }
 
 /-- The program's values, chunk 7. -/
 def valuesChunk7 : List Value :=
@@ -49662,10 +49662,9 @@ def predicatesChunk0 : List Predicate :=
     circuits := [
       «c.H»,
       «c.A»],
-    realizationCircuits := [((.macH 4612), 0), ((.logup 0 0 none), 1)],
+    realizationCircuits := [((.macH 4612), 0), ((.logup 0 0), 1)],
     convs := [],
     rangeMessages := [],
-    redraws := [],
     sealing := .unsealed }
 
 end GordieHowe.Generated.MDL.MLDSA44.Attrs1.ROMParams.Program

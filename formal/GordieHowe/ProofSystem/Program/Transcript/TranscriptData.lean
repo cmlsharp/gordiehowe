@@ -45,6 +45,10 @@ of the two circuits (the low-degree challenge and response of each tableau), the
 three rounds and at most `20787` rounds of the two circuit proofs. -/
 def Configurations.maxRounds : ℕ := 20795
 
+/-- **The bound on the bytes of one write**: `2^20` bytes of a round's codecs, and a nonce of at
+most `2^8` bytes with its `9`-byte length header (`WriteCodec.widen_B_le`). -/
+def Configurations.maxWrite : ℕ := 2 ^ 20 + (9 + 2 ^ 8)
+
 variable {Stmt W : Type} {rel : Set (Stmt × W)}
 
 variable (C : RealizedProgram.ProofSystem.IOP Stmt W rel) in
@@ -81,6 +85,10 @@ structure ProofSystemTranscript where
   branchReaders : ∀ d b, SpecReaders ((C.circuit d).branch b)
   /-- The challenge readers of every join part. -/
   joinReaders : ∀ d, SpecReaders (C.circuit d).join
+  /-- How every `check` round reads its word (`GrindRound.WordReader`; nothing at the other
+  roles): the C++ reads the word from the first bytes of the point's stream
+  (`lib/random/transcript.h:157-184`). -/
+  grindReaders : ∀ j (i : (C.base j).ChallengeIdx), (C.grind j i.1).WordReader
   /-- A bound on the largest grant of a round (`Bounds.maxGrant_le`). -/
   maxGrant : ℕ
 
@@ -148,14 +156,16 @@ structure Bounds (T : ProofSystemTranscript C) : Prop where
   n_le : ∑ q : C.shape.term.Leaf, C.rounds q.label ≤ Configurations.maxRounds
   /-- The declared largest grant is at least the largest grant of a round of any component. -/
   maxGrant_le : Finset.univ.sup (fun q : C.term.Leaf =>
-    (C.readersOf T.commitReaders T.appReaders T.branchReaders T.joinReaders q.label).maxGrant) ≤
-      T.maxGrant
+    (C.readersOf T.commitReaders T.appReaders T.branchReaders T.joinReaders T.grindReaders
+      q.label).maxGrant) ≤ T.maxGrant
+  /-- Every nonce has at most `2^8` bytes. -/
+  nonce_le : ∀ j i nb, C.grind j i = .nonce nb → nb ≤ 2 ^ 8
 
 variable (T : ProofSystemTranscript C)
 
 /-- **The challenge readers of every component** (`RealizedProgram.ProofSystem.IOP.readersOf`). -/
 abbrev readers : ∀ j, SpecReaders (C.P j) :=
-  C.readersOf T.commitReaders T.appReaders T.branchReaders T.joinReaders
+  C.readersOf T.commitReaders T.appReaders T.branchReaders T.joinReaders T.grindReaders
 
 /-- **The C++ stream length of round `i` of component `j`**: the default budget
 `k + fsExtraBytes` and the round's grant. -/
@@ -194,11 +204,12 @@ theorem length_saltedCodec_le (hb : T.Bounds) {kS : ℕ} (x : SaltedStatement kS
   simp only [List.length_append, TranscriptEncoding.length_saltBytes]
   omega
 
-/-- The rounds' writes fit in `maxRounds · 2^20` bytes. -/
+/-- The rounds' writes fit in `maxRounds · maxWrite` bytes. -/
 theorem rounds_mul_le (hb : T.Bounds) :
-    (∑ q : C.shape.term.Leaf, C.rounds q.label) * max (2 ^ 20) (9 + T.k) ≤ Configurations.maxRounds * 2 ^ 20 := by
+    (∑ q : C.shape.term.Leaf, C.rounds q.label) * max Configurations.maxWrite (9 + T.k) ≤
+      Configurations.maxRounds * Configurations.maxWrite := by
   have := hb.k_le
-  rw [max_eq_left (by omega)]
+  rw [max_eq_left (by simp only [Configurations.maxWrite]; omega)]
   exact Nat.mul_le_mul_right _ hb.n_le
 /-- **The composite has at most its rounds' count of challenges.** -/
 theorem card_chIdx_le : Fintype.card (ChIdx C.P C.term) ≤ ∑ q : C.shape.term.Leaf, C.rounds q.label := by

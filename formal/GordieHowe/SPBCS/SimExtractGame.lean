@@ -71,7 +71,6 @@ spBCS verifier.
 - `stateAt_of_consistent`, `finalAss_of_consistent`, `queried_of_consistent`, `mem_queried`,
   `simQueryInputs_length_le`, `mem_simQueryInputs`, `finalAnswer_eq`: the facts about one run on
   consistent registers.
-- `SimCoinsOf`: the coins of the composite's simulator.
 -/
 
 namespace GordieHowe.SPBCS
@@ -166,21 +165,6 @@ theorem finalAnswer_eq (H : Bits (queryBits k kN kS L) → XOut k e) (v : Regist
 
 end Run
 
-/-! ### The simulator's assignments in a run -/
-
-section SimRun
-
-variable {E : (j : ι) → (M.comp j).Encoder} {VE : M.ViewEncoder E Qs} {Pub : Type}
-  {pub : X → Pub} {S : CausalJointSimulator VE.MV Pub} {T : M.Preimages} (fx : X' → X)
-  {ksA' : KindShape (Bits (queryBits k kN kS L)) (XOut k e) X' (M.Response B)} (A' : KindAlg ksA' (Claim X M.NIProof))
-
-/-- The coins of the composite's simulator. -/
-abbrev SimCoinsOf (VE : M.ViewEncoder E Qs) (S : CausalJointSimulator VE.MV Pub) (T : M.Preimages) :
-    Type :=
-  SaltedCoins (FiatShamirSalt kS) (M.JointSimCoins VE.toViewRead S T)
-
-end SimRun
-
 end
 end GordieHowe.SPBCS
 
@@ -252,6 +236,21 @@ theorem SimAssignsAtKeysOf.comap {R C : Type}
       (SaltedCoins (FiatShamirSalt kS) C)} (h : M.SimAssignsAtKeysOf Sim id) {X' : Type}
     (fx : X' → X) : M.SimAssignsAtKeysOf (Sim.comap fx) fx :=
   fun r c G qa hqa => h (fx r) c G qa hqa
+
+omit [∀ j i, Nonempty ((P j).Challenge i)] [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
+/-- **The property passes from coins read through a surjection that keeps the salt to the
+simulator on the read coins**: every coin `c` of `Psim` is `f c'` for some `c'` with the salt of
+`c`, and `Psim.comapCoins f` on `c'` runs `Psim` on `c`. -/
+theorem SimAssignsAtKeysOf.of_comapCoins {X' R C C' : Type} [Nonempty (SaltedCoins (FiatShamirSalt kS) C')]
+    {Psim : NARG.Simulator (Bits (queryBits k kN kS L)) (XOut k e) X' R
+      (SaltedCoins (FiatShamirSalt kS) C)} {fx : X' → X}
+    {f : SaltedCoins (FiatShamirSalt kS) C' → SaltedCoins (FiatShamirSalt kS) C}
+    (hf : Function.Surjective f) (hsalt : ∀ c, (f c).salt = c.salt)
+    (h : M.SimAssignsAtKeysOf (Psim.comapCoins f) fx) : M.SimAssignsAtKeysOf Psim fx := by
+  intro r c G qa hqa
+  obtain ⟨c', rfl⟩ := hf c
+  rw [hsalt]
+  exact h r c' G qa hqa
 
 /-- **Aborting on the statements of `Z` keeps the property**: the aborting simulator
 (`NARG.Simulator.abortOn`) makes no assignment on `Z` and runs `Psim` elsewhere. -/

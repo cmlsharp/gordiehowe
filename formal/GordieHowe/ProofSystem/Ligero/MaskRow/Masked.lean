@@ -81,6 +81,12 @@ def commitProve (S : Setup C P products Lin nL np) (rows : Ctx → Lin → Affin
 
 variable (rows : Ctx → Lin → AffineForm K ι)
 
+/-- **The commit rounds end with a prover round**: the low-degree response after its challenge,
+with untested masks or the mask test. -/
+theorem endsProver_commitRounds (S : Setup C P products Lin nL np) :
+    (S.commitProve rows).commitRounds.EndsProver := by
+  cases S <;> exact ⟨Nat.two_pos, rfl⟩
+
 /-- **The commit error**: every low-degree challenge exceptional, `(B/(|K| − 1)) ^ nrep`. -/
 noncomputable def commitError : Setup C P products Lin nL np → ℝ≥0
   | .listRadius S => S.commitError

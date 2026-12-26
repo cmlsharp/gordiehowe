@@ -196,6 +196,47 @@ theorem sum_committedError (εR : R.ChallengeIdx → ℝ≥0) (ε : A.spec.Chall
   rw [ProtocolSpec.sum_appendError, ProtocolSpec.sum_appendError,
     Finset.sum_eq_zero fun i _ => (commitSpec.not_challengeIdx i).elim, zero_add]
 
+variable (A R) in
+/-- **The phase's challenge `j` after the commit phase** (`committedSpec`). -/
+abbrev phaseIdx (j : A.spec.ChallengeIdx) : (A.committedSpec Com R).ChallengeIdx :=
+  ProtocolSpec.ChallengeIdx.inr (ProtocolSpec.ChallengeIdx.inr j)
+
+/-- **The errors after the commit phase weighted by `w ≤ 1`** sum to at most the commit rounds'
+sum and the phase's weighted sum (`sum_appendError_mul`). -/
+theorem sum_committedError_mul_le (εR : R.ChallengeIdx → ℝ≥0) (ε : A.spec.ChallengeIdx → ℝ≥0)
+    (w : (A.committedSpec Com R).ChallengeIdx → ℝ≥0) (hw : ∀ i, w i ≤ 1) :
+    ∑ i, A.committedError (Com := Com) R εR ε i * w i ≤
+      ∑ j, εR j + ∑ j, ε j * w (A.phaseIdx (Com := Com) R j) := by
+  unfold committedError
+  rw [ProtocolSpec.sum_appendError_mul, ProtocolSpec.sum_appendError_mul,
+    Finset.sum_eq_zero fun i _ => (commitSpec.not_challengeIdx i).elim, zero_add]
+  exact add_le_add (Finset.sum_le_sum fun j _ => mul_le_of_le_one_right zero_le (hw _)) le_rfl
+
+/-- **Each weighted error after the commit phase** is within `δ` when the commit rounds' errors
+and the phase's weighted errors are (`w ≤ 1`). -/
+theorem committedError_mul_le {εR : R.ChallengeIdx → ℝ≥0} {ε : A.spec.ChallengeIdx → ℝ≥0}
+    {w : (A.committedSpec Com R).ChallengeIdx → ℝ≥0} (hw : ∀ i, w i ≤ 1) {δ : ℝ≥0}
+    (hR : ∀ j, εR j ≤ δ) (h : ∀ j, ε j * w (A.phaseIdx (Com := Com) R j) ≤ δ)
+    (i : (A.committedSpec Com R).ChallengeIdx) : A.committedError R εR ε i * w i ≤ δ := by
+  rcases h₁ : ProtocolSpec.challengeIdxEquiv i with c | i'
+  · exact (commitSpec.not_challengeIdx c).elim
+  obtain rfl : i = ProtocolSpec.ChallengeIdx.inr i' :=
+    ProtocolSpec.challengeIdxEquiv.injective
+      (h₁.trans (ProtocolSpec.challengeIdxEquiv_inr i').symm)
+  unfold committedError
+  rw [ProtocolSpec.appendError_inr]
+  rcases h₂ : ProtocolSpec.challengeIdxEquiv i' with j | j
+  · obtain rfl : i' = ProtocolSpec.ChallengeIdx.inl j :=
+      ProtocolSpec.challengeIdxEquiv.injective
+        (h₂.trans (ProtocolSpec.challengeIdxEquiv_inl j).symm)
+    rw [ProtocolSpec.appendError_inl]
+    exact (mul_le_of_le_one_right zero_le (hw _)).trans (hR j)
+  · obtain rfl : i' = ProtocolSpec.ChallengeIdx.inr j :=
+      ProtocolSpec.challengeIdxEquiv.injective
+        (h₂.trans (ProtocolSpec.challengeIdxEquiv_inr j).symm)
+    rw [ProtocolSpec.appendError_inr]
+    exact h j
+
 /-- A bound on the commit rounds' and the phase's errors bounds every error after the commitment
 round. -/
 theorem committedError_le {εR : R.ChallengeIdx → ℝ≥0} {ε : A.spec.ChallengeIdx → ℝ≥0} {δ : ℝ≥0}

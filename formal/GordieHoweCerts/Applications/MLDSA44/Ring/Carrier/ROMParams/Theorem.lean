@@ -98,7 +98,7 @@ noncomputable def source :=
      proj := proj,
      eps := sourceEps,
      sound := .of_rbr source_rbr_knowledge_soundness (program.roundError_final interp sourceEps),
-     eps_le := Configuration.SourceFront.eps_le_of_frac certified rfl sourceEps_le,
+     eps_le := Configuration.SourceFront.eps_le_of_frac certified sourceEps_le,
      oneNodes := Carrier.oneNodes } :
     Configuration.SourceFront certified Native.RingW _)
 

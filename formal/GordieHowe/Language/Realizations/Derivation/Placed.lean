@@ -126,19 +126,11 @@ theorem holds_of_sat_derivs (hwf : ir.WellFormed) (hI : I.Registered ir)
     | pred p => exact hpred p hok (c.2 ▸ hl.placed c.1 c.1.2 p (.inl he))
     | realization rc =>
       cases rc with
-      | logup t g w =>
-        obtain ⟨ht, hg, hw⟩ := hok
-        cases w with
-        | none =>
-          obtain ⟨v, hnode, hf⟩ := hv.alpha t ht
-          exact (logupHoldsAt_cellValuation_iff hl a d c.2 he).2
-            ((ir.logupHoldsAt_reader_iff _ hnode hf).2 (hreal.logup t ht g hg))
-        | some j =>
-          have hj : ir.redrawOf (ir.alphaOf t) = some j := by
-            simpa [copyOkB] using hw
-          obtain ⟨v, hnode, hf⟩ := hv.alphaRedraw t ht j hj
-          exact (logupHoldsAt_cellValuation_iff hl a d c.2 he).2
-            ((ir.logupHoldsAt_reader_iff_redraw _ hnode hf).2 (hreal.redraw t ht g hg j hj))
+      | logup t g =>
+        obtain ⟨ht, hg⟩ := hok
+        obtain ⟨v, hnode, hf⟩ := hv.alpha t ht
+        exact (logupHoldsAt_cellValuation_iff hl a d c.2 he).2
+          ((ir.logupHoldsAt_reader_iff _ hnode hf).2 (hreal.logup t ht g hg))
       | macH p =>
         obtain ⟨hp, dx, x', dy, y, k, real, v, hb, hn, hv', hf⟩ := hok
         exact (macHHolds_cellValuation_iff hl a d c.2 he).2

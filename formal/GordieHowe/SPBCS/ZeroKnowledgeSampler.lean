@@ -27,8 +27,8 @@ section
 
 variable {Mg : Merges t} {n : ι → ℕ} {P : (j : ι) → ProtocolSpec (n j)}
   [∀ j i, Fintype ((P j).Challenge i)] [∀ j i, DecidableEq ((P j).Challenge i)]
-  [∀ j i, Nonempty ((P j).Challenge i)] {X : Type} {M : SPBCS Mg P X k kN kS L e}
-  (Λ : SiteLayout Mg)
+  [∀ j i, Nonempty ((P j).Challenge i)] {γ : GrindRoles n} {X : Type}
+  {M : SPBCS Mg (withGrindingP P γ) X k kN kS L e} (Λ : SiteLayout Mg)
 
 variable [∀ j i, Fintype ((M.comp j).MessageWrite i)]
 
@@ -36,28 +36,30 @@ open Classical in
 /-- **Everlasting zero knowledge of the spBCS compiler at drawn witnesses** (QROM): the zero
 knowledge of `everlastingZeroKnowledge` when each proof query `(x, u)` of
 `relU` is answered at a witness the prover draws with the sampler `D`, which misses `rel` with
-probability at most `η` (`hD`): the honest prover of `drawProver honest D.draw` against the
-simulator `niJointSimulator`, with error `zkError δ tq Q + Q · η`
-(`GordieHowe.QROM.SliceClose.of_draw`). -/
+probability at most `η` (`hD`): the honest prover with grinding of
+`drawProver honest D.draw` against the simulator `niGrindSimulator`, with error
+`zkError δ tq Q + Q · η` (`GordieHowe.QROM.SliceClose.of_draw`). -/
 theorem everlastingZeroKnowledge_of_sampler {E : (j : ι) → (M.comp j).Encoder}
-    {V : X → FullTr P t → Bool} {Qs : ∀ x, M.IOPQueries V x} (VE : M.ViewEncoder E Qs)
-    (B : ℕ) {Wit R U : Type} [Fintype R] [Nonempty R]
-    {honest : Wit → R → CausalProver P t X} {Pub : Type} {pub : X → Pub}
-    {Sim : CausalJointSimulator VE.MV Pub} (T : M.Preimages) {rel : Set (X × Wit)} {δ : ℝ≥0}
+    {V : X → FullTr (withGrindingP P γ) t → Bool} {Qs : ∀ x, M.IOPQueries V x}
+    {MV₀ : CausalViews P t} (VE : M.ViewEncoder E Qs (MV₀.withGrinding γ)) (B : ℕ) (G : Internal.GrindSearch M) {Wit R U : Type} [Fintype R]
+    [Nonempty R] {honest : Wit → R → CausalProver P t X} {Pub : Type} {pub : X → Pub}
+ {Sim : CausalJointSimulator MV₀ Pub}
+    (T : M.Preimages) {rel : Set (X × Wit)} {δ : ℝ≥0}
     (D : WitnessSampler U Wit) {relU : Set (X × U)} {η : ℝ≥0} (hD : D.MissesAtMost rel relU η)
     {X' W' : Type} [Fintype X'] [DecidableEq X'] [Fintype W'] [DecidableEq W'] (fx : X' → X)
-    (fw : W' → U) (hvzk : CausalHVZK VE.MV rel honest pub Sim δ) :
+    (fw : W' → U) (hc : ColsIgnoreNonce E) (hvzk : CausalHVZK MV₀ rel honest pub Sim δ) :
     EverlastingZeroKnowledgePure (fun x u => (fx x, fw u) ∈ relU)
-      ((M.niProverZKM B (drawProver honest D.draw) E Qs).comap fx fw) (PMF.uniformOfFintype _)
-      ((M.niJointSimulator VE.toViewRead B pub Sim T).comap fx)
+      ((M.niProverZKM B (drawProver (fun w r => (honest w r).withGrinding γ) D.draw) G E
+        Qs).comap fx fw) (PMF.uniformOfFintype _)
+      ((niGrindSimulator VE.toViewRead B G pub Sim T).comap fx)
       (fun tq Q => M.zkError δ tq Q + Q * η) := by
   have hcl : SliceClose M.saltOfBits (fun x u => (x, u) ∈ relU)
-      (M.niProverZKM B (drawProver honest D.draw) E Qs)
-      (M.niJointSimulator VE.toViewRead B pub Sim T) fun H => M.oneProofBound δ H + η :=
+      (M.niProverZKM B (drawProver (fun w r => (honest w r).withGrinding γ) D.draw) G E Qs)
+      (niGrindSimulator VE.toViewRead B G pub Sim T) fun H => M.oneProofBound δ H + η :=
     SliceClose.of_draw (e := M.drawCoinsEquiv D.Coins R) (fun _ _ _ _ _ _ => rfl)
-      (sliceClose B VE honest pub Sim T hvzk) hD
+      (sliceClose B G VE honest pub Sim T hc hvzk) hD
   have hzk := everlastingZeroKnowledgePure_of_sliceClose _ _ _ _ _
-    ((saltedLocal B VE (drawProver honest D.draw) pub Sim T).comap fx fw) (hcl.comap fx fw)
+    ((saltedLocal B G VE (drawProver honest D.draw) pub Sim T).comap fx fw) (hcl.comap fx fw)
   refine EverlastingZeroKnowledgePure.mono hzk fun tq Q => ?_
   unfold SPBCS.zkError
   have hsalt : (Fintype.card (FiatShamirSalt kS) : ℝ) = 2 ^ (8 * kS) := by
@@ -76,8 +78,8 @@ open Classical in
 (`NARG.QROM.EverlastingZeroKnowledge` of the prover program `Pv`, with uniform coins, against the
 simulator program `Sm`, both read through maps `fx`, `fw` from finite types, on the proof queries
 of `relU`, with error `ε`). At drawn witnesses (`zeroKnowledgeOfSampler`), `Pv` is `niProver` at
-`drawProver honest D.draw`, which answers a proof query `u` at the witness `D.draw u r` for fresh
-coins `r`, and `Sm` is `niSimulator`. -/
+`drawProver` of the honest prover with grinding, which answers a proof query `u` at the witness
+`D.draw u r` for fresh coins `r`, and `Sm` is `niGrindSimulatorBounded`. -/
 def EverlastingZeroKnowledgeOfFinite {U Proof Coins SimCoins : Type} [Fintype Proof]
     [DecidableEq Proof]
     [Fintype Coins] [DecidableEq Coins] [Nonempty Coins] [Fintype SimCoins]
@@ -94,22 +96,26 @@ open Classical in
 (`EverlastingZeroKnowledgeOfFinite`), at `zkError δ + Q · η`
 (`everlastingZeroKnowledge_of_sampler`). -/
 theorem zeroKnowledgeOfSampler {E : (j : ι) → (M.comp j).Encoder}
-    {V : X → FullTr P t → Bool} {Qs : ∀ x, M.IOPQueries V x} (VE : M.ViewEncoder E Qs)
-    {B : ℕ} (hb : M.FormatBounds Qs B B) {Wit R U : Type} [Fintype R] [Nonempty R]
+    {V : X → FullTr (withGrindingP P γ) t → Bool} {Qs : ∀ x, M.IOPQueries V x}
+    {MV₀ : CausalViews P t} (VE : M.ViewEncoder E Qs (MV₀.withGrinding γ)) {B : ℕ} (hb : M.FormatBounds Qs B B) (G : Internal.GrindSearch M)
+    {Wit R U : Type} [Fintype R] [Nonempty R]
     {honest : Wit → R → CausalProver P t X} {Pub : Type} {pub : X → Pub}
-    {Sim : CausalJointSimulator VE.MV Pub} (T : M.Preimages) {rel : Set (X × Wit)} {δ : ℝ≥0}
+ {Sim : CausalJointSimulator MV₀ Pub}
+    (T : M.Preimages) {rel : Set (X × Wit)} {δ : ℝ≥0}
     (D : WitnessSampler U Wit) {relU : Set (X × U)} {η : ℝ≥0} (hD : D.MissesAtMost rel relU η)
-    (hvzk : CausalHVZK VE.MV rel honest pub Sim δ) :
-    EverlastingZeroKnowledgeOfFinite (M.niProver Λ (drawProver honest D.draw) E hb)
-      (VE.niSimulator Λ hb pub Sim T) relU (fun tq Q => M.zkError δ tq Q + Q * η) := by
+    (hc : ColsIgnoreNonce E) (hvzk : CausalHVZK MV₀ rel honest pub Sim δ) :
+    EverlastingZeroKnowledgeOfFinite
+      (Internal.niProverOf M Λ (drawProver (fun w r => (honest w r).withGrinding γ) D.draw) G E hb)
+      (Internal.niSimulatorOf VE Λ hb G pub Sim T) relU
+      (fun tq Q => M.zkError δ tq Q + Q * η) := by
   intro X' W' _ _ _ _ fx fw
   apply EverlastingZeroKnowledgePure.everlastingZeroKnowledge
   rw [NARG.Prover.mapOutput_comap, NARG.Prover.encode_comap, NARG.Simulator.encode_comap,
     NARG.Prover.toFn_comap, NARG.Simulator.toFn_comap,
-    M.toFn_encode_niProver Λ (drawProver honest D.draw) E VE hb,
-    M.encode_niSimulator Λ E VE hb, toFn_niJointSimulatorProg]
-  exact everlastingZeroKnowledge_of_sampler VE B T D hD fx fw hvzk
-
+    M.toFn_encode_niProver Λ (drawProver (fun w r => (honest w r).withGrinding γ) D.draw) G E hc
+      VE hb,
+    M.encode_niGrindSimulatorBounded Λ E VE hb G pub Sim T, toFn_niGrindSimulatorProg]
+  exact everlastingZeroKnowledge_of_sampler VE B G T D hD fx fw hc hvzk
 end
 
 end GordieHowe.SPBCS

@@ -4,9 +4,8 @@
 // GordieHowe: the ML-DSA-44 private rings' embedding sources and exports.
 // A ring arm holds parts of the single-signature programs
 // (mldsa_shape_inputs.h's embeddings), and compiler/embedding.h maps every
-// held equality and every source challenge by name, the redraw copies
-// (ir::Program::redraws) among them. So each arm's source is the
-// single-signature program compiled at the arm's own policy:
+// held equality and every source challenge by name. So each arm's source
+// is the single-signature program compiled at the arm's own policy:
 //   RingSourceProfile<P, false>  the native ring's: P with the native ML-DSA
 //                                proof's rounds replaced by the native
 //                                ring's (ProofFormat::mldsa_ring_native,
@@ -76,7 +75,6 @@ namespace ring_sources_internal {
 constexpr bool same(const param_sets::DomainRounds &a,
                     const param_sets::DomainRounds &b) {
   return a.target_half == b.target_half &&
-         a.allow_second_lookup == b.allow_second_lookup &&
          a.min_skip_width == b.min_skip_width;
 }
 constexpr bool same(const param_sets::ApplicationRounds &a,

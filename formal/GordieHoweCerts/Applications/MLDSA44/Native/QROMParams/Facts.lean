@@ -100,9 +100,6 @@ instance : MLDSA44.MldsaHSelHonest Pg where
   hBitCells_eq := Generated.MLDSA44.Native.QROMParams.Names.hBitCells_eq
   memCells_eq := Generated.MLDSA44.Native.QROMParams.Names.memCells_eq
 
-/-- The native program at the QROM parameters draws SampleInBall once. -/
-instance : MLDSA44.MldsaHCopies Pg := .of_nil rfl
-
 /-- The program declares no statement bound. -/
 theorem noBounds : Pg.declaredRanges = [] := statement_ranges
 
@@ -135,7 +132,6 @@ noncomputable instance honest : Native.MldsaNativeHonest Pg RealizedProgram.fq11
     · exact Pg.inSource_of_realization predicate_mac_2enowrap_role.2
     · exact Pg.inSource_of_realization predicate_mac_role.2
   preds_cover := Generated.MLDSA44.Native.QROMParams.Names.preds_cover
-  copies := .of_nil rfl
   aCells_eq := Generated.MLDSA44.Native.QROMParams.Names.aCells_eq
   aCellOf_roles := Generated.MLDSA44.Native.QROMParams.Names.aCellOf_roles
   keyKinds := ⟨Generated.MLDSA44.Native.QROMParams.ShapeFacts.value_key_2ea_5fhat_kind,

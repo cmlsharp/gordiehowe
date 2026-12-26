@@ -273,6 +273,13 @@ variable (L) in
 def chalIdx (k : Fin K) : L.spec.ChallengeIdx :=
   ⟨chalRound k, (spec_dir_eq_V_to_P_iff _).mpr (by simp [chalRound])⟩
 
+/-- **A phase's challenge after the first follows a prover round**: the previous phase's message
+round. -/
+theorem afterProver_chalIdx (k : Fin K) (hk : 0 < (k : ℕ)) : L.spec.AfterProver (L.chalIdx k).1 :=
+  ⟨by simp only [chalIdx, chalRound]; omega, by
+    show (if (2 * (k : ℕ) - 1) % 2 = 0 then _ else _) = _
+    rw [if_neg (by omega)]⟩
+
 variable (L) in
 /-- **The challenge rounds of the protocol are the phases.** -/
 def chalIdxEquiv : Fin K ≃ L.spec.ChallengeIdx where

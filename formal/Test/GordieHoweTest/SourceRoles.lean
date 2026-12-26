@@ -30,7 +30,6 @@ open GordieHowe GordieHowe.RealizedProgram
   realizationCircuits := []
   convs := []
   rangeMessages := []
-  redraws := []
   sealing := .unsealed
 
 @[expose] def witness : SourceRoleEntry := ⟨0, .aWitness, 3, 0, some ⟨"A"⟩⟩

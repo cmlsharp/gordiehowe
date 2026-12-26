@@ -80,7 +80,7 @@ noncomputable def source :=
      proj := Ring.proj,
      eps := Ring.carrierEps (program := program) interp,
      sound := .of_rbr source_rbr_knowledge_soundness (program.roundError_final interp _),
-     eps_le := Configuration.SourceFront.eps_le_of_frac certified rfl carrierEps_le,
+     eps_le := Configuration.SourceFront.eps_le_of_frac certified carrierEps_le,
      oneNodes := Ring.oneNodes } :
     Configuration.SourceFront certified Native.CoreWit _)
 

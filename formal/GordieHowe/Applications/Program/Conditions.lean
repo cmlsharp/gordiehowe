@@ -520,8 +520,8 @@ def grantMax (h : r.ReadyFacts) (hf : r.FitsOk h) (hr : r.ReadersOk) : ℕ :=
       (chalLoad_stdReaders_le_std r.fieldReader r.fieldTable.interp.card hr))
 
 /-- **The figures' facts at the ready data**: the readers, the size bounds, the messages' bound,
-the figures' check (`ProgramFigures.Check`), the loads on the default stream and no doubled source
-challenge, each when the figures say so, and the figures' seal form the program's. -/
+the figures' check (`ProgramFigures.Check`), the loads on the default stream when the figures say
+so, and the figures' seal form the program's. -/
 structure FiguresFacts (h : r.ReadyFacts) : Prop where
   /-- The readers' check. -/
   readers : r.ReadersOk
@@ -536,8 +536,6 @@ structure FiguresFacts (h : r.ReadyFacts) : Prop where
     r.restRead (r.grantMax h fits readers)
   /-- The loads on the default stream, when the figures' default-stream decision says so. -/
   loads : r.figs.defaultLoads = true → r.figs.DefaultLoadsOk (r.numbers h fits)
-  /-- No doubled source challenge, when the figures say so. -/
-  sources : r.figs.doubledSources = false → r.program.NoDoubledSource
   /-- The figures' seal form is the program's. -/
   sealing : r.figs.sealing = r.program.sealing
 

@@ -293,25 +293,6 @@ def RowsOk (t : ℕ) : TableRows → Prop
   | .columns cols => ir.ColumnsOk t cols
   | .expr e' => ir.ExprRowsOk t e'
 
-/-- **Challenge `j'` is drawn again as challenge `j` is** (a redraw of `j`): another challenge,
-of a phase the program has and `j`'s phase, of `j`'s field and sampler, of one coordinate, and not
-itself drawn again (`redrawOf`). -/
-structure RedrawOk (j j' : ℕ) : Prop where
-  /-- Another challenge. -/
-  ne : j ≠ j'
-  /-- A challenge of a phase the program has. -/
-  phaseChal : ir.IsPhaseChal j'
-  /-- Of `j`'s phase. -/
-  phase : (ir.challenge j').phase = (ir.challenge j).phase
-  /-- Of `j`'s field. -/
-  field : ir.chalField j' = ir.chalField j
-  /-- Of `j`'s sampler. -/
-  sampler : (ir.challenge j').sampler = (ir.challenge j).sampler
-  /-- Of one coordinate. -/
-  size : (ir.challenge j').size = 1
-  /-- Not itself drawn again. -/
-  single : ir.redrawOf j' = none
-
 /-- **Table `t` is valid**: its rows are (`RowsOk`: a range `[0, T)` with `T ≤ tmax`, committed
 columns read before `α`, or an expression's coordinates read before `α`); its challenge `α` is a challenge of one coordinate, of a phase the
 program has, in the field of the table's domain, drawn outside `[0, tmax)` with `tmax` below the
@@ -1622,16 +1603,6 @@ theorem rowsOkB_iff (hwf : ir.WellFormed) (t : ℕ) (rows : TableRows) :
     · intro h
       refine ⟨fun k hk => by simpa using h.refs k hk, fun v hv => ?_⟩
       exact (readsBeforeB_iff hwf _ v).2 (h.reads v ((mem_nodesOf hwf.refsOrdered h.refs v).1 hv))
-
-/-- **`redrawOkB` decides `RedrawOk`.** -/
-theorem redrawOkB_iff (j j' : ℕ) : ir.redrawOkB j j' = true ↔ ir.RedrawOk j j' := by
-  simp only [redrawOkB, Bool.and_eq_true, bne_iff_ne, ne_eq, decide_eq_true_eq, beq_iff_eq,
-    Option.isNone_iff_eq_none]
-  constructor
-  · rintro ⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩
-    exact ⟨h1, h2, h3, h4, h5, h6, h7⟩
-  · intro h
-    exact ⟨⟨⟨⟨⟨⟨h.ne, h.phaseChal⟩, h.phase⟩, h.field⟩, h.sampler⟩, h.size⟩, h.single⟩
 
 theorem tableOkB_iff (hwf : ir.WellFormed) (t : ℕ) :
     ir.tableOkB t = true ↔ ir.TableOk t := by

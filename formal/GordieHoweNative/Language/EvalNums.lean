@@ -10,7 +10,8 @@ public import GordieHoweNative.ProofSystem.FieldProof.OpeningNums
 /-!
 # GordieHowe: the numbers of the evaluation test
 
-`EvalNums`: the four numbers the compiler fixes at an evaluation domain (`N`, `k`, `s`, `t`), the
+`EvalNums`: the numbers the compiler fixes at an evaluation domain (`N`, `k`, `s`, `t`, and the
+column point's grind bits `w` and nonce width `nb`), the
 test's other numbers as definitions of them, the conditions the proved statements need of them
 (`EvalNums.Valid`), and their fit at a field (`EvalNums.Fits`), each with its test.
 -/
@@ -30,7 +31,10 @@ def PolyTest.Eval.excludesOne : FirstRound → Bool
   | .outside e => decide (1 ∈ e)
 
 /-- **The numbers of the evaluation test**: the code's positions `N`, the row dimension `k`, the
-batching degree `s` and the opened columns `t`. The test's other numbers are functions of these
+batching degree `s`, the opened columns `t`, and the grind bits `w` and nonce width `nb` of the
+column point (`LigeroMode::grind_bits` and `grind_nonce_bytes`, `lib/ligero/ligero_verifier.h:521-524`
+and `lib/random/transcript.h:204` at v2-grind f34e391a7; `0` for a column point that is not
+ground). The test's other numbers are functions of the first
 four: the encoded block (`blockEnc`), the cutoff (`a`), the cube's positions (`kappa`) and
 variables (`nu`), and the first round's challenge (`first`). -/
 structure EvalNums where
@@ -42,7 +46,15 @@ structure EvalNums where
   s : Nat
   /-- The opened columns, which are the blinding cells of a row. -/
   t : Nat
+  /-- The grind bits of the column point. -/
+  w : Nat := 0
+  /-- The nonce width of the column point, in bytes. -/
+  nb : Nat := 0
   deriving Repr, DecidableEq
+
+/-- **The column point's test bytes**: `⌈w / 8⌉` (`IOP.grindTestBytes`; the C++
+`grind_test_bytes`, `lib/random/transcript.h:180`). -/
+def EvalNums.testBytes (n : EvalNums) : Nat := (n.w + 7) / 8
 
 /-- **The encoded block**: the logical positions and the leaves of a row. -/
 def EvalNums.blockEnc (n : EvalNums) : Nat := n.N + n.k
@@ -82,17 +94,22 @@ structure EvalNums.Valid (n : EvalNums) : Prop where
   cube_fill : n.kappa = 2 ^ n.nu ∨ 2 ^ (n.nu - 1) + 2 ≤ n.kappa
   /-- The cutoff is within the code. -/
   a_le_N : n.a ≤ n.N
+  /-- The column point's nonce has at most `2^8` bytes: the C++ nonce width
+  `grind_nonce_bytes(w, k)` is at most `4` at `w ≤ kMaxGrindBits = 16` and `k ≤ 48`
+  (`lib/random/transcript.h:176`, `:198-209`). -/
+  nb_le : n.nb ≤ 2 ^ 8
 
 /-- **The validity check of the evaluation test's numbers**, as a Boolean. -/
 def EvalNums.validB (n : EvalNums) : Bool :=
   decide (0 < n.t) && decide (n.t + 2 ≤ n.k) &&
-    (n.kappa == 2 ^ n.nu || decide (2 ^ (n.nu - 1) + 2 ≤ n.kappa)) && decide (n.a ≤ n.N)
+    (n.kappa == 2 ^ n.nu || decide (2 ^ (n.nu - 1) + 2 ≤ n.kappa)) && decide (n.a ≤ n.N) &&
+    decide (n.nb ≤ 2 ^ 8)
 
 /-- **The Boolean validity check decides validity.** -/
 theorem EvalNums.validB_iff {n : EvalNums} : n.validB = true ↔ n.Valid := by
   simp only [validB, Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq, beq_iff_eq]
-  exact ⟨fun ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩ => ⟨h1, h2, h3, h4⟩,
-    fun ⟨h1, h2, h3, h4⟩ => ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩⟩
+  exact ⟨fun ⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩ => ⟨h1, h2, h3, h4, h5⟩,
+    fun ⟨h1, h2, h3, h4, h5⟩ => ⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩⟩
 
 /-- **Validity is decidable**, by the Boolean validity check. -/
 instance EvalNums.instDecidableValid (n : EvalNums) : Decidable n.Valid :=

@@ -225,14 +225,12 @@ class MldsaEmulatedHonest (program : RealizedProgram) [N : MldsaENames program] 
   /-- The realization's predicates and the MAC's role predicates are no source predicates. -/
   realPreds : ∀ q ∈ N.realizationPreds, program.inSource (program.predicate q) = false
   /-- **Every predicate is a held one, one of the program's own or a realization's**: the emulated
-  predicate of a held native predicate of domain `H` (`MldsaNNames.hPreds`) or of the second
-  SampleInBall draw (`MldsaNNames.secondDrawPreds`); one of domain `A`'s
+  predicate of a held native predicate of domain `H` (`MldsaNNames.hPreds`); one of domain `A`'s
   (`MldsaENames.algebraPreds`) or the crossing (`MldsaENames.macEqual`); or one of
   the realization's (`MldsaENames.realizationPreds`). -/
   coverage : ∀ q < program.predicates.length,
     (∃ p ∈ MldsaEmbed.held program, p.2 = q ∧
-      ((((NN).hPreds.lo : ℕ) ≤ p.1 ∧ p.1 ≤ (NN).hPreds.hi) ∨
-        p.1 ∈ (NN).secondDrawPreds.map RealizedProgram.Id.val)) ∨
+      ((NN).hPreds.lo : ℕ) ≤ p.1 ∧ p.1 ≤ (NN).hPreds.hi) ∨
       q ∈ N.algebraPreds.map RealizedProgram.Id.val ∨ q = MldsaENames.macEqual program ∨
       q ∈ N.realizationPreds.map RealizedProgram.Id.val
   /-- `mac.equal.shape.right`, the A operand of the crossing, has `6656` coordinates. -/
@@ -262,13 +260,6 @@ class MldsaEmulatedHonest (program : RealizedProgram) [N : MldsaENames program] 
           RealizedProgram.Id.val).contains u) ||
       (program.valueField v == 0 && (program.value v).node.map (·.name) == some "GF(p^1)" &&
         (aValues program L).contains v)) = true
-  /-- **The second SampleInBall draw's held predicates are renamed**
-  (`MldsaNNames.secondDrawPreds`): each held pair's emulated predicate is its native one under the
-  renaming. -/
-  secondDrawCorr : ∀ p ∈ MldsaEmbed.held program,
-    p.1 ∈ (NN).secondDrawPreds.map RealizedProgram.Id.val →
-      (nat).equalCorrB program σ hV (MldsaEmbed.R program) ((nat).predicate p.1).body
-        (program.predicate p.2).body = true
 
 variable [MldsaEAlgebra program] {F0 FH : FieldInterp} [RealizedProgram.PrimeCastField F0 pGold]
   [HField FH] [MldsaHHonest nat] [MldsaHSample nat] [MldsaHSelHonest nat]

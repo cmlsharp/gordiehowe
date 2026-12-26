@@ -16,6 +16,10 @@ public import GordieHowe.Model.IOP.HVZK
 public import GordieHowe.SPBCS.Sampler.Preimage
 public import GordieHowe.SPBCS.Merkle.TreeProg
 public import GordieHowe.Model.IOP.CausalHVZK
+public import GordieHowe.SPBCS.Attempts
+public import GordieHowe.SPBCS.KeyCollision
+public import GordieHowe.SPBCS.Sampler.GrindPreimage
+public import GordieHowe.Model.IOP.CausalGrind
 
 @[expose] public section
 
@@ -43,13 +47,13 @@ merges:
   round content), so given the slice there the keys are digests of the slice at distinct further
   inputs, and two keys collide with probability at most `keyCollision (t.size n) k`
   (`prob_lazyKey_not_injective_le`);
-* the simulator (`niJointSimulator`) runs a joint simulator of the composite's observation, draws
-  each challenge's stream by preimage, builds every leaf's chain, reads the final digests and the
-  keys from the oracle and programs each challenge's stream at the `xof` input of its key and the
-  salt.
+* the simulator (`niGrindSimulator`) runs a joint simulator of the base composite's observation,
+  draws one stream per attempt of the search and each challenge's rest by preimage, builds every
+  leaf's chain, reads the final digests and the keys from the oracle and programs each attempt's
+  stream at the `xof` input of its key and the salt.
 
-The bound per proof query is the compiler's `oneProofBound δ`: `keyCollision (t.size n) k + overrun +
-δ + |Pos| · leafMax`; the error of the game is the compiler's `zkError δ`.
+The bound per proof query is the compiler's `oneProofBound δ`: `keyCollisionBound + overrun + δ +
+|Pos| · leafMax`; the error of the game is the compiler's `zkError δ`.
 -/
 
 /-!
@@ -69,11 +73,12 @@ and leaf draws, and the one-proof bound. The theorem is `everlastingZeroKnowledg
 * distinct challenges have distinct chain inputs (`GordieHowe.SPBCS.lazyInput_injective`: the contents differ in the
   leaf or in the number of own items), so the keys collide with probability at most
   `keyCollision (t.size n) k`;
-* the simulator (`GordieHowe.SPBCS.niJointSimulator`) runs a joint simulator of the composite's observation, draws
-  each challenge's stream by preimage, builds every leaf's chain and programs each challenge's
-  stream at the `xof` input of the key of its chain input and the salt.
+* the simulator (`GordieHowe.SPBCS.niGrindSimulator`) runs a joint simulator of the base
+  composite's observation, draws one stream per attempt of the search, builds every leaf's chain
+  and programs each attempt's stream at the `xof` input of the key of its chain input and the
+  salt.
 
-The bound per proof query is `keyCollision (t.size n) k + overrun + δ + |Pos| · leafMax`, and the
+The bound per proof query is `keyCollisionBound + overrun + δ + |Pos| · leafMax`, and the
 game's bound `zkError` adds the two O2H steps and the salt collisions.
 -/
 
@@ -160,9 +165,7 @@ variable {M} in
 message views `MV`, the observation of `CausalHVZK`): read-off functions agreeing with the
 transcript's writes and opened columns. Correspondence obligations of the instance. -/
 structure Reveal (E : (j : ι) → (M.comp j).Encoder) {V : X → FullTr P t → Bool}
-    (Qs : ∀ x, M.IOPQueries V x) where
-  /-- How the verifier reads every leaf's prover messages. -/
-  MV : CausalViews P t
+    (Qs : ∀ x, M.IOPQueries V x) (MV : CausalViews P t) where
   /-- The writes read off a view, as functions of the roots. -/
   writesOf : X → Chs P t → CausalView MV → Option M.RootWriteFn
   /-- The column bytes of a position read off a view. -/
@@ -177,7 +180,7 @@ variable {M} in
 /-- **The view laws**: the observation, and the opened positions as a function of the challenges on
 chains with a write at every prover round. -/
 structure ViewEncoder (E : (j : ι) → (M.comp j).Encoder) {V : X → FullTr P t → Bool}
-    (Qs : ∀ x, M.IOPQueries V x) extends Reveal E Qs where
+    (Qs : ∀ x, M.IOPQueries V x) (MV : CausalViews P t) extends Reveal E Qs MV where
   /-- The opened positions as a function of the statement and the challenges. -/
   posC : X → Chs P t → List M.Pos
   /-- On chains with a write at every prover round, the queried positions are `posC`. -/
@@ -238,26 +241,6 @@ theorem prob_reject_le :
           (fun s => ((M.comp c.leaf.label).sampler c.idx).sample s = none)
     _ ≤ _ := ((M.comp c.leaf.label).sampler c.idx).prob_none_le
 
-/-! ### The honest proof as a built proof -/
-
-section Honest
-
-variable {M}
-variable (E : (j : ι) → (M.comp j).Encoder) (prv : CausalProver P t X) (x : X)
-  (ν : M.Pos → MerkleSalt kN) (σ : FiatShamirSalt kS) (h : Query k kN kS L → Out k e)
-
-/-- The honest writes at the challenges read from the streams `ρ`. -/
-def honestWrite' (ρ : ChIdx P t → Out k e) : M.RootWriteFn := fun p i rts =>
-  (E p.label).write i (prv.run x (M.chOfStreams ρ) p i.1) rts
-
-/-- The honest opened leaves at the positions `ps`, at the challenges read from `ρ`. -/
-def honestOpened (ρ : ChIdx P t → Out k e) (ps : List M.Pos) :
-    List (MerkleLeaf kN L) :=
-  ps.map fun q => ⟨ν q, (E q.leaf.label).cols q.pos.msg
-    (prv.run x (M.chOfStreams ρ) q.leaf q.pos.msg.1) q.pos.tree q.pos.leaf⟩
-
-end Honest
-
 /-! ### The prover of the game -/
 
 section Prover
@@ -296,12 +279,10 @@ end Prover
 
 /-! ### The simulator -/
 
-/-- **What a simulator reads off a composite view**: the message views, the writes and opened
-columns read off a view, and the opened positions of the challenges. The view laws without their
+/-- **What a simulator reads off a composite view** of the message views `MV`: the writes and
+opened columns read off a view, and the opened positions of the challenges. The view laws without their
 laws and without the query phases. -/
-structure ViewRead where
-  /-- How the verifier reads every leaf's prover messages. -/
-  MV : CausalViews P t
+structure ViewRead (MV : CausalViews P t) where
   /-- The writes read off a view, as functions of the roots. -/
   writesOf : X → Chs P t → CausalView MV → Option M.RootWriteFn
   /-- The column bytes of a position read off a view. -/
@@ -314,7 +295,7 @@ variable {M} in
 opened positions number at most `B`; and every tree has at most `B` leaves. A property of the
 read-off functions, discharged from the format bounds of the query phases
 (`ViewEncoder.formatBounds`). -/
-structure ViewRead.FormatBounds (VR : M.ViewRead) (B : ℕ) : Prop where
+structure ViewRead.FormatBounds {MV : CausalViews P t} (VR : M.ViewRead MV) (B : ℕ) : Prop where
   /-- At most `B` opened positions where the view decodes. -/
   posC_le : ∀ x ch o wr, VR.writesOf x ch o = some wr → (VR.posC x ch).length ≤ B
   /-- At most `B` leaves per tree. -/
@@ -322,9 +303,8 @@ structure ViewRead.FormatBounds (VR : M.ViewRead) (B : ℕ) : Prop where
 
 /-- **What a simulator reads off the view of the view laws `VE`.** -/
 abbrev ViewEncoder.toViewRead {M : SPBCS Mg P X k kN kS L e} {E : (j : ι) → (M.comp j).Encoder}
-    {V : X → FullTr P t → Bool} {Qs : ∀ x, M.IOPQueries V x} (VE : ViewEncoder E Qs) :
-    M.ViewRead where
-  MV := VE.MV
+    {V : X → FullTr P t → Bool} {Qs : ∀ x, M.IOPQueries V x} {MV : CausalViews P t}
+    (VE : ViewEncoder E Qs MV) : M.ViewRead MV where
   writesOf := VE.writesOf
   colOf := VE.colOf
   posC := VE.posC
@@ -332,139 +312,70 @@ abbrev ViewEncoder.toViewRead {M : SPBCS Mg P X k kN kS L e} {E : (j : ι) → (
 /-- **The preimage samplers of the composite**: one per challenge, for its sampler. -/
 abbrev Preimages : Type 1 := ∀ c : ChIdx P t, ((M.comp c.leaf.label).sampler c.idx).Preimage
 
-variable (VR : M.ViewRead) {Pub : Type}
-
-/-- **The coins of the simulator after the salt**: the joint simulator's coins, the preimage
-samplers' coins of each challenge, a Merkle salt and a digest per position. -/
-@[ext]
-structure JointSimCoins (S : CausalJointSimulator VR.MV Pub) (T : M.Preimages) : Type where
-  /-- The joint simulator's coins. -/
-  sim : S.Coins
-  /-- The preimage sampler's coins of each challenge. -/
-  pre : ∀ c, (T c).Coins
-  /-- The Merkle salt of each position. -/
-  merkleSalts : M.Pos → MerkleSalt kN
-  /-- The digest of each position. -/
-  digests : M.Pos → Digest k
-
-variable {VR} in
-/-- The simulator's coins as their four parts. -/
-def JointSimCoins.equivProd (S : CausalJointSimulator VR.MV Pub) (T : M.Preimages) :
-    M.JointSimCoins VR S T ≃
-      S.Coins × (∀ c, (T c).Coins) × (M.Pos → MerkleSalt kN) × (M.Pos → Digest k) where
-  toFun c := (c.sim, c.pre, c.merkleSalts, c.digests)
-  invFun q := ⟨q.1, q.2.1, q.2.2.1, q.2.2.2⟩
-  left_inv _ := rfl
-  right_inv _ := rfl
-
-instance (S : CausalJointSimulator VR.MV Pub) (T : M.Preimages) :
-    Fintype (M.JointSimCoins VR S T) :=
-  Fintype.ofEquiv _ (JointSimCoins.equivProd M S T).symm
-
-instance (S : CausalJointSimulator VR.MV Pub) (T : M.Preimages) :
-    Nonempty (M.JointSimCoins VR S T) :=
-  ⟨⟨Classical.arbitrary _, fun _ => Classical.arbitrary _, fun _ => Classical.arbitrary _,
-    fun _ => Classical.arbitrary _⟩⟩
-
-/-- The simulator's coins have decidable equality (classically: the joint simulator's and the
-preimage samplers' coins carry no decision). Salted coins over them decide through `SaltedCoins`'
-instance on top of this one, so the salted simulator coins have one decision instance. -/
-noncomputable instance instDecidableEqJointSimCoins (S : CausalJointSimulator VR.MV Pub)
-    (T : M.Preimages) : DecidableEq (M.JointSimCoins VR S T) :=
-  Classical.decEq _
-
-variable (B : ℕ) [∀ j i, Fintype ((M.comp j).MessageWrite i)]
-
-section Joint
-
-variable {M VR B} {E : (j : ι) → (M.comp j).Encoder} {V : X → FullTr P t → Bool}
-  {Qs : ∀ x, M.IOPQueries V x} (VE : M.ViewEncoder E Qs) {Wit R : Type} [Fintype R] [Nonempty R]
-  (honest : Wit → R → CausalProver P t X) (pub : X → Pub)
-  (S : CausalJointSimulator VE.MV Pub) (T : M.Preimages)
-
-variable (H : Bits (queryBits k kN kS L) → XOut k e) (x : X)
-
-variable {rel : Set (X × Wit)} {δ : ℝ≥0}
-
-omit [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
-/-- **The view at the joint simulator**: for every function `G` of the challenges, the streams and
-the view, the law of `G` at the honest view at the challenges read from uniform streams and the
-law of `G` at the joint simulator with streams drawn by preimage are within `overrun + δ`. -/
-theorem tvDist_obs_joint_le {β : Type} (hvzk : CausalHVZK VE.MV rel honest pub S δ) {w : Wit}
-    (hw : (x, w) ∈ rel) (G : Chs P t → (ChIdx P t → Out k e) → CausalView VE.MV → PMF β) :
-    PMF.tvDist
-      ((PMF.uniformOfFintype (ChIdx P t → Out k e)).bind fun ρ =>
-        (PMF.uniformOfFintype R).bind fun r =>
-          G (M.chOfStreams ρ) ρ (VE.MV.view ((honest w r).run x (M.chOfStreams ρ))))
-      ((S.law (pub x)).bind fun v => (Sampler.preLaw T v.challenges).bind fun ρ =>
-        G v.challenges ρ v) ≤
-      M.overrun.toReal + δ := by
-  classical
-  set K : (ChIdx P t → Out k e) → PMF β := fun ρ => (PMF.uniformOfFintype R).bind fun r =>
-    G (M.chOfStreams ρ) ρ (VE.MV.view ((honest w r).run x (M.chOfStreams ρ)))
-  set κ : CausalView VE.MV → PMF β := fun v =>
-    (Sampler.preLaw T v.challenges).bind fun ρ => G v.challenges ρ v
-  by_cases hne : ∀ c : ChIdx P t, ∃ s, (((M.comp c.leaf.label).sampler c.idx).sample s).isSome
-  · set Bm : PMF β := (PMF.uniformOfFintype (Chs P t)).bind fun ch =>
-      (Sampler.preLaw T ch).bind fun ρ => (PMF.uniformOfFintype R).bind fun r =>
-        G ch ρ (VE.MV.view ((honest w r).run x ch)) with hBm
-    have hB1 : Bm = ((PMF.uniformOfFintype (Chs P t)).bind (Sampler.preLaw T)).bind K := by
-      rw [hBm, PMF.bind_bind]
-      congr 1
-      funext ch
-      rw [Sampler.preLaw, PMF.bind_map, PMF.bind_map]
-      congr 1
-      funext r
-      have hch : M.chOfStreams (Sampler.preStreams T ch r) = ch := funext fun c => by
-        simp [chOfStreams, Sampler.sample_preStreams T hne ch r c]
-      simp only [Function.comp_apply, K, hch]
-    have hB2 : Bm = (VE.MV.honestView honest x w).bind κ := by
-      rw [hBm, CausalViews.honestView, PMF.bind_bind]
-      congr 1
-      funext ch
-      rw [PMF.bind_map]
-      have hv : ∀ r, (VE.MV.view ((honest w r).run x ch)).challenges = ch := fun r =>
-        CausalProver.challenges_run _ x ch
-      have hf : (κ ∘ fun r => VE.MV.view ((honest w r).run x ch)) = fun r =>
-          (Sampler.preLaw T ch).bind fun ρ => G ch ρ (VE.MV.view ((honest w r).run x ch)) :=
-        funext fun r => by simp only [Function.comp_apply, κ, hv]
-      rw [hf]
-      exact PMF.bind_comm _ _ _
-    have h1 : PMF.tvDist ((PMF.uniformOfFintype (ChIdx P t → Out k e)).bind K) Bm ≤
-        M.overrun.toReal := by
-      rw [hB1]
-      refine (PMF.tvDist_bind_right_le _ _ _).trans ((Sampler.tvDist_preLaw_le T).trans ?_)
-      exact ENNReal.toReal_mono M.overrun_ne_top M.prob_reject_le
-    have h2 : PMF.tvDist Bm ((S.law (pub x)).bind κ) ≤ δ := by
-      rw [hB2]
-      exact (PMF.tvDist_bind_right_le _ _ _).trans (hvzk x w hw)
-    have tr := PMF.tvDist_triangle ((PMF.uniformOfFintype (ChIdx P t → Out k e)).bind K) Bm
-      ((S.law (pub x)).bind κ)
-    exact tr.trans (add_le_add h1 h2)
-  · push Not at hne
-    obtain ⟨c, hc⟩ := hne
-    have hone : Pr[ρ ← (ChIdx P t → Out k e) : ∃ c : ChIdx P t,
-        ((M.comp c.leaf.label).sampler c.idx).sample (ρ c).stream = none] = 1 := by
-      rw [probUniform_eq_card_div, Finset.filter_true_of_mem fun ρ _ =>
-        ⟨c, by simpa using hc (ρ c).stream⟩, Finset.card_univ]
-      exact ENNReal.div_self (by simp) (ENNReal.natCast_ne_top _)
-    have hov : 1 ≤ M.overrun.toReal := by
-      have := ENNReal.toReal_mono M.overrun_ne_top (hone ▸ M.prob_reject_le)
-      simpa using this
-    have hδ : (0 : ℝ) ≤ δ := δ.2
-    exact (PMF.tvDist_le_one _ _).trans (by linarith)
-
-end Joint
-
-/-- **The zero-knowledge error of the composite** at the HVZK error `δ`, `t` queries and `Q`
-proof queries: `4Qt/2^(4kS) + Q(Q - 1)/2^(8kS) + Q · (keyCollision (t.size n) k + overrun + δ +
-|Pos| · SPBCS.leafBound k kN L)`. -/
-noncomputable def zkError (δ : ℝ≥0) (tq Q : ℕ) : ℝ :=
-  4 * Q * tq / 2 ^ (4 * kS) + Q * (Q - 1) / 2 ^ (8 * kS) +
-    Q * ((SPBCS.keyCollision (t.size n) k).toReal + M.overrun.toReal + δ +
-      Fintype.card M.Pos * SPBCS.leafBound k kN L)
-
 end
+
+/-! ### The view laws with grinding -/
+
+section WithGrinding
+
+variable {ι : Type} {n : ι → ℕ} {P : (j : ι) → ProtocolSpec (n j)}
+  [∀ j i, Fintype ((P j).Challenge i)] [∀ j i, DecidableEq ((P j).Challenge i)] {t : SPTerm ι}
+  {Mg : Merges t} {X : Type} {M : SPBCS Mg P X k kN kS L e} {E : (j : ι) → (M.comp j).Encoder}
+  {V : X → FullTr P t → Bool} {Qs : ∀ x, M.IOPQueries V x} {MV : CausalViews P t}
+
+/-- **What the compiled proof reveals, with grinding**: the reveal laws `Rv` at the model with
+grinding `M.withGrinding ρ S`, its encoders (`encodersWithGrinding`), its query phases
+(`IOPQueries.withGrinding`) and the views with grinding `MV.withGrinding ρ`: the writes read off
+the view without grinding (`CausalView.dropGrinding`) with what grinding adds read off the extra
+entries (`CausalView.extras`), the columns of `Rv` without grinding. -/
+def Reveal.withGrinding (Rv : M.Reveal E Qs MV) (ρ : GrindRoles n) (S : M.Grinding ρ) :
+    (M.withGrinding ρ S).Reveal (M.encodersWithGrinding ρ S E)
+      (fun x => (Qs x).withGrinding ρ S) (MV.withGrinding ρ) where
+  writesOf x ch v := (Rv.writesOf x ch.dropGrinding v.dropGrinding).bind fun wr =>
+    v.extras.map fun ex p i rts => (ρ p.label i.1).attach (wr p ⟨i.1, i.2⟩ rts) (ex p i)
+  colOf x ch v q := Rv.colOf x ch.dropGrinding v.dropGrinding q.dropGrinding
+  writesOf_obs x ch tr := by
+    show (Rv.writesOf x ch.dropGrinding ((MV.withGrinding ρ).view tr).dropGrinding).bind _ = _
+    rw [CausalViews.view_dropGrinding, Rv.writesOf_obs, Option.bind_some,
+      CausalViews.extras_view]
+    exact congrArg some (funext fun p => funext fun i => funext fun rts =>
+      GrindRound.attach_map_drop (ρ p.label i.1) (fun m => (E p.label).write ⟨i.1, i.2⟩ m rts)
+        (tr p i.1))
+  colOf_obs x chs ch tr hch q hq := by
+    obtain ⟨q₀, hq₀, rfl⟩ := List.mem_map.1 hq
+    show Rv.colOf x ch.dropGrinding ((MV.withGrinding ρ).view tr).dropGrinding q₀ = _
+    rw [CausalViews.view_dropGrinding]
+    exact Rv.colOf_obs x (M.dropChains S chs) ch.dropGrinding tr.dropGrinding
+      (by rw [FullTr.challenges_dropGrinding, hch]) q₀ hq₀
+
+/-- **The view laws with grinding** of the view laws `VE`: what the compiled proof reveals with
+grinding (`Reveal.withGrinding`), and the positions of `VE` at the positions with grinding
+(`Pos.withGrinding`). -/
+def ViewEncoder.withGrinding (VE : M.ViewEncoder E Qs MV) (ρ : GrindRoles n) (S : M.Grinding ρ) :
+    (M.withGrinding ρ S).ViewEncoder (M.encodersWithGrinding ρ S E)
+      (fun x => (Qs x).withGrinding ρ S) (MV.withGrinding ρ) where
+  toReveal := VE.toReveal.withGrinding ρ S
+  posC x ch := (VE.posC x ch.dropGrinding).map (Pos.withGrinding ρ S)
+  pos_eq x chs ch hW := by
+    show ((Qs x).pos (M.dropChains S chs) ch.dropGrinding).map (Pos.withGrinding ρ S) = _
+    rw [VE.pos_eq x _ _ (writesAll_dropChains hW)]
+
+/-- **The preimage samplers of a grinding**: those of its compiled model `S.model`, one per
+challenge with grinding, for its sampler (at a `check` round, the split's). -/
+abbrev Grinding.Preimages {ρ : GrindRoles n} (S : M.Grinding ρ) : Type 1 := S.model.Preimages
+
+/-- **The format bounds with grinding**: the query phases with grinding open the positions of the
+query phases, and the trees keep their leaves. -/
+theorem FormatBounds.withGrinding {NQ N : ℕ} (hb : M.FormatBounds Qs NQ N) (ρ : GrindRoles n)
+    (S : M.Grinding ρ) :
+    (M.withGrinding ρ S).FormatBounds (fun x => (Qs x).withGrinding ρ S) NQ N where
+  pos_le x chs ch := by
+    show (List.map _ ((Qs x).pos _ _)).length ≤ NQ
+    rw [List.length_map]
+    exact hb.pos_le x _ _
+  nLeaves_le p i τ := hb.nLeaves_le p ⟨i.1, i.2⟩ τ
+
+end WithGrinding
 
 section
 
@@ -483,8 +394,8 @@ namespace Internal
 hybrid games of this file (below) and of `GordieHowe/SPBCS/ZeroKnowledgeROMQuery.lean` build their
 replies with it; within the format bounds it is the constructor of a bounded proof
 (`encodeTotal_of_bounded`), which is how the theorems about the prover `niProver` and the simulator
-`niSimulator` are reached. The simulator with the total encoding (`niSimulatorTotal`, through
-`jointProg`) replies with it, and statements about `niJointSimulatorProg` reach it that way. -/
+`niGrindSimulatorBounded` are reached. The simulator with the total encoding
+(`niGrindSimulatorTotal`) replies with it. -/
 def encodeTotal (B : ℕ) (π : M.NIProof) : M.Response B :=
   if h : M.Bounded B π then some ⟨π, h⟩ else none
 
@@ -633,50 +544,25 @@ theorem buildLeaf_congr {h₁ h₂ : Query k kN kS L → Out k e}
   | zero => rfl
   | succ r ih => rw [buildLeaf, buildLeaf, ih, hitem]
 
+omit [∀ j i, Nonempty ((P j).Challenge i)] in
+/-- **A built chain reads the writes only at the prover rounds below its length.** -/
+theorem buildLeaf_congr_wr (h : Query k kN kS L → Out k e) (ρ : ChIdx P t → Out k e)
+    {wr wr' : M.RootWriteFn} (ld : M.Pos → Digest k) (p : t.Leaf) : ∀ r,
+      (∀ i : (P p.label).MessageIdx, i.1.1 < r → wr p i = wr' p i) →
+      M.buildLeaf h ρ wr ld p r = M.buildLeaf h ρ wr' ld p r
+  | 0, _ => rfl
+  | r + 1, hw => by
+    rw [buildLeaf, buildLeaf, buildLeaf_congr_wr h ρ ld p r fun i hi => hw i (by omega)]
+    congr 2
+    unfold buildItem
+    by_cases hr : r < n p.label
+    · rw [dite_eq_left hr, dite_eq_left hr]
+      by_cases hd : (P p.label).dir ⟨r, hr⟩ = .P_to_V
+      · rw [dite_eq_left hd, dite_eq_left hd, hw ⟨⟨r, hr⟩, hd⟩ (by simp)]
+      · rw [dite_eq_right hd, dite_eq_right hd]
+    · rw [dite_eq_right hr, dite_eq_right hr]
+
 end Build
-
-/-! ### The honest proof as a built proof -/
-
-section Honest
-
-variable {M}
-variable (E : (j : ι) → (M.comp j).Encoder) (prv : CausalProver P t X) (x : X)
-  (ν : M.Pos → MerkleSalt kN) (σ : FiatShamirSalt kS) (h : Query k kN kS L → Out k e)
-
-/-- The honest leaf digests at the challenges read from the streams `ρ`. -/
-def honestDigest (ρ : ChIdx P t → Out k e) (q : M.Pos) : Digest k :=
-  MerkleTree.leafDigest h ⟨ν q, (E q.leaf.label).cols q.pos.msg
-    (prv.run x (M.chOfStreams ρ) q.leaf q.pos.msg.1) q.pos.tree q.pos.leaf⟩
-
-/-- The honest heap of a tree is the heap of the honest leaf digests. -/
-theorem root_leafFn (ρ : ChIdx P t → Out k e) (p : t.Leaf) (i : (P p.label).MessageIdx)
-    (τ : Fin ((M.comp p.label).nTrees i)) :
-    (fun j => MerkleTree.leafDigest h (leafFn E ν p i (prv.run x (M.chOfStreams ρ) p i.1) τ j)) =
-      M.leafDigestsOf h (honestDigest E prv x ν h ρ) p i τ := by
-  funext j
-  by_cases hj : j < (M.comp p.label).nLeaves i τ
-  · simp [leafDigestsOf, honestDigest, hj, leafFn]
-  · simp [leafDigestsOf, defaultLeafDigest, hj, leafFn]
-
-/-- The honest write is the built write at the honest leaf digests. -/
-theorem honestWrite_eq (ρ : ChIdx P t → Out k e) (p : t.Leaf) (i : (P p.label).MessageIdx) :
-    honestWrite E ν h p i (prv.run x (M.chOfStreams ρ) p i.1) =
-      honestWrite' E prv x ρ p i (M.rootsOf h (honestDigest E prv x ν h ρ) p i) := by
-  have h1 : (fun τ => MerkleTree.root h ((M.comp p.label).nLeaves i τ)
-      (leafFn E ν p i (prv.run x (M.chOfStreams ρ) p i.1) τ)) =
-      M.rootsOf h (honestDigest E prv x ν h ρ) p i := by
-    funext τ
-    simp only [MerkleTree.root, MerkleTree.treeDigest, rootsOf]
-    rw [root_leafFn]
-  simp only [honestWrite, honestWrite', h1]
-
-end Honest
-
-/-- **The one-proof bound** `η H` of the composite: key collision over all rounds, overrun, the
-HVZK error `δ`, and one leaf distance per position. -/
-noncomputable def oneProofBound (δ : ℝ≥0) (H : Bits (queryBits k kN kS L) → XOut k e) : ℝ :=
-  (SPBCS.keyCollision (t.size n) k).toReal + M.overrun.toReal + δ +
-    Fintype.card M.Pos * SPBCS.leafMax (fun b => outEquiv k e (H b))
 
 /-! ### The built chains in the streams -/
 
@@ -698,9 +584,6 @@ theorem rootsOf_congr_ld (h : Query k kN kS L → Out k e) {ld ld' : M.Pos → D
     · rfl
   simp only [rootsOf, this]
 
-variable (E : (j : ι) → (M.comp j).Encoder) (prv : CausalProver P t X) (x : X)
-  (ν : M.Pos → MerkleSalt kN)
-
 /-- The derived challenges of the leaves before `p` read only the streams of earlier global
 rounds. -/
 theorem chOfStreams_congr_before {ρ ρ' : ChIdx P t → Out k e} {p : t.Leaf}
@@ -710,40 +593,6 @@ theorem chOfStreams_congr_before {ρ ρ' : ChIdx P t → Out k e} {p : t.Leaf}
   have := c.idx.1.2
   simp only [chOfStreams]
   rw [hρ c (by unfold gIdx; omega)]
-
-/-- **The honest built chain of a leaf is causal in the streams**: its first `r` items read only
-the streams of the challenges before global round `p.off + r`. -/
-theorem buildLeaf_honest_congr (h : Query k kN kS L → Out k e) {ρ ρ' : ChIdx P t → Out k e}
-    (p : t.Leaf) : ∀ r, (∀ j : ChIdx P t, gIdx j < p.off n + r → ρ j = ρ' j) →
-      M.buildLeaf h ρ (honestWrite' E prv x ρ) (honestDigest E prv x ν h ρ) p r =
-        M.buildLeaf h ρ' (honestWrite' E prv x ρ') (honestDigest E prv x ν h ρ') p r
-  | 0, _ => rfl
-  | r + 1, hρ => by
-    rw [buildLeaf, buildLeaf, buildLeaf_honest_congr h p r fun j hj => hρ j (by omega)]
-    congr 2
-    have hmsg : ∀ i : (P p.label).MessageIdx, i.1.1 ≤ r →
-        prv.run x (M.chOfStreams ρ) p i.1 = prv.run x (M.chOfStreams ρ') p i.1 := fun i hi =>
-      CausalProver.run_message_congr prv x p i
-        (chOfStreams_congr_before fun j hj => hρ j (by omega)) fun j hj => by
-          simp only [chOfStreams]
-          rw [hρ ⟨p, j⟩ (by have : j.1.1 < i.1.1 := hj; show p.off n + j.1.1 < p.off n + (r + 1); omega)]
-    unfold buildItem
-    by_cases hr : r < n p.label
-    · rw [dite_eq_left hr, dite_eq_left hr]
-      by_cases hd : (P p.label).dir ⟨r, hr⟩ = .P_to_V
-      · rw [dite_eq_left hd, dite_eq_left hd]
-        have hm := hmsg ⟨⟨r, hr⟩, hd⟩ le_rfl
-        have hroots := rootsOf_congr_ld h (ld := honestDigest E prv x ν h ρ)
-          (ld' := honestDigest E prv x ν h ρ') p ⟨⟨r, hr⟩, hd⟩ fun τ j => by
-            simp only [honestDigest]
-            rw [show prv.run x (M.chOfStreams ρ) p (⟨⟨r, hr⟩, hd⟩ : (P p.label).MessageIdx).1 =
-              prv.run x (M.chOfStreams ρ') p (⟨⟨r, hr⟩, hd⟩ : (P p.label).MessageIdx).1 from hm]
-        simp only [honestWrite', hroots]
-        rw [show prv.run x (M.chOfStreams ρ) p (⟨⟨r, hr⟩, hd⟩ : (P p.label).MessageIdx).1 =
-          prv.run x (M.chOfStreams ρ') p (⟨⟨r, hr⟩, hd⟩ : (P p.label).MessageIdx).1 from hm]
-      · rw [dite_eq_right hd, dite_eq_right hd,
-          hρ ⟨p, (P p.label).chIdx ⟨r, hr⟩ hd⟩ (by unfold gIdx; simp [ProtocolSpec.chIdx])]
-    · rw [dite_eq_right hr, dite_eq_right hr]
 
 end Streams
 
@@ -774,44 +623,14 @@ instance : Fintype (StreamDraw k kN kS L e P t) :=
 instance : Nonempty (StreamDraw k kN kS L e P t) :=
   ⟨⟨fun _ => Classical.arbitrary _, fun _ => Classical.arbitrary _⟩⟩
 
-/-- **The draw of `innerD`**: the causal prover's coins, the stream draw, and a Merkle
-salt and a digest per position. -/
-@[ext]
-structure LeafDraw (R : Type) where
-  /-- The causal prover's coins. -/
-  iop : R
-  /-- The stream draw. -/
-  draw : StreamDraw k kN kS L e P t
-  /-- The Merkle salt and the digest of each position. -/
-  leaves : M.Pos → MerkleSalt kN × Digest k
-
-/-- The draw of `innerD` as its three parts. -/
-def LeafDraw.equivProd (R : Type) : M.LeafDraw R ≃
-    R × StreamDraw k kN kS L e P t × (M.Pos → MerkleSalt kN × Digest k) where
-  toFun d := (d.iop, d.draw, d.leaves)
-  invFun q := ⟨q.1, q.2.1, q.2.2⟩
-  left_inv _ := rfl
-  right_inv _ := rfl
-
-instance (R : Type) [Fintype R] : Fintype (M.LeafDraw R) :=
-  Fintype.ofEquiv _ (LeafDraw.equivProd M R).symm
-
-instance (R : Type) [Nonempty R] : Nonempty (M.LeafDraw R) :=
-  ⟨⟨Classical.arbitrary _, Classical.arbitrary _, fun _ => Classical.arbitrary _⟩⟩
-
 section OneProof
 
 variable {M} {E : (j : ι) → (M.comp j).Encoder} {V : X → FullTr P t → Bool}
-  {Qs : ∀ x, M.IOPQueries V x} (VE : M.ViewEncoder E Qs) (B : ℕ)
+  {Qs : ∀ x, M.IOPQueries V x} {MV : CausalViews P t} (VE : M.ViewEncoder E Qs MV) (B : ℕ)
   [∀ j i, Fintype ((M.comp j).MessageWrite i)]
   (H : Bits (queryBits k kN kS L) → XOut k e) (x : X)
 
 variable {R : Type} [Fintype R] [Nonempty R] (prv : R → CausalProver P t X)
-
-/-- The leaf digests of `innerD`: honest at the opened positions, the drawn digest elsewhere. -/
-def mixDigest (prv₀ : CausalProver P t X) (ν : M.Pos → MerkleSalt kN)
-    (d : M.Pos → Digest k) (ρ : ChIdx P t → Out k e) (q : M.Pos) : Digest k :=
-  if q ∈ VE.posC x (M.chOfStreams ρ) then honestDigest E prv₀ x ν (chainOracle H) ρ q else d q
 
 section Lazy
 
@@ -912,25 +731,20 @@ theorem tvDist_lazyLeafLaw_mixLeaf_le (prv₀ : CausalProver P t X) (d : StreamD
     rw [hR, hI]
     exact (PMF.tvDist_map_le _ _ _).trans (SPBCS.tvDist_digestLaw_le_leafMax H _)
 
-/-- The leaves and the slice of the one-proof draw. -/
-abbrev LeafSlice : Type :=
-  (M.Pos → MerkleSalt kN × Digest k) × (Bits (queryBits k kN kS L) → XOut k e)
-
 end OneProof
 
-variable (VR : M.ViewRead) {Pub : Type}
-
-variable (B : ℕ) [∀ j i, Fintype ((M.comp j).MessageWrite i)]
+variable {MV : CausalViews P t} (VR : M.ViewRead MV) (B : ℕ)
+  [∀ j i, Fintype ((M.comp j).MessageWrite i)]
 
 /-- **The leaf digests of the simulated proof**: at an opened position, the leaf hash of its
 Merkle salt and the column read off the view; the drawn digest elsewhere. -/
 def jointLeaf (h : Query k kN kS L → Out k e) (x : X) (ch : Chs P t) (ν : M.Pos → MerkleSalt kN)
-    (d : M.Pos → Digest k) (o : CausalView VR.MV) (q : M.Pos) : Digest k :=
+    (d : M.Pos → Digest k) (o : CausalView MV) (q : M.Pos) : Digest k :=
   if q ∈ VR.posC x ch then MerkleTree.leafDigest h ⟨ν q, VR.colOf x ch o q⟩ else d q
 
 omit [∀ j i, Nonempty ((P j).Challenge i)] [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
 theorem jointLeaf_eq (h : Query k kN kS L → Out k e) (x : X) (ch : Chs P t)
-    (ν : M.Pos → MerkleSalt kN) (d : M.Pos → Digest k) (o : CausalView VR.MV) :
+    (ν : M.Pos → MerkleSalt kN) (d : M.Pos → Digest k) (o : CausalView MV) :
     M.jointLeaf VR h x ch ν d o = fun q =>
       if q ∈ VR.posC x ch then MerkleTree.leafDigest h ⟨ν q, VR.colOf x ch o q⟩ else d q :=
   rfl
@@ -939,17 +753,206 @@ omit [∀ j i, Nonempty ((P j).Challenge i)] [∀ j i, Fintype ((M.comp j).Messa
 /-- The leaf digests read the oracle only at `leaf` queries. -/
 theorem jointLeaf_congr {h₁ h₂ : Query k kN kS L → Out k e}
     (hleaf : ∀ a b, h₁ (.leaf a b) = h₂ (.leaf a b)) (x : X) (ch : Chs P t)
-    (ν : M.Pos → MerkleSalt kN) (d : M.Pos → Digest k) (o : CausalView VR.MV) :
+    (ν : M.Pos → MerkleSalt kN) (d : M.Pos → Digest k) (o : CausalView MV) :
     M.jointLeaf VR h₁ x ch ν d o = M.jointLeaf VR h₂ x ch ν d o := by
   funext q
   simp only [jointLeaf, MerkleTree.leafDigest, hleaf]
 
-omit [∀ j i, Nonempty ((P j).Challenge i)] [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
+end
+
+
+/-! ## The honest prover with grinding
+
+The pieces that read the honest prover's messages, on the compiled model with grinding at the roles
+`γ` (`withGrindingP`): every message is the honest message (`honestMsg`), `prv`'s run with the nonce
+of the counter of the challenge right after it set (`GrindRound.setNonce`). The writes
+(`honestWrite'`), the leaf digests (`honestDigest`) and the opened leaves (`honestOpened`) read the
+counters `J` of the search (`BasicTranscript::grind`, `lib/random/transcript.h:400-440`). -/
+
+section
+
+variable {ι : Type} {n : ι → ℕ} {P : (j : ι) → ProtocolSpec (n j)}
+  [∀ j i, Fintype ((P j).Challenge i)] [∀ j i, DecidableEq ((P j).Challenge i)]
+  [∀ j i, Nonempty ((P j).Challenge i)] {γ : GrindRoles n} {t : SPTerm ι} {Mg : Merges t}
+  {X : Type} (M : SPBCS Mg (withGrindingP P γ) X k kN kS L e)
+
+/-! ### The honest proof as a built proof -/
+
+section Honest
+
+variable {M}
+variable (E : (j : ι) → (M.comp j).Encoder) (prv : CausalProver (withGrindingP P γ) t X) (x : X)
+  (ν : M.Pos → MerkleSalt kN) (h : Query k kN kS L → Out k e)
+
+/-- The honest writes at the challenges read from the streams `ρ` and the counters `J`: the write
+of the honest message (`honestMsg`: the nonce of the counter of the challenge after it). -/
+def honestWrite' (ρ : ChIdx (withGrindingP P γ) t → Out k e)
+    (J : ChIdx (withGrindingP P γ) t → ℕ) : M.RootWriteFn := fun p i rts =>
+  (E p.label).write i (M.honestMsg prv x (M.chOfStreams ρ) J p i) rts
+
+/-- The honest opened leaves at the positions `ps`, at the challenges read from `ρ` and the
+counters `J`: the Merkle salt and the column of the honest message. -/
+def honestOpened (ρ : ChIdx (withGrindingP P γ) t → Out k e) (J : ChIdx (withGrindingP P γ) t → ℕ)
+    (ps : List M.Pos) : List (MerkleLeaf kN L) :=
+  ps.map fun q => ⟨ν q, (E q.leaf.label).cols q.pos.msg
+    (M.honestMsg prv x (M.chOfStreams ρ) J q.leaf q.pos.msg) q.pos.tree q.pos.leaf⟩
+
+/-- The honest leaf digests at the challenges read from the streams `ρ` and the counters `J`. -/
+def honestDigest (ρ : ChIdx (withGrindingP P γ) t → Out k e) (J : ChIdx (withGrindingP P γ) t → ℕ)
+    (q : M.Pos) : Digest k :=
+  MerkleTree.leafDigest h ⟨ν q, (E q.leaf.label).cols q.pos.msg
+    (M.honestMsg prv x (M.chOfStreams ρ) J q.leaf q.pos.msg) q.pos.tree q.pos.leaf⟩
+
+omit [∀ j i, Nonempty ((P j).Challenge i)] in
+/-- The honest heap of a tree is the heap of the honest leaf digests. -/
+theorem root_leafFn (ρ : ChIdx (withGrindingP P γ) t → Out k e)
+    (J : ChIdx (withGrindingP P γ) t → ℕ) (p : t.Leaf) (i : (withGrindingP P γ p.label).MessageIdx)
+    (τ : Fin ((M.comp p.label).nTrees i)) :
+    (fun j => MerkleTree.leafDigest h
+        (leafFn E ν p i (M.honestMsg prv x (M.chOfStreams ρ) J p i) τ j)) =
+      M.leafDigestsOf h (honestDigest E prv x ν h ρ J) p i τ := by
+  funext j
+  by_cases hj : j < (M.comp p.label).nLeaves i τ
+  · simp [leafDigestsOf, honestDigest, hj, leafFn]
+  · simp [leafDigestsOf, defaultLeafDigest, hj, leafFn]
+
+/-- The honest write is the built write at the honest leaf digests. -/
+theorem honestWrite_eq (ρ : ChIdx (withGrindingP P γ) t → Out k e)
+    (J : ChIdx (withGrindingP P γ) t → ℕ) (p : t.Leaf)
+    (i : (withGrindingP P γ p.label).MessageIdx) :
+    honestWrite E ν h p i (M.honestMsg prv x (M.chOfStreams ρ) J p i) =
+      honestWrite' E prv x ρ J p i (M.rootsOf h (honestDigest E prv x ν h ρ J) p i) := by
+  have h1 : (fun τ => MerkleTree.root h ((M.comp p.label).nLeaves i τ)
+      (leafFn E ν p i (M.honestMsg prv x (M.chOfStreams ρ) J p i) τ)) =
+      M.rootsOf h (honestDigest E prv x ν h ρ J) p i := by
+    funext τ
+    simp only [MerkleTree.root, MerkleTree.treeDigest, rootsOf]
+    rw [root_leafFn]
+  simp only [honestWrite, honestWrite', h1]
+
+/-- **The honest built chain of a leaf is causal in the streams and the counters**: its first `r`
+items read only the streams of the challenges before global round `p.off + r` and the counters of
+the challenges up to it (the counter of the challenge right after a message, `honestMsg_congr`). -/
+theorem buildLeaf_honest_congr {ρ ρ' : ChIdx (withGrindingP P γ) t → Out k e}
+    {J J' : ChIdx (withGrindingP P γ) t → ℕ} (p : t.Leaf) : ∀ r,
+      (∀ j : ChIdx (withGrindingP P γ) t, gIdx j < p.off n + r → ρ j = ρ' j) →
+      (∀ j : ChIdx (withGrindingP P γ) t, gIdx j ≤ p.off n + r → J j = J' j) →
+      M.buildLeaf h ρ (honestWrite' E prv x ρ J) (honestDigest E prv x ν h ρ J) p r =
+        M.buildLeaf h ρ' (honestWrite' E prv x ρ' J') (honestDigest E prv x ν h ρ' J') p r
+  | 0, _, _ => rfl
+  | r + 1, hρ, hJ => by
+    rw [buildLeaf, buildLeaf, buildLeaf_honest_congr p r (fun j hj => hρ j (by omega))
+      fun j hj => hJ j (by omega)]
+    congr 2
+    have hmsg : ∀ i : (withGrindingP P γ p.label).MessageIdx, i.1.1 ≤ r →
+        M.honestMsg prv x (M.chOfStreams ρ) J p i = M.honestMsg prv x (M.chOfStreams ρ') J' p i :=
+      fun i hi => M.honestMsg_congr prv x p i
+        (chOfStreams_congr_before fun j hj => hρ j (by omega)) (fun j hj => by
+          simp only [chOfStreams]
+          rw [hρ ⟨p, j⟩ (by
+            have : j.1.1 < i.1.1 := hj
+            show p.off n + j.1.1 < p.off n + (r + 1)
+            omega)])
+        fun j hj => hJ _ (by
+          have hj' : j.1.1 = i.1.1 + 1 := hj
+          show p.off n + j.1.1 ≤ p.off n + (r + 1)
+          omega)
+    unfold buildItem
+    by_cases hr : r < n p.label
+    · rw [dite_eq_left hr, dite_eq_left hr]
+      by_cases hd : (withGrindingP P γ p.label).dir ⟨r, hr⟩ = .P_to_V
+      · rw [dite_eq_left hd, dite_eq_left hd]
+        have hm := hmsg ⟨⟨r, hr⟩, hd⟩ le_rfl
+        have hroots := rootsOf_congr_ld h (ld := honestDigest E prv x ν h ρ J)
+          (ld' := honestDigest E prv x ν h ρ' J') p ⟨⟨r, hr⟩, hd⟩ fun τ j => by
+            simp only [honestDigest]
+            rw [hm]
+        simp only [honestWrite', hroots]
+        rw [hm]
+      · rw [dite_eq_right hd, dite_eq_right hd,
+          hρ ⟨p, (withGrindingP P γ p.label).chIdx ⟨r, hr⟩ hd⟩
+            (by unfold gIdx; simp [ProtocolSpec.chIdx])]
+    · rw [dite_eq_right hr, dite_eq_right hr]
+
+end Honest
+
+/-! ### The encoders' columns and the nonce -/
+
+omit [∀ j i, Nonempty ((P j).Challenge i)] in
+variable {M} in
+/-- **Where the columns ignore the nonce, the leaves of an honest message are those of the
+causal prover's message.** -/
+theorem leafFn_honestMsg {E : (j : ι) → (M.comp j).Encoder} (hc : ColsIgnoreNonce E)
+    (ν : M.Pos → MerkleSalt kN) (prv : CausalProver (withGrindingP P γ) t X) (x : X)
+        (ch : Chs (withGrindingP P γ) t)
+    (J : ChIdx (withGrindingP P γ) t → ℕ) (p : t.Leaf) (i : (withGrindingP P γ p.label).MessageIdx)
+    (τ : Fin ((M.comp p.label).nTrees i)) :
+    leafFn E ν p i (M.honestMsg prv x ch J p i) τ = leafFn E ν p i (prv.run x ch p i.1) τ := by
+  funext j
+  unfold leafFn honestMsg
+  split
+  · rw [hc]
+  · rfl
+
+omit [∀ j i, Nonempty ((P j).Challenge i)] in
+variable {M} in
+/-- **Where the columns ignore the nonce, the columns of an honest message are those of the causal
+prover's message.** -/
+theorem cols_honestMsg {E : (j : ι) → (M.comp j).Encoder} (hc : ColsIgnoreNonce E)
+    (prv : CausalProver (withGrindingP P γ) t X) (x : X) (ch : Chs (withGrindingP P γ) t)
+    (J : ChIdx (withGrindingP P γ) t → ℕ) (p : t.Leaf) (i : (withGrindingP P γ p.label).MessageIdx)
+    (τ : Fin ((M.comp p.label).nTrees i)) (ℓ : Fin ((M.comp p.label).nLeaves i τ)) :
+    (E p.label).cols i (M.honestMsg prv x ch J p i) τ ℓ =
+      (E p.label).cols i (prv.run x ch p i.1) τ ℓ := by
+  unfold honestMsg
+  rw [hc]
+
+variable {M} in
+/-- **Where the columns ignore the nonce, the honest leaf digests read no counter.** -/
+theorem honestDigest_congr_counters {E : (j : ι) → (M.comp j).Encoder} (hc : ColsIgnoreNonce E)
+    (prv : CausalProver (withGrindingP P γ) t X) (x : X) (ν : M.Pos → MerkleSalt kN)
+    (h : Query k kN kS L → Out k e)
+    (ρ : ChIdx (withGrindingP P γ) t → Out k e) (J J' : ChIdx (withGrindingP P γ) t → ℕ) :
+    honestDigest E prv x ν h ρ J = honestDigest E prv x ν h ρ J' := by
+  funext q
+  simp only [honestDigest, honestMsg]
+  rw [hc, hc]
+
+/-- **The one-proof bound** `η H` of the composite: key collision over every attempt of the search
+(`keyCollisionBound`), overrun, the HVZK error `δ`, and one leaf distance per position. -/
+noncomputable def oneProofBound (δ : ℝ≥0) (H : Bits (queryBits k kN kS L) → XOut k e) : ℝ :=
+  M.keyCollisionBound.toReal + M.overrun.toReal + δ +
+    Fintype.card M.Pos * SPBCS.leafMax (fun b => outEquiv k e (H b))
+
+/-- **The zero-knowledge error of the composite** at the HVZK error `δ`, `t` queries and `Q`
+proof queries: `4Qt/2^(4kS) + Q(Q - 1)/2^(8kS) + Q · (keyCollisionBound + overrun + δ +
+|Pos| · SPBCS.leafBound k kN L)`. -/
+noncomputable def zkError (δ : ℝ≥0) (tq Q : ℕ) : ℝ :=
+  4 * Q * tq / 2 ^ (4 * kS) + Q * (Q - 1) / 2 ^ (8 * kS) +
+    Q * (M.keyCollisionBound.toReal + M.overrun.toReal + δ +
+      Fintype.card M.Pos * SPBCS.leafBound k kN L)
+
+section OneProof
+
+variable {M} {E : (j : ι) → (M.comp j).Encoder} {V : X → FullTr (withGrindingP P γ) t → Bool}
+  {Qs : ∀ x, M.IOPQueries V x} {MV : CausalViews (withGrindingP P γ) t} (VE : M.ViewEncoder E Qs MV)
+  (H : Bits (queryBits k kN kS L) → XOut k e) (x : X)
+
+/-- The leaf digests of `innerD`: honest at the opened positions (at the counters `J`), the drawn
+digest elsewhere. -/
+def mixDigest (prv₀ : CausalProver (withGrindingP P γ) t X) (ν : M.Pos → MerkleSalt kN)
+    (d : M.Pos → Digest k) (ρ : ChIdx (withGrindingP P γ) t → Out k e)
+    (J : ChIdx (withGrindingP P γ) t → ℕ) (q : M.Pos) : Digest k :=
+  if q ∈ VE.posC x (M.chOfStreams ρ) then honestDigest E prv₀ x ν (chainOracle H) ρ J q else d q
+
+end OneProof
+
+omit [∀ j i, Nonempty ((P j).Challenge i)] in
 /-- **The average one-proof bound**: at most
-`keyCollision (t.size n) k + overrun + δ + |Pos| · leafBound k kN L`. -/
+`keyCollisionBound + overrun + δ + |Pos| · leafBound k kN L`. -/
 theorem expect_oneProofBound_le (δ : ℝ≥0) :
     𝔼 H : Bits (queryBits k kN kS L) → XOut k e, M.oneProofBound δ H ≤
-      (SPBCS.keyCollision (t.size n) k).toReal + M.overrun.toReal + δ +
+      M.keyCollisionBound.toReal + M.overrun.toReal + δ +
         Fintype.card M.Pos * SPBCS.leafBound k kN L := by
   have hleaf : 𝔼 H : Bits (queryBits k kN kS L) → XOut k e,
       SPBCS.leafMax (fun b => outEquiv k e (H b)) ≤ SPBCS.leafBound k kN L := by
@@ -1138,229 +1141,9 @@ theorem buildKey_congr (hleaf : ∀ a b, h₁ (.leaf a b) = h₂ (.leaf a b))
 
 end Build
 
-/-! ### The honest proof -/
+/-! ### Bounded built proofs -/
 
-section Honest
-
-variable [∀ j i, Nonempty ((P j).Challenge i)]
-variable {M} (E : (j : ι) → (M.comp j).Encoder) (prv : CausalProver P t X) (x : X)
-  (ν : M.Pos → MerkleSalt kN) (σ : FiatShamirSalt kS) (h : Query k kN kS L → Out k e)
-
-/-- **A built key of the honest prover is causal in the streams**: the key of challenge `c` reads
-only the streams of the challenges before it in global round order. -/
-theorem buildKey_honest_congr (ss : SaltedStatement kS X) {ρ ρ' : ChIdx P t → Out k e}
-    (c : ChIdx P t) (hρ : ∀ j : ChIdx P t, SPBCS.gIdx j < SPBCS.gIdx c → ρ j = ρ' j) :
-    M.buildKey h ss ρ (SPBCS.honestWrite' E prv x ρ)
-        (SPBCS.honestDigest E prv x ν h ρ) c =
-      M.buildKey h ss ρ' (SPBCS.honestWrite' E prv x ρ')
-        (SPBCS.honestDigest E prv x ν h ρ') c := by
-  have hbefore : ∀ q : t.Leaf, q.Before c.leaf →
-      M.buildChains h ρ (SPBCS.honestWrite' E prv x ρ)
-          (SPBCS.honestDigest E prv x ν h ρ) q =
-        M.buildChains h ρ' (SPBCS.honestWrite' E prv x ρ')
-          (SPBCS.honestDigest E prv x ν h ρ') q := fun q hq =>
-    SPBCS.buildLeaf_honest_congr E prv x ν h q _ fun j hj => hρ j (by
-      have := Leaf.Before.off_add_le n hq
-      unfold SPBCS.gIdx at hj ⊢
-      omega)
-  unfold buildKey
-  rw [SPBCS.buildLeaf_honest_congr E prv x ν h c.leaf c.idx.1 fun j hj => hρ j hj]
-  refine congrFun (key_congr (fun q hq => hbefore q hq.1) fun s hs => ?_) _
-  exact finalsWith_congr_of_hides hbefore hs
-
-/-- **The key equation of the honest streams**: the stream of challenge `c` is the oracle at the
-`xof` input of its built key at the streams `ρ` and the salt. -/
-def keyStep (ρ : ChIdx P t → Out k e) : ChIdx P t → Out k e := fun c =>
-  h (.xof (M.buildKey h ⟨σ, x⟩ ρ (SPBCS.honestWrite' E prv x ρ)
-    (SPBCS.honestDigest E prv x ν h ρ) c) σ)
-
-theorem rankCausal_keyStep : RankCausal (keyStep E prv x ν σ h) SPBCS.gIdx :=
-  fun ρ ρ' c hρ => by
-    unfold keyStep
-    rw [buildKey_honest_congr E prv x ν h _ c hρ]
-
-/-- **The honest streams**: the solution of the key equation, the equation iterated once per
-round. -/
-def honestStreams : ChIdx P t → Out k e :=
-  (keyStep E prv x ν σ h)^[t.size n] fun _ => SPBCS.defaultOut
-
-/-- **The honest stream of challenge `c` is the oracle at the `xof` input of its built key.** -/
-theorem honestStreams_eq (c : ChIdx P t) :
-    honestStreams E prv x ν σ h c = keyStep E prv x ν σ h (honestStreams E prv x ν σ h) c :=
-  congrFun ((rankCausal_keyStep E prv x ν σ h).iterate_fixed _ SPBCS.gIdx_lt_size) c
-
-/-- **The honest streams are the only solution of the key equation.** -/
-theorem eq_honestStreams {ρ : ChIdx P t → Out k e} (hρ : ∀ c, ρ c = keyStep E prv x ν σ h ρ c) :
-    ρ = honestStreams E prv x ν σ h :=
-  (rankCausal_keyStep E prv x ν σ h).eq_iterate _ SPBCS.gIdx_lt_size hρ
-
-/-- **The honest chains**: the built chains at the honest streams, writes and leaf digests. -/
-def honestBuiltChains : M.Chains :=
-  M.buildChains h (honestStreams E prv x ν σ h)
-    (SPBCS.honestWrite' E prv x (honestStreams E prv x ν σ h))
-    (SPBCS.honestDigest E prv x ν h (honestStreams E prv x ν σ h))
-
-/-- The honest queried positions: the query phase's positions on the honest chains at the
-challenges read from the honest streams. -/
-def honestBuiltPos {V : X → FullTr P t → Bool} (Q : M.IOPQueries V x) : List M.Pos :=
-  Q.pos (honestBuiltChains E prv x ν σ h) (M.chOfStreams (honestStreams E prv x ν σ h))
-
-/-- **The honest proof of the spBCS compiler** (paper `prot:generalized-bcs`): the built
-proof at the honest streams, writes and leaf digests, with the honest leaves opened at the queried
-positions. -/
-def honestProof {V : X → FullTr P t → Bool} (Q : M.IOPQueries V x) : M.NIProof :=
-  M.buildProof h σ (SPBCS.honestWrite' E prv x (honestStreams E prv x ν σ h))
-    (SPBCS.honestDigest E prv x ν h (honestStreams E prv x ν σ h))
-    (SPBCS.honestOpened E prv x ν (honestStreams E prv x ν σ h) (honestBuiltPos E prv x ν σ h Q))
-    (honestBuiltPos E prv x ν σ h Q)
-
-variable {V : X → FullTr P t → Bool} {Qs : ∀ x, M.IOPQueries V x}
-
-/-- **The honest proof at the positions of the view law.** -/
-theorem honestProof_eq_buildProof (VE : M.ViewEncoder E Qs) :
-    honestProof E prv x ν σ h (Qs x) =
-      M.buildProof h σ (SPBCS.honestWrite' E prv x (honestStreams E prv x ν σ h))
-        (SPBCS.honestDigest E prv x ν h (honestStreams E prv x ν σ h))
-        (SPBCS.honestOpened E prv x ν (honestStreams E prv x ν σ h)
-          (VE.posC x (M.chOfStreams (honestStreams E prv x ν σ h))))
-        (VE.posC x (M.chOfStreams (honestStreams E prv x ν σ h))) := by
-  rw [honestProof, honestBuiltPos, honestBuiltChains, VE.pos_eq x _ _ (M.writesAll_buildChains _ _ _ _)]
-
-/-! #### Locality in the salt -/
-
-variable {h} in
-/-- **The key equation reads the oracle only on the salt's slice and on salt-free queries.** -/
-theorem keyStep_congr_slice {h' : Query k kN kS L → Out k e}
-    (hh : AgreeOnSlice M.querySalt σ h h') : keyStep E prv x ν σ h = keyStep E prv x ν σ h' := by
-  have hleaf : ∀ a b, h (.leaf a b) = h' (.leaf a b) := fun a b => hh _ (Or.inl rfl)
-  have hnode : ∀ l r, h (.node l r) = h' (.node l r) := fun l r => hh _ (Or.inl rfl)
-  have hd : ∀ ρ, SPBCS.honestDigest E prv x ν h ρ = SPBCS.honestDigest E prv x ν h' ρ :=
-    fun ρ => by
-      funext q
-      simp only [SPBCS.honestDigest, MerkleTree.leafDigest, hleaf]
-  funext ρ c
-  simp only [keyStep, hd]
-  rw [M.buildKey_congr _ _ _ _ hleaf hnode (fun b hb => hh _ (Or.inr hb)) c]
-  exact hh _ (Or.inr rfl)
-
-variable {h} in
-/-- **The honest proof reads the oracle only on its salt's slice and on salt-free queries.** -/
-theorem honestProof_congr_salt {h' : Query k kN kS L → Out k e} (Q : M.IOPQueries V x)
-    (hh : AgreeOnSlice M.querySalt σ h h') :
-    honestProof E prv x ν σ h Q = honestProof E prv x ν σ h' Q := by
-  have hleaf : ∀ a b, h (.leaf a b) = h' (.leaf a b) := fun a b => hh _ (Or.inl rfl)
-  have hnode : ∀ l r, h (.node l r) = h' (.node l r) := fun l r => hh _ (Or.inl rfl)
-  have hd : ∀ ρ, SPBCS.honestDigest E prv x ν h ρ = SPBCS.honestDigest E prv x ν h' ρ :=
-    fun ρ => by
-      funext q
-      simp only [SPBCS.honestDigest, MerkleTree.leafDigest, hleaf]
-  have hs : honestStreams E prv x ν σ h = honestStreams E prv x ν σ h' := by
-    unfold honestStreams
-    rw [keyStep_congr_slice E prv x ν σ hh]
-  have hch : ∀ ρ wr ld, M.buildChains h ρ wr ld = M.buildChains h' ρ wr ld := fun ρ wr ld =>
-    M.buildChains_congr ρ wr ld hleaf hnode
-  simp only [honestProof, honestBuiltPos, honestBuiltChains, hs, hd, hch, M.buildProof_congr hleaf hnode]
-
-end Honest
-
-/-! ### The honest spBCS prover is the built proof
-
-The honest prover `prove` (`GordieHowe/SPBCS/Complete.lean`), whose oracle queries form one adaptive
-strategy over the query slots, is the built honest proof `honestProof`: the answers at the
-stream points of its run solve the key equation (`runStreams_eq`), so they are the honest
-streams (`runStreams_eq_honestStreams`). -/
-
-section Bridge
-
-variable [∀ j i, Nonempty ((P j).Challenge i)] {M} (E : (j : ι) → (M.comp j).Encoder)
-  (prv : CausalProver P t X) (x : X) (ν : M.Pos → MerkleSalt kN) (σ : FiatShamirSalt kS)
-  (h : Query k kN kS L → Out k e)
-
-/-- **The streams of the honest prover's run**: the answers at the stream points of its
-challenges. -/
-noncomputable def runStreams : ChIdx P t → Out k e := fun c =>
-  ansAt (answers prv x σ E ν h) (posX (Mg := Mg) c)
-
-theorem chOfW_answers :
-    M.chOfW (answers prv x σ E ν h) = M.chOfStreams (runStreams E prv x ν σ h) := rfl
-
-/-- **The honest prover's chains are the built chains** at the streams of its run. -/
-theorem chainW_honest_eq (p : t.Leaf) : ∀ r,
-    chainW prv x (SPBCS.honestWrite E ν h) (answers prv x σ E ν h) p r =
-      M.buildLeaf h (runStreams E prv x ν σ h)
-        (SPBCS.honestWrite' E prv x (runStreams E prv x ν σ h))
-        (SPBCS.honestDigest E prv x ν h (runStreams E prv x ν σ h)) p r
-  | 0 => rfl
-  | r + 1 => by
-    rw [chainW, SPBCS.buildLeaf, chainW_honest_eq p r]
-    congr 2
-    unfold itemW SPBCS.buildItem
-    split_ifs with hr hd
-    · rw [chOfW_answers]
-      exact congrArg (fun w => (Item.write ⟨⟨⟨r, hr⟩, hd⟩, w⟩ : Item k (M.comp p.label).W))
-        (SPBCS.honestWrite_eq E prv x ν h _ p ⟨⟨r, hr⟩, hd⟩)
-    · rfl
-    · rfl
-
-theorem chsW_honest_eq :
-    chsW prv x (SPBCS.honestWrite E ν h) (answers prv x σ E ν h) =
-      M.buildChains h (runStreams E prv x ν σ h)
-        (SPBCS.honestWrite' E prv x (runStreams E prv x ν σ h))
-        (SPBCS.honestDigest E prv x ν h (runStreams E prv x ν σ h)) :=
-  funext fun p => chainW_honest_eq E prv x ν σ h p _
-
-/-- **The streams of the honest prover's run solve the key equation.** -/
-theorem runStreams_eq (c : ChIdx P t) :
-    runStreams E prv x ν σ h c = keyStep E prv x ν σ h (runStreams E prv x ν σ h) c := by
-  have hfs := finalsWith_chsW (M := M) prv x σ (SPBCS.honestWrite E ν) h
-  unfold runStreams posX
-  rw [answers, ansAt_answersW prv x σ _ h (.xof c.leaf c.idx.1)]
-  simp only [queryW]
-  rw [ansAt_answersW prv x σ _ h (.key c.leaf c.idx.1)]
-  simp only [queryW]
-  rw [← hfs, ← answers, chsW_honest_eq, chainW_honest_eq]
-  rfl
-
-/-- **The streams of the honest prover's run are the honest streams.** -/
-theorem runStreams_eq_honestStreams :
-    runStreams E prv x ν σ h = honestStreams E prv x ν σ h :=
-  eq_honestStreams E prv x ν σ h (runStreams_eq E prv x ν σ h)
-
-/-- **The honest spBCS prover is the built honest proof** (`honestProof`). -/
-theorem prove_eq_honestProof {V : X → FullTr P t → Bool} (Q : M.IOPQueries V x) :
-    prove prv x σ E ν h Q = honestProof E prv x ν σ h Q := by
-  have hρ := runStreams_eq_honestStreams E prv x ν σ h
-  have hch : honestCh prv x σ E ν h = M.chOfStreams (honestStreams E prv x ν σ h) := by
-    rw [← hρ]
-    rfl
-  have hchains : honestChains prv x σ E ν h = honestBuiltChains E prv x ν σ h := by
-    unfold honestChains honestBuiltChains
-    rw [chsW_honest_eq, hρ]
-  have hpos : honestPos prv x σ E ν h Q = honestBuiltPos E prv x ν σ h Q := by
-    unfold honestPos honestBuiltPos
-    rw [hchains, hch]
-  have hleaves : honestLeaves prv x σ E ν h Q =
-      SPBCS.honestOpened E prv x ν (honestStreams E prv x ν σ h)
-        (honestBuiltPos E prv x ν σ h Q) := by
-    rw [honestLeaves, hpos, SPBCS.honestOpened, hch]
-    exact List.map_congr_left fun q _ => SPBCS.leafFn_val E ν _ _ _ _ _
-  simp only [prove, honestProof, SPBCS.buildProof, hleaves, hpos]
-  congr 1
-  · funext p i
-    rw [hch, SPBCS.honestWrite_eq E prv x ν h]
-  · funext τ
-    simp only [MerkleFormat.path, MerkleTree.treeDigest, hch]
-    rw [SPBCS.root_leafFn E prv x ν h]
-
-end Bridge
-
-/-! ### The prover of the game -/
-
-section Prover
-
-variable [∀ j i, Nonempty ((P j).Challenge i)] {M}
-
-omit [∀ j i, Nonempty ((P j).Challenge i)] in
+variable {M} in
 /-- A built proof whose opened leaves number at most `B` is bounded by `B` when every tree has at
 most `B` leaves. -/
 theorem bounded_buildProof (h : Query k kN kS L → Out k e) (σ : FiatShamirSalt kS) (wr : M.RootWriteFn)
@@ -1375,108 +1158,773 @@ theorem bounded_buildProof (h : Query k kN kS L → Out k e) (σ : FiatShamirSal
   · rw [List.length_map]
     exact (M.length_openedIn_le τ ps ops).trans hops
 
-theorem bounded_honestProof (E : (j : ι) → (M.comp j).Encoder) (prv : CausalProver P t X) (x : X)
-    (ν : M.Pos → MerkleSalt kN) (σ : FiatShamirSalt kS) {V : X → FullTr P t → Bool}
+end
+
+/-! ## The honest prover with grinding -/
+
+section
+
+variable {Mg : Merges t} {n : ι → ℕ} {P : (j : ι) → ProtocolSpec (n j)}
+  [∀ j i, Fintype ((P j).Challenge i)] [∀ j i, DecidableEq ((P j).Challenge i)] {γ : GrindRoles n}
+  {X : Type} (M : SPBCS Mg (withGrindingP P γ) X k kN kS L e)
+
+/-! ### The honest proof -/
+
+section Honest
+
+variable [∀ j i, Nonempty ((P j).Challenge i)]
+variable {M} (G : Internal.GrindSearch M) (E : (j : ι) → (M.comp j).Encoder)
+  (prv : CausalProver (withGrindingP P γ) t X) (x : X) (ν : M.Pos → MerkleSalt kN)
+  (σ : FiatShamirSalt kS) (h : Query k kN kS L → Out k e)
+
+/-- **A built key of the honest prover is causal in the streams and the counters**: the key of
+challenge `c` reads only the streams of the challenges before it in global round order and the
+counters of the challenges up to it. -/
+theorem buildKey_honest_congr (ss : SaltedStatement kS X)
+    {ρ ρ' : ChIdx (withGrindingP P γ) t → Out k e} {J J' : ChIdx (withGrindingP P γ) t → ℕ}
+    (c : ChIdx (withGrindingP P γ) t)
+    (hρ : ∀ j : ChIdx (withGrindingP P γ) t, SPBCS.gIdx j < SPBCS.gIdx c → ρ j = ρ' j)
+    (hJ : ∀ j : ChIdx (withGrindingP P γ) t, SPBCS.gIdx j ≤ SPBCS.gIdx c → J j = J' j) :
+    M.buildKey h ss ρ (SPBCS.honestWrite' E prv x ρ J)
+        (SPBCS.honestDigest E prv x ν h ρ J) c =
+      M.buildKey h ss ρ' (SPBCS.honestWrite' E prv x ρ' J')
+        (SPBCS.honestDigest E prv x ν h ρ' J') c := by
+  have hbefore : ∀ q : t.Leaf, q.Before c.leaf →
+      M.buildChains h ρ (SPBCS.honestWrite' E prv x ρ J)
+          (SPBCS.honestDigest E prv x ν h ρ J) q =
+        M.buildChains h ρ' (SPBCS.honestWrite' E prv x ρ' J')
+          (SPBCS.honestDigest E prv x ν h ρ' J') q := fun q hq => by
+    have := Leaf.Before.off_add_le n hq
+    have := c.idx.1.2
+    exact SPBCS.buildLeaf_honest_congr E prv x ν h q _
+      (fun j hj => hρ j (by unfold SPBCS.gIdx at hj ⊢; omega))
+      fun j hj => hJ j (by unfold SPBCS.gIdx at hj ⊢; omega)
+  unfold buildKey
+  rw [SPBCS.buildLeaf_honest_congr E prv x ν h c.leaf c.idx.1 (fun j hj => hρ j hj)
+    fun j hj => hJ j hj]
+  refine congrFun (key_congr (fun q hq => hbefore q hq.1) fun s hs => ?_) _
+  exact finalsWith_congr_of_hides hbefore hs
+
+/-- **Attempt `j` at challenge `c`**: the oracle at the `xof` input of the built key of `c` at the
+streams `ρ`, the counters `J` with `c`'s set to `j` (for the writes and the leaf digests), and the
+salt. -/
+def attemptOut (ρ : ChIdx (withGrindingP P γ) t → Out k e) (J : ChIdx (withGrindingP P γ) t → ℕ)
+    (c : ChIdx (withGrindingP P γ) t) (j : ℕ) : Out k e :=
+  h (.xof (M.buildKey h ⟨σ, x⟩ ρ (SPBCS.honestWrite' E prv x ρ (Function.update J c j))
+    (SPBCS.honestDigest E prv x ν h ρ (Function.update J c j)) c) σ)
+
+/-- **The key of attempt `j` at challenge `c`**: the built key of `c` at the streams `ρ` and the
+counters `J` with `c`'s set to `j`, the input of the attempt's `xof` query (`attemptOut_eq`). -/
+def attemptKey (ρ : ChIdx (withGrindingP P γ) t → Out k e) (J : ChIdx (withGrindingP P γ) t → ℕ)
+    (c : ChIdx (withGrindingP P γ) t) (j : ℕ) : Digest k :=
+  M.buildKey h ⟨σ, x⟩ ρ (SPBCS.honestWrite' E prv x ρ (Function.update J c j))
+    (SPBCS.honestDigest E prv x ν h ρ (Function.update J c j)) c
+
+/-- **An attempt is the oracle at the `xof` input of its key.** -/
+theorem attemptOut_eq (ρ : ChIdx (withGrindingP P γ) t → Out k e)
+    (J : ChIdx (withGrindingP P γ) t → ℕ) (c : ChIdx (withGrindingP P γ) t) (j : ℕ) :
+    attemptOut E prv x ν σ h ρ J c j = h (.xof (attemptKey E prv x ν σ h ρ J c j) σ) :=
+  rfl
+
+/-- **An attempt is causal**: it reads the streams and the counters of the challenges before
+its own. -/
+theorem attemptOut_congr {ρ ρ' : ChIdx (withGrindingP P γ) t → Out k e}
+    {J J' : ChIdx (withGrindingP P γ) t → ℕ} (c : ChIdx (withGrindingP P γ) t)
+    (hρ : ∀ j : ChIdx (withGrindingP P γ) t, SPBCS.gIdx j < SPBCS.gIdx c → ρ j = ρ' j)
+    (hJ : ∀ j : ChIdx (withGrindingP P γ) t, SPBCS.gIdx j < SPBCS.gIdx c → J j = J' j) (j : ℕ) :
+    attemptOut E prv x ν σ h ρ J c j = attemptOut E prv x ν σ h ρ' J' c j := by
+  have hJ' : ∀ d : ChIdx (withGrindingP P γ) t, SPBCS.gIdx d ≤ SPBCS.gIdx c →
+      Function.update J c j d = Function.update J' c j d := fun d hd => by
+    by_cases hdc : d = c
+    · subst hdc
+      simp
+    · rw [Function.update_of_ne hdc, Function.update_of_ne hdc]
+      exact hJ d (lt_of_le_of_ne hd fun he => hdc (gIdx_injective he))
+  unfold attemptOut
+  rw [buildKey_honest_congr E prv x ν h _ c hρ hJ']
+
+/-- **The attempt the honest search takes at challenge `c`** among the answers `att`: the first
+attempt `j < attempts c` whose answer passes `okAt c`, else the last (`searchIndex`;
+`BasicTranscript::grind`, `lib/random/transcript.h:400-440`), with its counter. -/
+def searchAttempt (c : ChIdx (withGrindingP P γ) t) (att : ℕ → Out k e) : Attempt k e :=
+  ⟨att (searchIndex (M.attempts c) fun j => G.okAt c (att j)),
+    searchIndex (M.attempts c) fun j => G.okAt c (att j)⟩
+
+/-- **The key equation of the honest streams and counters**: at challenge `c`, the attempt the
+honest search takes (`searchAttempt`) among the attempts `j < attempts c` (`attemptOut`). -/
+def keyStep (a : ChIdx (withGrindingP P γ) t → Attempt k e) (c : ChIdx (withGrindingP P γ) t) :
+    Attempt k e :=
+  searchAttempt G c (attemptOut E prv x ν σ h (fun d => (a d).stream) (fun d => (a d).counter) c)
+
+theorem rankCausal_keyStep : RankCausal (keyStep G E prv x ν σ h) SPBCS.gIdx :=
+  fun a a' c ha => congrArg (searchAttempt G c) (funext fun j =>
+    attemptOut_congr E prv x ν σ h c (fun d hd => by rw [ha d hd]) (fun d hd => by rw [ha d hd]) j)
+
+/-- **The honest attempts**: the solution of the key equation, the equation iterated once per
+round. -/
+def honestState : ChIdx (withGrindingP P γ) t → Attempt k e :=
+  (keyStep G E prv x ν σ h)^[t.size n] fun _ => ⟨SPBCS.defaultOut, 0⟩
+
+/-- **The honest streams**: the stream of the attempt the honest search takes at each challenge. -/
+def honestStreams (c : ChIdx (withGrindingP P γ) t) : Out k e :=
+  (honestState G E prv x ν σ h c).stream
+
+/-- **The honest counters**: the counter of the attempt the honest search takes at each
+challenge (`0` at a challenge with one attempt). -/
+def honestCounters (c : ChIdx (withGrindingP P γ) t) : ℕ := (honestState G E prv x ν σ h c).counter
+
+/-- **The honest attempts solve the key equation.** -/
+theorem honestState_eq (c : ChIdx (withGrindingP P γ) t) :
+    honestState G E prv x ν σ h c = keyStep G E prv x ν σ h (honestState G E prv x ν σ h) c :=
+  congrFun ((rankCausal_keyStep G E prv x ν σ h).iterate_fixed _ SPBCS.gIdx_lt_size) c
+
+/-- **The honest counter of challenge `c` is the counter the honest search takes** among the
+attempts at the honest streams and counters. -/
+theorem honestCounters_eq (c : ChIdx (withGrindingP P γ) t) :
+    honestCounters G E prv x ν σ h c = searchIndex (M.attempts c) fun j =>
+      G.okAt c (attemptOut E prv x ν σ h (honestStreams G E prv x ν σ h)
+        (honestCounters G E prv x ν σ h) c j) :=
+  congrArg Attempt.counter (honestState_eq G E prv x ν σ h c)
+
+/-- **The honest stream of challenge `c` is the attempt at its honest counter.** -/
+theorem honestStreams_eq (c : ChIdx (withGrindingP P γ) t) :
+    honestStreams G E prv x ν σ h c = attemptOut E prv x ν σ h (honestStreams G E prv x ν σ h)
+      (honestCounters G E prv x ν σ h) c (honestCounters G E prv x ν σ h c) := by
+  have hs := congrArg Attempt.stream (honestState_eq G E prv x ν σ h c)
+  rw [honestCounters_eq]
+  exact hs
+
+/-- **The honest attempts are the only solution of the key equation.** -/
+theorem eq_honestState {a : ChIdx (withGrindingP P γ) t → Attempt k e}
+    (ha : ∀ c, a c = keyStep G E prv x ν σ h a c) : a = honestState G E prv x ν σ h :=
+  (rankCausal_keyStep G E prv x ν σ h).eq_iterate _ SPBCS.gIdx_lt_size ha
+
+/-- **The honest chains**: the built chains at the honest streams, writes and leaf digests. -/
+def honestBuiltChains : M.Chains :=
+  M.buildChains h (honestStreams G E prv x ν σ h)
+    (SPBCS.honestWrite' E prv x (honestStreams G E prv x ν σ h) (honestCounters G E prv x ν σ h))
+    (SPBCS.honestDigest E prv x ν h (honestStreams G E prv x ν σ h)
+      (honestCounters G E prv x ν σ h))
+
+/-- The honest queried positions: the query phase's positions on the honest chains at the
+challenges read from the honest streams. -/
+def honestBuiltPos {V : X → FullTr (withGrindingP P γ) t → Bool} (Q : M.IOPQueries V x) :
+    List M.Pos :=
+  Q.pos (honestBuiltChains G E prv x ν σ h) (M.chOfStreams (honestStreams G E prv x ν σ h))
+
+/-- **The honest proof of the spBCS compiler** (paper `prot:generalized-bcs`): the built
+proof at the honest streams, counters, writes and leaf digests, with the honest leaves opened at
+the queried positions. -/
+def honestProof {V : X → FullTr (withGrindingP P γ) t → Bool} (Q : M.IOPQueries V x) :
+    M.NIProof :=
+  M.buildProof h σ
+    (SPBCS.honestWrite' E prv x (honestStreams G E prv x ν σ h) (honestCounters G E prv x ν σ h))
+    (SPBCS.honestDigest E prv x ν h (honestStreams G E prv x ν σ h)
+      (honestCounters G E prv x ν σ h))
+    (SPBCS.honestOpened E prv x ν (honestStreams G E prv x ν σ h) (honestCounters G E prv x ν σ h)
+      (honestBuiltPos G E prv x ν σ h Q))
+    (honestBuiltPos G E prv x ν σ h Q)
+
+variable {V : X → FullTr (withGrindingP P γ) t → Bool} {Qs : ∀ x, M.IOPQueries V x}
+
+omit [∀ j i, Nonempty ((P j).Challenge i)] in
+/-- **The honest proof at the positions of the view law.** -/
+theorem honestProof_eq_buildProof {MV : CausalViews (withGrindingP P γ) t} (VE : M.ViewEncoder E Qs MV) :
+    honestProof G E prv x ν σ h (Qs x) =
+      M.buildProof h σ
+        (SPBCS.honestWrite' E prv x (honestStreams G E prv x ν σ h)
+          (honestCounters G E prv x ν σ h))
+        (SPBCS.honestDigest E prv x ν h (honestStreams G E prv x ν σ h)
+          (honestCounters G E prv x ν σ h))
+        (SPBCS.honestOpened E prv x ν (honestStreams G E prv x ν σ h)
+          (honestCounters G E prv x ν σ h)
+          (VE.posC x (M.chOfStreams (honestStreams G E prv x ν σ h))))
+        (VE.posC x (M.chOfStreams (honestStreams G E prv x ν σ h))) := by
+  rw [honestProof, honestBuiltPos, honestBuiltChains,
+    VE.pos_eq x _ _ (M.writesAll_buildChains _ _ _ _)]
+
+/-! #### Locality in the salt -/
+
+omit [∀ j i, Nonempty ((P j).Challenge i)] in
+/-- The honest leaf digests read the oracle only at `leaf` queries. -/
+theorem honestDigest_congr_leaf {h' : Query k kN kS L → Out k e}
+    (hleaf : ∀ a b, h (.leaf a b) = h' (.leaf a b)) :
+    SPBCS.honestDigest E prv x ν h = SPBCS.honestDigest E prv x ν h' := by
+  funext ρ J q
+  simp only [SPBCS.honestDigest, MerkleTree.leafDigest, hleaf]
+
+variable {h} in
+omit [∀ j i, Nonempty ((P j).Challenge i)] in
+/-- **The key equation reads the oracle only on the salt's slice and on salt-free queries.** -/
+theorem keyStep_congr_slice {h' : Query k kN kS L → Out k e}
+    (hh : AgreeOnSlice M.querySalt σ h h') :
+    keyStep G E prv x ν σ h = keyStep G E prv x ν σ h' := by
+  have hleaf : ∀ a b, h (.leaf a b) = h' (.leaf a b) := fun a b => hh _ (Or.inl rfl)
+  have hnode : ∀ l r, h (.node l r) = h' (.node l r) := fun l r => hh _ (Or.inl rfl)
+  have hd := honestDigest_congr_leaf E prv x ν h hleaf
+  funext a c
+  simp only [keyStep]
+  congr 1
+  funext j
+  unfold attemptOut
+  rw [hd, M.buildKey_congr _ _ _ _ hleaf hnode (fun b hb => hh _ (Or.inr hb)) c]
+  exact hh _ (Or.inr rfl)
+
+variable {h} in
+omit [∀ j i, Nonempty ((P j).Challenge i)] in
+/-- **The honest state reads the oracle only on the salt's slice and on salt-free queries.** -/
+theorem honestState_congr_slice {h' : Query k kN kS L → Out k e}
+    (hh : AgreeOnSlice M.querySalt σ h h') :
+    honestState G E prv x ν σ h = honestState G E prv x ν σ h' := by
+  unfold honestState
+  rw [keyStep_congr_slice G E prv x ν σ hh]
+
+variable {h} in
+omit [∀ j i, Nonempty ((P j).Challenge i)] in
+/-- **The honest proof reads the oracle only on its salt's slice and on salt-free queries.** -/
+theorem honestProof_congr_salt {h' : Query k kN kS L → Out k e} (Q : M.IOPQueries V x)
+    (hh : AgreeOnSlice M.querySalt σ h h') :
+    honestProof G E prv x ν σ h Q = honestProof G E prv x ν σ h' Q := by
+  have hleaf : ∀ a b, h (.leaf a b) = h' (.leaf a b) := fun a b => hh _ (Or.inl rfl)
+  have hnode : ∀ l r, h (.node l r) = h' (.node l r) := fun l r => hh _ (Or.inl rfl)
+  have hd := honestDigest_congr_leaf E prv x ν h hleaf
+  have hst := honestState_congr_slice G E prv x ν σ hh
+  have hs : honestStreams G E prv x ν σ h = honestStreams G E prv x ν σ h' := by
+    funext c
+    simp only [honestStreams, hst]
+  have hJ : honestCounters G E prv x ν σ h = honestCounters G E prv x ν σ h' := by
+    funext c
+    simp only [honestCounters, hst]
+  have hch : ∀ ρ wr ld, M.buildChains h ρ wr ld = M.buildChains h' ρ wr ld := fun ρ wr ld =>
+    M.buildChains_congr ρ wr ld hleaf hnode
+  simp only [honestProof, honestBuiltPos, honestBuiltChains, hs, hJ, hd, hch,
+    M.buildProof_congr hleaf hnode]
+
+end Honest
+
+/-! ### The honest spBCS prover is the built proof
+
+The honest prover `Internal.prove` (`GordieHowe/SPBCS/Complete.lean`), whose oracle queries form one adaptive
+strategy over the query slots, is the built honest proof `honestProof`: its chains at any counters
+are the built chains at the streams of its run (`chainW_honest_eq`), so the streams and counters
+the search takes on its answers solve the key equation (`runState_eq`) and are the honest
+attempts (`runState_eq_honestState`). -/
+
+section Bridge
+
+variable [∀ j i, Nonempty ((P j).Challenge i)] {M} (G : Internal.GrindSearch M)
+  (E : (j : ι) → (M.comp j).Encoder) (prv : CausalProver (withGrindingP P γ) t X) (x : X)
+  (ν : M.Pos → MerkleSalt kN) (σ : FiatShamirSalt kS) (h : Query k kN kS L → Out k e)
+
+/-- **The attempts of the honest prover's run**: at each challenge, the stream and the counter
+the search takes on the honest answers (`streamW`, `cntW`). -/
+noncomputable def runState (c : ChIdx (withGrindingP P γ) t) : Attempt k e :=
+  ⟨streamW G (answers G prv x σ E ν h) c, cntW G (answers G prv x σ E ν h) c⟩
+
+omit [∀ j i, Nonempty ((P j).Challenge i)] in
+/-- **The honest challenges are read from the streams of the run.** -/
+theorem chOfW_answers :
+    chOfW G (answers G prv x σ E ν h) = M.chOfStreams (streamW G (answers G prv x σ E ν h)) := rfl
+
+/-- **The honest prover's chains at the counters `J` are the built chains** at the streams of its
+run and the counters `J`. -/
+theorem chainW_honest_eq (J : ChIdx (withGrindingP P γ) t → ℕ) (p : t.Leaf) : ∀ r,
+    chainW G prv x (SPBCS.honestWrite E ν h) (answers G prv x σ E ν h) J p r =
+      M.buildLeaf h (streamW G (answers G prv x σ E ν h))
+        (SPBCS.honestWrite' E prv x (streamW G (answers G prv x σ E ν h)) J)
+        (SPBCS.honestDigest E prv x ν h (streamW G (answers G prv x σ E ν h)) J) p r
+  | 0 => rfl
+  | r + 1 => by
+    rw [chainW, SPBCS.buildLeaf, chainW_honest_eq J p r]
+    congr 2
+    unfold itemW SPBCS.buildItem
+    split_ifs with hr hd
+    · rw [chOfW_answers]
+      exact congrArg (fun w => (Item.write ⟨⟨⟨r, hr⟩, hd⟩, w⟩ : Item k (M.comp p.label).W))
+        (SPBCS.honestWrite_eq E prv x ν h _ J p ⟨⟨r, hr⟩, hd⟩)
+    · rfl
+    · rfl
+
+theorem chsW_honest_eq :
+    chsW G prv x (SPBCS.honestWrite E ν h) (answers G prv x σ E ν h) =
+      M.buildChains h (streamW G (answers G prv x σ E ν h))
+        (SPBCS.honestWrite' E prv x (streamW G (answers G prv x σ E ν h))
+          (cntW G (answers G prv x σ E ν h)))
+        (SPBCS.honestDigest E prv x ν h (streamW G (answers G prv x σ E ν h))
+          (cntW G (answers G prv x σ E ν h))) :=
+  funext fun p => chainW_honest_eq G E prv x ν σ h _ p _
+
+/-- **Attempt `j` of the honest prover's run is the built attempt** (`attemptOut`) at the streams
+and counters of its run: the chain inputs of the attempt read the chains of the leaves before
+`c`'s, which no counter of `c` reaches, and `c`'s own chain at `c`'s counter set to `j`. -/
+theorem attemptOut_runState (c : ChIdx (withGrindingP P γ) t) {j : ℕ} (hj : j < M.attempts c) :
+    attemptOut E prv x ν σ h (streamW G (answers G prv x σ E ν h))
+        (cntW G (answers G prv x σ E ν h)) c j =
+      attemptSeq (M.attW (answers G prv x σ E ν h) c) j := by
+  set ws := answers G prv x σ E ν h
+  set ρ := streamW G ws
+  set Jj := Function.update (cntW G ws) c j
+  -- the full chains of the leaves before `c`'s do not read `c`'s counter
+  have hbefore : ∀ q : t.Leaf, q.Before c.leaf →
+      chsW G prv x (SPBCS.honestWrite E ν h) ws q =
+        M.buildChains h ρ (SPBCS.honestWrite' E prv x ρ Jj)
+          (SPBCS.honestDigest E prv x ν h ρ Jj) q :=
+    fun q hq => by
+      have hne : q ≠ c.leaf := fun he => by
+        have := Leaf.Before.off_add_le n hq
+        have := c.idx.1.2
+        subst he
+        omega
+      rw [buildChains, ← chainW_honest_eq G E prv x ν σ h Jj q]
+      exact chainW_congr G prv x _ q (fun _ _ => rfl) _ (fun _ _ => rfl) fun d _ =>
+        (Function.update_of_ne (fun he => hne (congrArg ChIdx.leaf he)) _ _).symm
+  have hatt : M.attW ws c ⟨j, hj⟩ = h (.xof (M.key h ⟨σ, x⟩
+      (chsW G prv x (SPBCS.honestWrite E ν h) ws) (M.fsW ws) c.leaf
+      (chainW G prv x (SPBCS.honestWrite E ν h) ws (slotCounters G ws c.leaf c.idx.1 j) c.leaf
+        c.idx.1)) σ) :=
+    attW_answersW G prv x σ (SPBCS.honestWrite E ν) h c ⟨j, hj⟩
+  have hfs : M.fsW ws = M.finalsWith h ⟨σ, x⟩ (chsW G prv x (SPBCS.honestWrite E ν h) ws) :=
+    (finalsWith_chsW G prv x σ (SPBCS.honestWrite E ν) h).symm
+  rw [attemptSeq_of_lt _ hj, hatt, attemptOut, buildKey, slotCounters_eq_update G,
+    chainW_honest_eq G E prv x ν σ h Jj]
+  refine congrArg (fun d => h (.xof d σ)) (congrFun (key_congr (fun q hq => (hbefore q hq.1).symm)
+    fun s hs => ?_) _)
+  rw [hfs]
+  exact (finalsWith_congr_of_hides hbefore hs).symm
+
+/-- **The attempts of the honest prover's run solve the key equation.** -/
+theorem runState_eq (c : ChIdx (withGrindingP P γ) t) :
+    runState G E prv x ν σ h c = keyStep G E prv x ν σ h (runState G E prv x ν σ h) c := by
+  set ws := answers G prv x σ E ν h
+  have hatt : ∀ j < M.attempts c, attemptOut E prv x ν σ h
+      (fun d => (runState G E prv x ν σ h d).stream)
+      (fun d => (runState G E prv x ν σ h d).counter) c j = attemptSeq (M.attW ws c) j :=
+    fun j hj => attemptOut_runState G E prv x ν σ h c hj
+  have hidx : (searchIndex (M.attempts c) fun j => G.okAt c (attemptOut E prv x ν σ h
+      (fun d => (runState G E prv x ν σ h d).stream)
+      (fun d => (runState G E prv x ν σ h d).counter) c j)) = cntW G ws c :=
+    searchIndex_congr fun j hj => by rw [hatt j hj]
+  rw [keyStep, searchAttempt, hidx, hatt _ (cntW_lt G ws c)]
+  rfl
+
+/-- **The attempts of the honest prover's run are the honest attempts.** -/
+theorem runState_eq_honestState : runState G E prv x ν σ h = honestState G E prv x ν σ h :=
+  eq_honestState G E prv x ν σ h (runState_eq G E prv x ν σ h)
+
+/-- **The honest spBCS prover is the built honest proof** (`honestProof`). -/
+theorem prove_eq_honestProof {V : X → FullTr (withGrindingP P γ) t → Bool}
+    (Q : M.IOPQueries V x) :
+    Internal.prove G prv x σ E ν h Q = honestProof G E prv x ν σ h Q := by
+  have hst := runState_eq_honestState G E prv x ν σ h
+  have hρ : streamW G (answers G prv x σ E ν h) = honestStreams G E prv x ν σ h :=
+    funext fun c => congrArg Attempt.stream (congrFun hst c)
+  have hJ : cntW G (answers G prv x σ E ν h) = honestCounters G E prv x ν σ h :=
+    funext fun c => congrArg Attempt.counter (congrFun hst c)
+  have hch : honestCh G prv x σ E ν h = M.chOfStreams (honestStreams G E prv x ν σ h) := by
+    rw [← hρ]
+    rfl
+  have hmsg : ∀ p i, honestMessage G prv x σ E ν h p i = M.honestMsg prv x
+      (M.chOfStreams (honestStreams G E prv x ν σ h)) (honestCounters G E prv x ν σ h) p i :=
+    fun p i => by
+      unfold honestMessage
+      rw [hch, show honestCnt G prv x σ E ν h = _ from hJ]
+  have hchains : honestChains G prv x σ E ν h = honestBuiltChains G E prv x ν σ h := by
+    unfold honestChains honestBuiltChains
+    rw [chsW_honest_eq, hρ, hJ]
+  have hpos : honestPos G prv x σ E ν h Q = honestBuiltPos G E prv x ν σ h Q := by
+    unfold honestPos honestBuiltPos
+    rw [hchains, hch]
+  have hleaves : honestLeaves G prv x σ E ν h Q =
+      SPBCS.honestOpened E prv x ν (honestStreams G E prv x ν σ h)
+        (honestCounters G E prv x ν σ h) (honestBuiltPos G E prv x ν σ h Q) := by
+    rw [honestLeaves, hpos, SPBCS.honestOpened]
+    exact List.map_congr_left fun q _ => by
+      rw [hmsg]
+      exact SPBCS.leafFn_val E ν _ _ _ _ _
+  simp only [Internal.prove, honestProof, SPBCS.buildProof, hleaves, hpos]
+  congr 1
+  · funext p i
+    rw [hmsg, SPBCS.honestWrite_eq E prv x ν h]
+  · funext τ
+    simp only [MerkleFormat.path, MerkleTree.treeDigest, hmsg]
+    rw [SPBCS.root_leafFn E prv x ν h]
+
+end Bridge
+
+/-! ### The prover of the game -/
+
+section Prover
+
+variable [∀ j i, Nonempty ((P j).Challenge i)] {M}
+
+omit [∀ j i, Nonempty ((P j).Challenge i)] in
+theorem bounded_honestProof (G : Internal.GrindSearch M) (E : (j : ι) → (M.comp j).Encoder)
+    (prv : CausalProver (withGrindingP P γ) t X) (x : X)
+    (ν : M.Pos → MerkleSalt kN) (σ : FiatShamirSalt kS)
+        {V : X → FullTr (withGrindingP P γ) t → Bool}
     (Q : M.IOPQueries V x) (h : Query k kN kS L → Out k e) {B : ℕ}
     (hpos : ∀ chs ch, (Q.pos chs ch).length ≤ B)
     (hleaves : ∀ (p : t.Leaf) i τ, (M.comp p.label).nLeaves i τ ≤ B) :
-    M.Bounded B (honestProof E prv x ν σ h Q) :=
+    M.Bounded B (honestProof G E prv x ν σ h Q) :=
   bounded_buildProof _ _ _ _ _ _ (by rw [SPBCS.honestOpened, List.length_map]; exact hpos _ _)
     hleaves
 
 variable (B : ℕ) [∀ j i, Fintype ((M.comp j).MessageWrite i)] {Wit R : Type} [Fintype R]
-  [Nonempty R] (honest : Wit → R → CausalProver P t X)
+  [Nonempty R] (honest : Wit → R → CausalProver (withGrindingP P γ) t X)
 
 variable (M) in
-/-- **The prover of the zero-knowledge games, as a function of the quantum oracle**: `prove` at the
+/-- **The prover of the zero-knowledge games, as a function of the quantum oracle**: `Internal.prove` at the
 causal prover `honest w ρ`, the Merkle salts `ν` and the salt `σ`, against the oracle seen through
 `H`, serialized into the response register. Its coins are uniform: the game lemmas of this file
 draw them from `PMF.uniformOfFintype _`. It is the classical semantics of
 the honest prover `niProver` serialized and run through `queryEncoding` (`toFn_encode_niProver`);
 the game lemmas of this file are stated for it. -/
-noncomputable def niProverZKM (E : (j : ι) → (M.comp j).Encoder) {V : X → FullTr P t → Bool}
-    (Qs : ∀ x, M.IOPQueries V x) :
+noncomputable def niProverZKM (G : Internal.GrindSearch M) (E : (j : ι) → (M.comp j).Encoder)
+    {V : X → FullTr (withGrindingP P γ) t → Bool} (Qs : ∀ x, M.IOPQueries V x) :
     GordieHowe.NARG.ProverFn (Bits (queryBits k kN kS L)) (XOut k e) X Wit (M.Response B)
       (SaltedCoins (FiatShamirSalt kS) (M.ProverCoins R)) where
   prove H x w a :=
-    SPBCS.Internal.encodeTotal M B (prove (honest w a.coins.iop) x a.salt E a.coins.merkleSalts (chainOracle H) (Qs x))
+    SPBCS.Internal.encodeTotal M B
+      (Internal.prove G (honest w a.coins.iop) x a.salt E a.coins.merkleSalts (chainOracle H) (Qs x))
 
 end Prover
 
-/-! ### One proof on a fresh slice -/
+/-! ### The attempts of the honest search
+
+Zero knowledge reprograms the oracle at the `xof` input of every attempt of the honest search
+(`BasicTranscript::grind`, `lib/random/transcript.h:400-440`: one `xof` query per nonce tried), so
+the lazily sampled reply draws one stream per attempt (`AttIdx` at `M.attempts`) and reads the
+streams and counters the search takes off them (`attStreams`, `attCounters`). -/
+
+section Attempts
+
+/-- **The attempts of the honest search of `M`**: `AttIdx` at the attempt counts `M.attempts`. -/
+abbrev Att : Type := AttIdx (withGrindingP P γ) t M.attempts
+
+/-- **There are at most `keyCount` attempts**: `∑ c, attempts c`, one per challenge and one per
+further attempt, and the challenges number at most the rounds. -/
+theorem card_att_le_keyCount : Fintype.card M.Att ≤ M.keyCount := by
+  rw [card_attIdx, keyCount]
+  have hch : Fintype.card (ChIdx (withGrindingP P γ) t) ≤ t.size n := by
+    rw [Fintype.card_congr ChIdx.equivSigma, Fintype.card_sigma, size_eq_sum]
+    exact Finset.sum_le_sum fun p _ =>
+      (Fintype.card_subtype_le _).trans_eq (Fintype.card_fin _)
+  have hsum : ∑ c : ChIdx (withGrindingP P γ) t, M.attempts c =
+      ∑ c : ChIdx (withGrindingP P γ) t, (M.attempts c - 1) +
+        Fintype.card (ChIdx (withGrindingP P γ) t) := by
+    rw [Finset.card_univ.symm, Finset.card_eq_sum_ones, ← Finset.sum_add_distrib]
+    exact Finset.sum_congr rfl fun c _ => by have := M.attempts_pos c; omega
+  omega
+
+/-- **The key-collision term over the attempts is at most the key-collision bound.** -/
+theorem keyCollision_card_att_le :
+    SPBCS.keyCollision (Fintype.card M.Att) k ≤ M.keyCollisionBound :=
+  keyCollision_mono M.card_att_le_keyCount k
+
+variable [∀ j i, Nonempty ((P j).Challenge i)] {M} (G : Internal.GrindSearch M)
+
+/-- **The stream of attempt `j` at challenge `c`** among the attempt streams `s`: the stream of
+the attempt `⟨c, j⟩`, the default answer past the last attempt. -/
+def attStream (s : M.Att → Out k e) (c : ChIdx (withGrindingP P γ) t) (j : ℕ) : Out k e :=
+  if hj : j < M.attempts c then s ⟨c, ⟨j, hj⟩⟩ else SPBCS.defaultOut
+
+/-- **The attempt the honest search takes at challenge `c`** among the attempt streams `s`
+(`searchAttempt`; `BasicTranscript::grind`, `lib/random/transcript.h:400-440`). -/
+def attState (s : M.Att → Out k e) (c : ChIdx (withGrindingP P γ) t) : Attempt k e :=
+  searchAttempt G c (attStream s c)
+
+/-- **The taken streams**: at each challenge, the stream of the attempt the search takes. -/
+def attStreams (s : M.Att → Out k e) (c : ChIdx (withGrindingP P γ) t) : Out k e :=
+  (attState G s c).stream
+
+/-- **The taken counters**: at each challenge, the counter of the attempt the search takes. -/
+def attCounters (s : M.Att → Out k e) (c : ChIdx (withGrindingP P γ) t) : ℕ :=
+  (attState G s c).counter
+
+omit [∀ j i, Nonempty ((P j).Challenge i)] in
+theorem attCounters_lt (s : M.Att → Out k e) (c : ChIdx (withGrindingP P γ) t) :
+    attCounters G s c < M.attempts c :=
+  searchIndex_lt (M.attempts_pos c) _
+
+/-- **The taken attempt** of challenge `c`. -/
+def attTaken (s : M.Att → Out k e) (c : ChIdx (withGrindingP P γ) t) : M.Att :=
+  ⟨c, ⟨attCounters G s c, attCounters_lt G s c⟩⟩
+
+omit [∀ j i, Nonempty ((P j).Challenge i)] in
+/-- **The taken stream is the stream of the taken attempt.** -/
+theorem attStreams_eq (s : M.Att → Out k e) (c : ChIdx (withGrindingP P γ) t) :
+    attStreams G s c = s (attTaken G s c) := by
+  change attStream s c (attCounters G s c) = _
+  rw [attStream, dif_pos (attCounters_lt G s c)]
+  rfl
+
+omit [∀ j i, Nonempty ((P j).Challenge i)] in
+/-- **The attempt the search takes at `c` reads only the attempts of `c`.** -/
+theorem attState_congr {s s' : M.Att → Out k e} {c : ChIdx (withGrindingP P γ) t}
+    (h : ∀ j, s ⟨c, j⟩ = s' ⟨c, j⟩) : attState G s c = attState G s' c := by
+  have : attStream s c = attStream s' c := funext fun j => by
+    unfold attStream
+    split
+    · exact h _
+    · rfl
+  rw [attState, attState, this]
+
+end Attempts
+
+/-! ### One proof on a fresh slice
+
+The hybrid at one salt `σ` and fixed prover coins: the real reply `innerR`; the lazily sampled
+reply `innerL`, one uniform stream per attempt of the search and the oracle reprogrammed at the
+`xof` input of every attempt's key (`tvDist_innerR_innerL_le`, within `keyCollisionBound`); and
+`innerD`, the digests of the unopened leaves uniform (`tvDist_innerL_innerD_le`, within one leaf
+distance per position). -/
 
 section OneProof
 
 variable [∀ j i, Nonempty ((P j).Challenge i)]
-variable {M} {E : (j : ι) → (M.comp j).Encoder} {V : X → FullTr P t → Bool}
-  {Qs : ∀ x, M.IOPQueries V x} (VE : M.ViewEncoder E Qs) (B : ℕ)
+variable {M} {E : (j : ι) → (M.comp j).Encoder} {V : X → FullTr (withGrindingP P γ) t → Bool}
+  {Qs : ∀ x, M.IOPQueries V x} {MV : CausalViews (withGrindingP P γ) t} (VE : M.ViewEncoder E Qs MV) (G : Internal.GrindSearch M) (B : ℕ)
   [∀ j i, Fintype ((M.comp j).MessageWrite i)]
   (H : Bits (queryBits k kN kS L) → XOut k e) (x : X)
 
-/-- The reply for a built proof on `H` with the slice of `σ` answered by `F`: the built proof
-(bounded) and that oracle reprogrammed by the built assignment list. -/
-noncomputable def outB (σ : FiatShamirSalt kS) (F : Bits (queryBits k kN kS L) → XOut k e)
-    (ρ : ChIdx P t → Out k e) (wr : M.RootWriteFn) (ld : M.Pos → Digest k)
+omit [∀ j i, Nonempty ((P j).Challenge i)] [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
+variable (M) in
+/-- **The assignment list of the attempts**: at the `xof` input of the key of each attempt, its
+stream `s a`, the attempts in order (`attList`). The key of attempt `⟨c, j⟩` is the built key of
+`c` at the writes `wr` of the counters `J` with `c`'s set to `j`
+(`BasicTranscript::grind`, `lib/random/transcript.h:400-440`). -/
+def buildAssignAtt (h : Query k kN kS L → Out k e) (ss : SaltedStatement kS X)
+    (s : M.Att → Out k e) (ρ : ChIdx (withGrindingP P γ) t → Out k e)
+    (wr : (ChIdx (withGrindingP P γ) t → ℕ) → M.RootWriteFn) (ld : M.Pos → Digest k)
+    (J : ChIdx (withGrindingP P γ) t → ℕ) : List (Assignment (Query k kN kS L) (Out k e)) :=
+  (attList (withGrindingP P γ) t M.attempts).map fun a =>
+    ⟨.xof (M.buildKey h ss ρ (wr (Function.update J a.1 a.2.1)) ld a.1) ss.salt, s a⟩
+
+omit [∀ j i, Nonempty ((P j).Challenge i)] [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
+variable (M) in
+/-- **The key of attempt `a` read at the counters `J`**: the chains and final digests at the
+writes `wr J`, and the items of `a`'s leaf before `a`'s challenge at the writes of the counters
+`J` with that challenge's set to `a`'s index. The simulator queries it once per attempt; at the
+writes of the honest prover it is the built key of the attempt (`simKey_honestWrite`). The C++
+hashes the transcript once per nonce (`BasicTranscript::grind`,
+`lib/random/transcript.h:400-440`). -/
+def simKey (h : Query k kN kS L → Out k e) (ss : SaltedStatement kS X)
+    (ρ : ChIdx (withGrindingP P γ) t → Out k e)
+    (wr : (ChIdx (withGrindingP P γ) t → ℕ) → M.RootWriteFn) (ld : M.Pos → Digest k)
+    (J : ChIdx (withGrindingP P γ) t → ℕ) (a : M.Att) : Digest k :=
+  M.key h ss (M.buildChains h ρ (wr J) ld) (M.buildFinals h ss ρ (wr J) ld) a.1.leaf
+    (M.buildLeaf h ρ (wr (Function.update J a.1 a.2.1)) ld a.1.leaf a.1.idx.1)
+
+omit [∀ j i, Nonempty ((P j).Challenge i)] [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
+variable (M) in
+/-- **The simulator's assignment list of the attempts**: at the `xof` input of each attempt's key
+read at the counters `J` (`simKey`), its stream `s a`, the attempts in order (`attList`). -/
+def simAssignAtt (h : Query k kN kS L → Out k e) (ss : SaltedStatement kS X)
+    (s : M.Att → Out k e) (ρ : ChIdx (withGrindingP P γ) t → Out k e)
+    (wr : (ChIdx (withGrindingP P γ) t → ℕ) → M.RootWriteFn) (ld : M.Pos → Digest k)
+    (J : ChIdx (withGrindingP P γ) t → ℕ) : List (Assignment (Query k kN kS L) (Out k e)) :=
+  (attList (withGrindingP P γ) t M.attempts).map fun a =>
+    ⟨.xof (M.simKey h ss ρ wr ld J a) ss.salt, s a⟩
+
+omit [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
+/-- **At the honest writes the key of an attempt read at the counters is its built key**: the
+chains of the leaves before the attempt's leaf and the final digests they hide do not read the
+attempt's counter (`honestMsg_congr`). -/
+theorem simKey_honestWrite (h : Query k kN kS L → Out k e) (ss : SaltedStatement kS X)
+    (prv : CausalProver (withGrindingP P γ) t X) (ρ : ChIdx (withGrindingP P γ) t → Out k e)
+    (ld : M.Pos → Digest k) (J : ChIdx (withGrindingP P γ) t → ℕ) (a : M.Att) :
+    M.simKey h ss ρ (SPBCS.honestWrite' E prv x ρ) ld J a =
+      M.buildKey h ss ρ (SPBCS.honestWrite' E prv x ρ (Function.update J a.1 a.2.1)) ld a.1 := by
+  have hbefore : ∀ q : t.Leaf, q.Before a.1.leaf →
+      M.buildChains h ρ (SPBCS.honestWrite' E prv x ρ J) ld q =
+        M.buildChains h ρ (SPBCS.honestWrite' E prv x ρ (Function.update J a.1 a.2.1)) ld q :=
+    fun q hq => M.buildLeaf_congr_wr h ρ ld q _ fun i _ => funext fun rts => by
+      simp only [SPBCS.honestWrite']
+      rw [M.honestMsg_congr prv x q i (fun _ _ => rfl) (fun _ _ => rfl) fun j _ => ?_]
+      rw [Function.update_of_ne]
+      intro he
+      have hl : q = a.1.leaf := congrArg ChIdx.leaf he
+      subst hl
+      have := Leaf.Before.off_add_le n hq
+      have := a.1.idx.1.2
+      omega
+  unfold simKey buildKey
+  refine congrFun (key_congr (fun q hq => hbefore q hq.1) fun s hs => ?_) _
+  exact finalsWith_congr_of_hides hbefore hs
+
+omit [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
+/-- **At the honest writes the simulator's assignment list is the built one.** -/
+theorem simAssignAtt_honestWrite (h : Query k kN kS L → Out k e) (ss : SaltedStatement kS X)
+    (prv : CausalProver (withGrindingP P γ) t X) (s : M.Att → Out k e)
+    (ρ : ChIdx (withGrindingP P γ) t → Out k e) (ld : M.Pos → Digest k)
+    (J : ChIdx (withGrindingP P γ) t → ℕ) :
+    M.simAssignAtt h ss s ρ (SPBCS.honestWrite' E prv x ρ) ld J =
+      M.buildAssignAtt h ss s ρ (SPBCS.honestWrite' E prv x ρ) ld J :=
+  List.map_congr_left fun a _ => by rw [simKey_honestWrite]
+
+omit [∀ j i, Nonempty ((P j).Challenge i)] [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
+/-- **The key of an attempt reads the oracle only at `leaf` and `node` queries and at
+`transcript` queries of its salt.** -/
+theorem simKey_congr {h₁ h₂ : Query k kN kS L → Out k e} (ss : SaltedStatement kS X)
+    (hleaf : ∀ a b, h₁ (.leaf a b) = h₂ (.leaf a b))
+    (hnode : ∀ l r, h₁ (.node l r) = h₂ (.node l r))
+    (htr : ∀ b, M.querySalt (.transcript b) = some ss.salt →
+      h₁ (.transcript b) = h₂ (.transcript b))
+    (ρ : ChIdx (withGrindingP P γ) t → Out k e)
+    (wr : (ChIdx (withGrindingP P γ) t → ℕ) → M.RootWriteFn) (ld : M.Pos → Digest k)
+    (J : ChIdx (withGrindingP P γ) t → ℕ) (a : M.Att) :
+    M.simKey h₁ ss ρ wr ld J a = M.simKey h₂ ss ρ wr ld J a := by
+  have hch := M.buildChains_congr ρ (wr J) ld hleaf hnode
+  have hfin : M.buildFinals h₁ ss ρ (wr J) ld = M.buildFinals h₂ ss ρ (wr J) ld := by
+    unfold buildFinals
+    rw [hch]
+    exact finalsWith_congr_oracle fun fs s => htr _ (by
+      rw [M.querySalt_transcript_encode (M.wf_buildFinal h₂ ss ρ (wr J) ld fs s)]
+      rfl)
+  have hwf := wf_roundContent_of (ss := ss) (M.buildFinals h₂ ss ρ (wr J) ld)
+    (M.chainWF_buildChains h₂ ρ (wr J) ld) (M.length_buildChains h₂ ρ (wr J) ld)
+    (M.chainWF_buildLeaf h₂ ρ (wr (Function.update J a.1 a.2.1)) ld _ a.1.idx.1.2.le)
+    (by rw [SPBCS.length_buildLeaf]; exact a.1.idx.1.2)
+  unfold simKey key
+  rw [hch, hfin, M.buildLeaf_congr hleaf hnode, htr _ (by
+    rw [M.querySalt_transcript_encode hwf]
+    rfl)]
+
+/-- **The reply for a built proof on `H` with the slice of `σ` answered by `F`**: the built proof
+at the writes `wr J` (bounded), and that oracle reprogrammed at every attempt by its stream in `s`
+(`buildAssignAtt`). -/
+noncomputable def outBA (σ : FiatShamirSalt kS) (F : Bits (queryBits k kN kS L) → XOut k e)
+    (s : M.Att → Out k e) (ρ : ChIdx (withGrindingP P γ) t → Out k e)
+    (J : ChIdx (withGrindingP P γ) t → ℕ)
+    (wr : (ChIdx (withGrindingP P γ) t → ℕ) → M.RootWriteFn) (ld : M.Pos → Digest k)
     (ops : List (MerkleLeaf kN L)) (ps : List M.Pos) :
     EnvReply (M.Response B) (Bits (queryBits k kN kS L) → XOut k e) :=
   let H' := replaceSlice M.saltOfBits σ H F
-  ⟨some (SPBCS.Internal.encodeTotal M B (M.buildProof (chainOracle H') σ wr ld ops ps)),
-    H'.reprogram ((M.buildAssign (chainOracle H') ⟨σ, x⟩ ρ wr ld).map fun qa =>
+  ⟨some (SPBCS.Internal.encodeTotal M B (M.buildProof (chainOracle H') σ (wr J) ld ops ps)),
+    H'.reprogram ((M.buildAssignAtt (chainOracle H') ⟨σ, x⟩ s ρ wr ld J).map fun qa =>
       ⟨Query.toBits qa.input, (outEquiv k e).symm qa.output⟩)⟩
 
 /-- The honest reply on the slice `F` of `σ`. -/
-noncomputable def realOut (σ : FiatShamirSalt kS) (prv₀ : CausalProver P t X)
+noncomputable def realOut (σ : FiatShamirSalt kS) (prv₀ : CausalProver (withGrindingP P γ) t X)
     (ν : M.Pos → MerkleSalt kN) (F : Bits (queryBits k kN kS L) → XOut k e) :
     EnvReply (M.Response B) (Bits (queryBits k kN kS L) → XOut k e) :=
   let H' := replaceSlice M.saltOfBits σ H F
-  ⟨some (SPBCS.Internal.encodeTotal M B (prove prv₀ x σ E ν (chainOracle H') (Qs x))), H'⟩
+  ⟨some (SPBCS.Internal.encodeTotal M B (Internal.prove G prv₀ x σ E ν (chainOracle H') (Qs x))), H'⟩
 
-/-- The lazily sampled reply: the honest proof built from the streams of the draw `d`, and the
-slice of `d` reprogrammed at the keys with those streams. -/
-noncomputable def lazyOut (σ : FiatShamirSalt kS) (prv₀ : CausalProver P t X)
-    (ν : M.Pos → MerkleSalt kN) (d : SPBCS.StreamDraw k kN kS L e P t) :
+variable (M) in
+/-- **The draw of the lazily sampled reply**: a fresh slice and one stream per attempt of the
+search. -/
+@[ext]
+structure AttDraw where
+  /-- The fresh answers on the slice of the salt. -/
+  slice : Bits (queryBits k kN kS L) → XOut k e
+  /-- The stream of each attempt. -/
+  atts : M.Att → Out k e
+
+variable (M) in
+/-- An attempt draw as its slice and its attempt streams. -/
+def AttDraw.equivProd :
+    M.AttDraw ≃ (Bits (queryBits k kN kS L) → XOut k e) × (M.Att → Out k e) where
+  toFun d := (d.slice, d.atts)
+  invFun q := ⟨q.1, q.2⟩
+  left_inv _ := rfl
+  right_inv _ := rfl
+
+omit [∀ j i, Nonempty ((P j).Challenge i)] in
+instance : Fintype M.AttDraw := Fintype.ofEquiv _ (AttDraw.equivProd M).symm
+
+omit [∀ j i, Nonempty ((P j).Challenge i)] in
+instance : Nonempty M.AttDraw :=
+  ⟨⟨fun _ => Classical.arbitrary _, fun _ => Classical.arbitrary _⟩⟩
+
+/-- **The taken streams of an attempt draw**: its slice and, at each challenge, the stream of the
+attempt the search takes (`attStreams`). -/
+def AttDraw.taken (d : M.AttDraw) : SPBCS.StreamDraw k kN kS L e (withGrindingP P γ) t :=
+  ⟨d.slice, attStreams G d.atts⟩
+
+/-- **The lazily sampled reply**: the honest proof built from the streams and counters the search
+takes on the attempt streams of the draw `d`, and the slice of `d` reprogrammed at the key of
+every attempt with its stream. -/
+noncomputable def lazyOutA (σ : FiatShamirSalt kS) (prv₀ : CausalProver (withGrindingP P γ) t X)
+    (ν : M.Pos → MerkleSalt kN) (d : M.AttDraw) :
     EnvReply (M.Response B) (Bits (queryBits k kN kS L) → XOut k e) :=
-  outB B H x σ d.slice d.streams (SPBCS.honestWrite' E prv₀ x d.streams)
-    (SPBCS.honestDigest E prv₀ x ν (chainOracle H) d.streams)
-    (SPBCS.honestOpened E prv₀ x ν d.streams (VE.posC x (M.chOfStreams d.streams)))
-    (VE.posC x (M.chOfStreams d.streams))
+  outBA B H x σ d.slice d.atts (attStreams G d.atts) (attCounters G d.atts)
+    (SPBCS.honestWrite' E prv₀ x (attStreams G d.atts))
+    (SPBCS.honestDigest E prv₀ x ν (chainOracle H) (attStreams G d.atts) (attCounters G d.atts))
+    (SPBCS.honestOpened E prv₀ x ν (attStreams G d.atts) (attCounters G d.atts)
+      (VE.posC x (M.chOfStreams (attStreams G d.atts))))
+    (VE.posC x (M.chOfStreams (attStreams G d.atts)))
 
-variable {R : Type} [Fintype R] [Nonempty R] (prv : R → CausalProver P t X)
+variable {R : Type} [Fintype R] [Nonempty R] (prv : R → CausalProver (withGrindingP P γ) t X)
 
 /-- `innerR`: the honest proof on `H` with the slice of `σ` answered by a uniform `F`. -/
 noncomputable def innerR (σ : FiatShamirSalt kS) :
     PMF (EnvReply (M.Response B) (Bits (queryBits k kN kS L) → XOut k e)) :=
   (PMF.uniformOfFintype (FreshSlice (Bits (queryBits k kN kS L)) (XOut k e) (M.ProverCoins R))).map
-    fun a => realOut (E := E) (Qs := Qs) B H x σ (prv a.coins.iop) a.coins.merkleSalts a.slice
+    fun a => realOut (E := E) (Qs := Qs) G B H x σ (prv a.coins.iop) a.coins.merkleSalts a.slice
 
-/-- `innerL`: the honest proof built from fresh uniform streams. -/
+/-- `innerL`: the honest proof built from fresh uniform attempt streams. -/
 noncomputable def innerL (σ : FiatShamirSalt kS) :
     PMF (EnvReply (M.Response B) (Bits (queryBits k kN kS L) → XOut k e)) :=
-  (PMF.uniformOfFintype (M.ProverCoins R × SPBCS.StreamDraw k kN kS L e P t)).map
-    fun a => lazyOut VE B H x σ (prv a.1.iop) a.1.merkleSalts a.2
+  (PMF.uniformOfFintype (M.ProverCoins R × M.AttDraw)).map
+    fun a => lazyOutA VE G B H x σ (prv a.1.iop) a.1.merkleSalts a.2
 
-/-- The reply of `innerD` at a draw. -/
-noncomputable def mixOut (σ : FiatShamirSalt kS) (prv₀ : CausalProver P t X)
-    (d : SPBCS.StreamDraw k kN kS L e P t) (z : M.Pos → MerkleSalt kN × Digest k) :
+variable (M) in
+/-- **The draw of `innerD`**: the causal prover's coins, the attempt draw, and a Merkle salt and a
+digest per position. -/
+@[ext]
+structure LeafDraw (R : Type) where
+  /-- The causal prover's coins. -/
+  iop : R
+  /-- The attempt draw. -/
+  draw : M.AttDraw
+  /-- The Merkle salt and the digest of each position. -/
+  leaves : M.Pos → MerkleSalt kN × Digest k
+
+variable (M) in
+/-- The draw of `innerD` as its three parts. -/
+def LeafDraw.equivProd (R : Type) : M.LeafDraw R ≃
+    R × M.AttDraw × (M.Pos → MerkleSalt kN × Digest k) where
+  toFun d := (d.iop, d.draw, d.leaves)
+  invFun q := ⟨q.1, q.2.1, q.2.2⟩
+  left_inv _ := rfl
+  right_inv _ := rfl
+
+omit [∀ j i, Nonempty ((P j).Challenge i)] in
+instance (R : Type) [Fintype R] : Fintype (M.LeafDraw R) :=
+  Fintype.ofEquiv _ (LeafDraw.equivProd M R).symm
+
+omit [∀ j i, Nonempty ((P j).Challenge i)] in
+instance (R : Type) [Nonempty R] : Nonempty (M.LeafDraw R) :=
+  ⟨⟨Classical.arbitrary _, Classical.arbitrary _, fun _ => Classical.arbitrary _⟩⟩
+
+/-- The reply of `innerD` at a draw: as `lazyOutA`, with the digests of the unopened leaves read
+from `z`. -/
+noncomputable def mixOutA (σ : FiatShamirSalt kS) (prv₀ : CausalProver (withGrindingP P γ) t X)
+    (d : M.AttDraw) (z : M.Pos → MerkleSalt kN × Digest k) :
     EnvReply (M.Response B) (Bits (queryBits k kN kS L) → XOut k e) :=
-  outB B H x σ d.slice d.streams (SPBCS.honestWrite' E prv₀ x d.streams)
-    (SPBCS.mixDigest VE H x prv₀ (fun q => (z q).1) (fun q => (z q).2) d.streams)
-    (SPBCS.honestOpened E prv₀ x (fun q => (z q).1) d.streams
-      (VE.posC x (M.chOfStreams d.streams)))
-    (VE.posC x (M.chOfStreams d.streams))
+  outBA B H x σ d.slice d.atts (attStreams G d.atts) (attCounters G d.atts)
+    (SPBCS.honestWrite' E prv₀ x (attStreams G d.atts))
+    (SPBCS.mixDigest VE H x prv₀ (fun q => (z q).1) (fun q => (z q).2) (attStreams G d.atts)
+      (attCounters G d.atts))
+    (SPBCS.honestOpened E prv₀ x (fun q => (z q).1) (attStreams G d.atts) (attCounters G d.atts)
+      (VE.posC x (M.chOfStreams (attStreams G d.atts))))
+    (VE.posC x (M.chOfStreams (attStreams G d.atts)))
 
 /-- `innerD`: as `innerL`, with the digests of the unopened leaves uniform. -/
 noncomputable def innerD (σ : FiatShamirSalt kS) :
     PMF (EnvReply (M.Response B) (Bits (queryBits k kN kS L) → XOut k e)) :=
-  (PMF.uniformOfFintype (M.LeafDraw R)).map fun a => mixOut VE B H x σ (prv a.iop) a.draw a.leaves
+  (PMF.uniformOfFintype (M.LeafDraw R)).map fun a =>
+    mixOutA VE G B H x σ (prv a.iop) a.draw a.leaves
 
 omit [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
 open Classical in
 /-- The real slice law is the average over the salt of `innerR`. -/
-theorem realSlice_eq_bind {Wit : Type} (honest : Wit → R → CausalProver P t X) (w : Wit) :
-    realSlice M.saltOfBits (M.niProverZKM B honest E Qs) H x w =
+theorem realSlice_eq_bind {Wit : Type} (honest : Wit → R → CausalProver (withGrindingP P γ) t X)
+    (w : Wit) :
+    realSlice M.saltOfBits (M.niProverZKM B honest G E Qs) H x w =
       (PMF.uniformOfFintype (FiatShamirSalt kS)).bind fun σ =>
-        innerR (E := E) (Qs := Qs) B H x (honest w) σ := by
+        innerR (E := E) (Qs := Qs) G B H x (honest w) σ := by
   rw [realSlice, FreshSlice.map_uniformOfFintype_salted]
   rfl
 
@@ -1486,51 +1934,6 @@ theorem leafDigest_replaceSlice (σ : FiatShamirSalt kS) (F : Bits (queryBits k 
     MerkleTree.leafDigest (chainOracle (replaceSlice M.saltOfBits σ H F)) a =
       MerkleTree.leafDigest (chainOracle H) a := by
   simp only [MerkleTree.leafDigest, chainOracle, replaceSlice, M.saltOfBits_toBits]
-  rfl
-
-/-- The reply built from an observation `o` at the challenges `ch`: its writes and opened columns
-read off it, honest leaf digests at the opened positions and the drawn digests elsewhere; the
-`unparsed` response if no writes can be read off `o`. -/
-noncomputable def outViewAt (σ : FiatShamirSalt kS) (F : Bits (queryBits k kN kS L) → XOut k e)
-    (ch : Chs P t) (ρ : ChIdx P t → Out k e) (ν : M.Pos → MerkleSalt kN)
-    (d : M.Pos → Digest k) (o : CausalView VE.MV) :
-    EnvReply (M.Response B) (Bits (queryBits k kN kS L) → XOut k e) :=
-  (VE.writesOf x ch o).elim
-    ⟨some none, (replaceSlice M.saltOfBits σ H F).reprogram []⟩ fun wr =>
-    outB B H x σ F ρ wr
-      (fun q => if q ∈ VE.posC x ch then
-        MerkleTree.leafDigest (chainOracle H) ⟨ν q, VE.colOf x ch o q⟩ else d q)
-      ((VE.posC x ch).map fun q => ⟨ν q, VE.colOf x ch o q⟩)
-      (VE.posC x ch)
-
-omit [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
-theorem innerD_out_eq (prv₀ : CausalProver P t X) (σ : FiatShamirSalt kS)
-    (F : Bits (queryBits k kN kS L) → XOut k e) (ρ : ChIdx P t → Out k e)
-    (ν : M.Pos → MerkleSalt kN) (d : M.Pos → Digest k) :
-    outB B H x σ F ρ (SPBCS.honestWrite' E prv₀ x ρ) (SPBCS.mixDigest VE H x prv₀ ν d ρ)
-      (SPBCS.honestOpened E prv₀ x ν ρ (VE.posC x (M.chOfStreams ρ)))
-      (VE.posC x (M.chOfStreams ρ)) =
-      outViewAt VE B H x σ F (M.chOfStreams ρ) ρ ν d
-        (VE.MV.view (prv₀.run x (M.chOfStreams ρ))) := by
-  set ch := M.chOfStreams ρ
-  set tr := prv₀.run x ch
-  obtain ⟨chs, hl⟩ : ∃ chs : (p : t.Leaf) → M.Items p, (Qs x).pos chs ch = VE.posC x ch :=
-    ⟨_, VE.pos_eq x _ ch
-      (M.writesAll_buildChains (chainOracle H) ρ (SPBCS.honestWrite' E prv₀ x ρ) d)⟩
-  have hcol : ∀ q ∈ VE.posC x ch, VE.colOf x ch (VE.MV.view tr) q =
-      (E q.leaf.label).cols q.pos.msg (tr q.leaf q.pos.msg.1) q.pos.tree q.pos.leaf := fun q hq =>
-    VE.colOf_obs x chs ch tr (CausalProver.challenges_run prv₀ x ch) q (hl ▸ hq)
-  have hld : SPBCS.mixDigest VE H x prv₀ ν d ρ = fun q => if q ∈ VE.posC x ch then
-      MerkleTree.leafDigest (chainOracle H) ⟨ν q, VE.colOf x ch (VE.MV.view tr) q⟩ else d q := by
-    funext q
-    simp only [SPBCS.mixDigest, SPBCS.honestDigest]
-    split_ifs with hq
-    · rw [hcol q hq]
-    · rfl
-  have hops : SPBCS.honestOpened E prv₀ x ν ρ (VE.posC x ch) =
-      (VE.posC x ch).map fun q => ⟨ν q, VE.colOf x ch (VE.MV.view tr) q⟩ :=
-    List.map_congr_left fun q hq => by rw [hcol q hq]
-  rw [outViewAt, VE.writesOf_obs, Option.elim_some, hld, hops]
   rfl
 
 /-- The slice oracle glued from its part off the `xof` inputs of `σ` and its `xof` part. -/
@@ -1611,50 +2014,17 @@ theorem reprogram_sliceGlue (FX : Digest k → XOut k e)
     simp only [sliceGlue, replaceSlice,
       splitAlong_symm_apply_of_notMem (SPBCS.xofEmb σ) _ _ hb]
 
-variable (prv₀ : CausalProver P t X) (ν : M.Pos → MerkleSalt kN)
+variable (prv₀ : CausalProver (withGrindingP P γ) t X) (ν : M.Pos → MerkleSalt kN)
 
 omit [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
-theorem honestDigest_sliceGlue (FX : Digest k → XOut k e) (ρ : ChIdx P t → Out k e) :
-    SPBCS.honestDigest E prv₀ x ν (chainOracle (sliceGlue (M := M) H σ Fo FX)) ρ =
-      SPBCS.honestDigest E prv₀ x ν (chainOracle H) ρ := by
+theorem honestDigest_sliceGlue (FX : Digest k → XOut k e)
+    (ρ : ChIdx (withGrindingP P γ) t → Out k e)
+    (J : ChIdx (withGrindingP P γ) t → ℕ) :
+    SPBCS.honestDigest E prv₀ x ν (chainOracle (sliceGlue (M := M) H σ Fo FX)) ρ J =
+      SPBCS.honestDigest E prv₀ x ν (chainOracle H) ρ J := by
   funext q
   simp only [SPBCS.honestDigest, MerkleTree.leafDigest, sliceGlue_leaf]
 
-/-- The built chains at the streams `ρX` (quantum-oracle answers). -/
-def lazyChains (ρX : ChIdx P t → XOut k e) : M.Chains :=
-  M.buildChains (chainOracle H) (SPBCS.outs ρX)
-    (SPBCS.honestWrite' E prv₀ x (SPBCS.outs ρX))
-    (SPBCS.honestDigest E prv₀ x ν (chainOracle H) (SPBCS.outs ρX))
-
-/-- The built chain of leaf `p` at the streams `ρX`. -/
-def lazyLeaf (ρX : ChIdx P t → XOut k e) (p : t.Leaf) (r : ℕ) : M.Items p :=
-  M.buildLeaf (chainOracle H) (SPBCS.outs ρX)
-    (SPBCS.honestWrite' E prv₀ x (SPBCS.outs ρX))
-    (SPBCS.honestDigest E prv₀ x ν (chainOracle H) (SPBCS.outs ρX)) p r
-
-/-- **The final digests** at the streams `ρX`: those of the built chains, with the final inputs
-answered by the slice part `Fo`. -/
-noncomputable def lazyFinals (ρX : ChIdx P t → XOut k e) : Mg.Site → Digest k :=
-  M.finalsWith (chainOracle (sliceGlue (M := M) H σ Fo 0)) ⟨σ, x⟩
-    (lazyChains (E := E) H x prv₀ ν ρX)
-
-/-- **The chain input of challenge `c`** at the streams `ρX`, with the final digests read from
-`Fo`, as a point off the `xof` inputs. -/
-noncomputable def lazyInput (ρX : ChIdx P t → XOut k e) (c : ChIdx P t) :
-    {b // b ∉ Set.range (SPBCS.xofEmb (k := k) (kN := kN) (L := L) σ)} :=
-  ⟨_, transcript_notMem_xofEmb σ (M.senc.encode (roundContent ⟨σ, x⟩
-    (lazyChains (E := E) H x prv₀ ν ρX) (lazyFinals (E := E) H x σ Fo prv₀ ν ρX) c.leaf
-    (lazyLeaf (E := E) H x prv₀ ν ρX c.leaf c.idx.1)))⟩
-
-/-- **The key of challenge `c`** at the streams `ρX`: the digest of the slice part `Fo` at its
-chain input. -/
-noncomputable def lazyKey (c : ChIdx P t) (ρX : ChIdx P t → XOut k e) : Digest k :=
-  (outEquiv k e (Fo (lazyInput (E := E) H x σ Fo prv₀ ν ρX c))).digest
-
-/-- The honest streams on the glued slice, as quantum-oracle answers. -/
-noncomputable def lazySol (FX : Digest k → XOut k e) (c : ChIdx P t) : XOut k e :=
-  (outEquiv k e).symm
-    (honestStreams E prv₀ x ν σ (chainOracle (sliceGlue (M := M) H σ Fo FX)) c)
 
 omit [∀ j i, Nonempty ((P j).Challenge i)] [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
 /-- **The glued slice answers `transcript` queries independently of its `xof` part.** -/
@@ -1664,17 +2034,58 @@ theorem sliceGlue_transcript (FX FX' : Digest k → XOut k e) (b : Bytes L) :
   simp only [chainOracle, sliceGlue, replaceSlice,
     splitAlong_symm_apply_of_notMem (SPBCS.xofEmb σ) _ _ (transcript_notMem_xofEmb σ b)]
 
+
+omit [∀ j i, Nonempty ((P j).Challenge i)] [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
+variable (M) in
+/-- **A point off the `xof` inputs is a final input**: the `transcript` input of a well-formed
+final content. -/
+def IsFinalPt (b : {b // b ∉ Set.range (SPBCS.xofEmb (k := k) (kN := kN) (L := L) σ)}) : Prop :=
+  ∃ c : M.MContent, c.WF n (fun j => chainWF (withGrindingP P γ j)) ∧ (∃ s, c.obs = .sink s) ∧
+    b.1 = Query.toBits (.transcript (M.senc.encode c))
+
+
+/-- The attempt streams `sX` (quantum-oracle answers) as byte answers. -/
+abbrev attOuts (sX : M.Att → XOut k e) : M.Att → Out k e := fun a => outEquiv k e (sX a)
+
+/-- The built chains at the streams `ρ` and the counters `J`, with the honest writes and leaf
+digests. -/
+def lazyChains (ρ : ChIdx (withGrindingP P γ) t → Out k e) (J : ChIdx (withGrindingP P γ) t → ℕ) :
+    M.Chains :=
+  M.buildChains (chainOracle H) ρ (SPBCS.honestWrite' E prv₀ x ρ J)
+    (SPBCS.honestDigest E prv₀ x ν (chainOracle H) ρ J)
+
+/-- The built chain of leaf `p` at the streams `ρ` and the counters `J`. -/
+def lazyLeaf (ρ : ChIdx (withGrindingP P γ) t → Out k e) (J : ChIdx (withGrindingP P γ) t → ℕ)
+    (p : t.Leaf) (r : ℕ) : M.Items p :=
+  M.buildLeaf (chainOracle H) ρ (SPBCS.honestWrite' E prv₀ x ρ J)
+    (SPBCS.honestDigest E prv₀ x ν (chainOracle H) ρ J) p r
+
+/-- **The final digests** at the streams `ρ` and the counters `J`: those of the built chains, with
+the final inputs answered by the slice part `Fo`. -/
+noncomputable def lazyFinals (ρ : ChIdx (withGrindingP P γ) t → Out k e)
+    (J : ChIdx (withGrindingP P γ) t → ℕ) : Mg.Site → Digest k :=
+  M.finalsWith (chainOracle (sliceGlue (M := M) H σ Fo 0)) ⟨σ, x⟩
+    (lazyChains (E := E) H x prv₀ ν ρ J)
+
+/-- **The chain input of challenge `c`** at the streams `ρ` and the counters `J`, with the final
+digests read from `Fo`, as a point off the `xof` inputs. -/
+noncomputable def lazyInput (ρ : ChIdx (withGrindingP P γ) t → Out k e)
+    (J : ChIdx (withGrindingP P γ) t → ℕ) (c : ChIdx (withGrindingP P γ) t) :
+    {b // b ∉ Set.range (SPBCS.xofEmb (k := k) (kN := kN) (L := L) σ)} :=
+  ⟨_, transcript_notMem_xofEmb σ (M.senc.encode (roundContent ⟨σ, x⟩
+    (lazyChains (E := E) H x prv₀ ν ρ J) (lazyFinals (E := E) H x σ Fo prv₀ ν ρ J) c.leaf
+    (lazyLeaf (E := E) H x prv₀ ν ρ J c.leaf c.idx.1)))⟩
+
 omit [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
-/-- **The built key on the glued slice is the lazy key.** -/
-theorem buildKey_sliceGlue (FX : Digest k → XOut k e) (ρX : ChIdx P t → XOut k e)
-    (c : ChIdx P t) :
-    M.buildKey (chainOracle (sliceGlue (M := M) H σ Fo FX)) ⟨σ, x⟩ (SPBCS.outs ρX)
-        (SPBCS.honestWrite' E prv₀ x (SPBCS.outs ρX))
-        (SPBCS.honestDigest E prv₀ x ν (chainOracle H) (SPBCS.outs ρX)) c =
-      lazyKey (E := E) H x σ Fo prv₀ ν c ρX := by
+/-- **The built key on the glued slice is the digest of `Fo` at the chain input.** -/
+theorem buildKey_sliceGlue (FX : Digest k → XOut k e) (ρ : ChIdx (withGrindingP P γ) t → Out k e)
+    (J : ChIdx (withGrindingP P γ) t → ℕ) (c : ChIdx (withGrindingP P γ) t) :
+    M.buildKey (chainOracle (sliceGlue (M := M) H σ Fo FX)) ⟨σ, x⟩ ρ
+        (SPBCS.honestWrite' E prv₀ x ρ J) (SPBCS.honestDigest E prv₀ x ν (chainOracle H) ρ J) c =
+      (outEquiv k e (Fo (lazyInput (E := E) H x σ Fo prv₀ ν ρ J c))).digest := by
   have hleaf := sliceGlue_leaf (M := M) H σ Fo FX
   have hnode := sliceGlue_node (M := M) H σ Fo FX
-  unfold buildKey buildFinals lazyKey lazyInput lazyFinals lazyChains lazyLeaf key
+  unfold buildKey buildFinals lazyInput lazyFinals lazyChains lazyLeaf key
   rw [M.buildChains_congr _ _ _ hleaf hnode, M.buildLeaf_congr hleaf hnode,
     finalsWith_congr_oracle (h₂ := chainOracle (sliceGlue (M := M) H σ Fo 0))
       fun fs s => sliceGlue_transcript H σ Fo FX 0 _,
@@ -1682,38 +2093,98 @@ theorem buildKey_sliceGlue (FX : Digest k → XOut k e) (ρX : ChIdx P t → XOu
       rw [M.querySalt_transcript_encode (M.wf_buildRound _ _ _ _ _ _ c)]
       rfl)]
 
-omit [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
-theorem lazySol_eq (FX : Digest k → XOut k e) (c : ChIdx P t) :
-    lazySol (E := E) H x σ Fo prv₀ ν FX c =
-      FX (lazyKey (E := E) H x σ Fo prv₀ ν c (lazySol (E := E) H x σ Fo prv₀ ν FX)) := by
-  have hρ : SPBCS.outs (lazySol (E := E) H x σ Fo prv₀ ν FX) =
-      honestStreams E prv₀ x ν σ (chainOracle (sliceGlue (M := M) H σ Fo FX)) := by
-    funext j
-    simp [lazySol, SPBCS.outs]
-  rw [lazySol, honestStreams_eq E prv₀ x ν σ _ c, keyStep, honestDigest_sliceGlue, ← hρ,
-    buildKey_sliceGlue, sliceGlue_xof, Equiv.symm_apply_apply]
+/-- **The chain input of attempt `⟨c, j⟩`** at the attempt streams `s`: the chain input of `c` at
+the taken streams and the taken counters with `c`'s set to `j`. -/
+noncomputable def attInput (s : M.Att → Out k e) (a : M.Att) :
+    {b // b ∉ Set.range (SPBCS.xofEmb (k := k) (kN := kN) (L := L) σ)} :=
+  lazyInput (E := E) H x σ Fo prv₀ ν (attStreams G s)
+    (Function.update (attCounters G s) a.1 a.2.1) a.1
+
+/-- **The key of attempt `a`** at the attempt streams `sX` (quantum-oracle answers): the digest of
+the slice part `Fo` at its chain input. -/
+noncomputable def attLazyKey (a : M.Att) (sX : M.Att → XOut k e) : Digest k :=
+  (outEquiv k e (Fo (attInput (E := E) G H x σ Fo prv₀ ν (attOuts sX) a))).digest
+
+/-- **The attempts of the honest search on the glued slice**, as quantum-oracle answers. -/
+noncomputable def lazySol (FX : Digest k → XOut k e) (a : M.Att) : XOut k e :=
+  (outEquiv k e).symm (attemptOut E prv₀ x ν σ (chainOracle (sliceGlue (M := M) H σ Fo FX))
+    (honestStreams G E prv₀ x ν σ (chainOracle (sliceGlue (M := M) H σ Fo FX)))
+    (honestCounters G E prv₀ x ν σ (chainOracle (sliceGlue (M := M) H σ Fo FX))) a.1 a.2.1)
 
 omit [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
-theorem lazyKey_causal (c : ChIdx P t) (ρX ρX' : ChIdx P t → XOut k e)
-    (h : ∀ j, (SPBCS.chOrder P t).lt j c → ρX j = ρX' j) :
-    lazyKey (E := E) H x σ Fo prv₀ ν c ρX = lazyKey (E := E) H x σ Fo prv₀ ν c ρX' := by
-  rw [← buildKey_sliceGlue H x σ Fo prv₀ ν 0, ← buildKey_sliceGlue H x σ Fo prv₀ ν 0,
-    ← honestDigest_sliceGlue H x σ Fo prv₀ ν 0, ← honestDigest_sliceGlue H x σ Fo prv₀ ν 0]
-  exact buildKey_honest_congr E prv₀ x ν _ _ c fun j hj => by
-    simp only [SPBCS.outs, h j hj]
+theorem attStream_lazySol (FX : Digest k → XOut k e) (c : ChIdx (withGrindingP P γ) t) {j : ℕ}
+    (hj : j < M.attempts c) :
+    attStream (attOuts (lazySol (E := E) G H x σ Fo prv₀ ν FX)) c j =
+      attemptOut E prv₀ x ν σ (chainOracle (sliceGlue (M := M) H σ Fo FX))
+        (honestStreams G E prv₀ x ν σ (chainOracle (sliceGlue (M := M) H σ Fo FX)))
+        (honestCounters G E prv₀ x ν σ (chainOracle (sliceGlue (M := M) H σ Fo FX))) c j := by
+  rw [attStream, dif_pos hj]
+  simp only [attOuts, lazySol, Equiv.apply_symm_apply]
 
-omit [∀ j i, Nonempty ((P j).Challenge i)] [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
-variable (M) in
-/-- **A point off the `xof` inputs is a final input**: the `transcript` input of a well-formed
-final content. -/
-def IsFinalPt (b : {b // b ∉ Set.range (SPBCS.xofEmb (k := k) (kN := kN) (L := L) σ)}) : Prop :=
-  ∃ c : M.MContent, c.WF n (fun j => chainWF (P j)) ∧ (∃ s, c.obs = .sink s) ∧
-    b.1 = Query.toBits (.transcript (M.senc.encode c))
+omit [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
+/-- **The search on the attempts of the glued slice takes the honest counters.** -/
+theorem attCounters_lazySol (FX : Digest k → XOut k e) :
+    attCounters G (attOuts (lazySol (E := E) G H x σ Fo prv₀ ν FX)) =
+      honestCounters G E prv₀ x ν σ (chainOracle (sliceGlue (M := M) H σ Fo FX)) := by
+  funext c
+  rw [honestCounters_eq]
+  exact searchIndex_congr fun j hj => by rw [attStream_lazySol G H x σ Fo prv₀ ν FX c hj]
+
+omit [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
+/-- **The search on the attempts of the glued slice takes the honest streams.** -/
+theorem attStreams_lazySol (FX : Digest k → XOut k e) :
+    attStreams G (attOuts (lazySol (E := E) G H x σ Fo prv₀ ν FX)) =
+      honestStreams G E prv₀ x ν σ (chainOracle (sliceGlue (M := M) H σ Fo FX)) := by
+  funext c
+  change attStream _ c (attCounters G _ c) = _
+  rw [attStream_lazySol G H x σ Fo prv₀ ν FX c (attCounters_lt G _ c),
+    attCounters_lazySol G H x σ Fo prv₀ ν FX, ← honestStreams_eq]
+
+omit [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
+/-- **The attempts on the glued slice solve the key equation of the attempts.** -/
+theorem lazySol_eq (FX : Digest k → XOut k e) (a : M.Att) :
+    lazySol (E := E) G H x σ Fo prv₀ ν FX a =
+      FX (attLazyKey (E := E) G H x σ Fo prv₀ ν a (lazySol (E := E) G H x σ Fo prv₀ ν FX)) := by
+  rw [lazySol, attemptOut_eq, sliceGlue_xof, Equiv.symm_apply_apply]
+  congr 1
+  rw [attLazyKey, attInput, attStreams_lazySol G H x σ Fo prv₀ ν FX,
+    attCounters_lazySol G H x σ Fo prv₀ ν FX, ← buildKey_sliceGlue H x σ Fo prv₀ ν FX,
+    ← honestDigest_sliceGlue H x σ Fo prv₀ ν FX]
+  rfl
+
+omit [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
+/-- **The key of an attempt is causal**: it reads only the attempts before it (`attOrder`), all
+of whose challenges come before its own. -/
+theorem attLazyKey_causal (a : M.Att) (sX sX' : M.Att → XOut k e)
+    (h : ∀ b, (attOrder (withGrindingP P γ) t M.attempts).lt b a → sX b = sX' b) :
+    attLazyKey (E := E) G H x σ Fo prv₀ ν a sX = attLazyKey (E := E) G H x σ Fo prv₀ ν a sX' := by
+  have hst : ∀ d : ChIdx (withGrindingP P γ) t, SPBCS.gIdx d < SPBCS.gIdx a.1 →
+      attState G (attOuts sX) d = attState G (attOuts sX') d := fun d hd =>
+    attState_congr G fun j => by
+      simp only [attOuts, h ⟨d, j⟩ (attOrder_lt_of_lt hd)]
+  have hρ : ∀ d : ChIdx (withGrindingP P γ) t, SPBCS.gIdx d < SPBCS.gIdx a.1 →
+      attStreams G (attOuts sX) d = attStreams G (attOuts sX') d := fun d hd => by
+    rw [attStreams, attStreams, hst d hd]
+  have hJ : ∀ d : ChIdx (withGrindingP P γ) t, SPBCS.gIdx d ≤ SPBCS.gIdx a.1 →
+      Function.update (attCounters G (attOuts sX)) a.1 a.2.1 d =
+        Function.update (attCounters G (attOuts sX')) a.1 a.2.1 d := fun d hd => by
+    by_cases hda : d = a.1
+    · subst hda
+      simp
+    · rw [Function.update_of_ne hda, Function.update_of_ne hda, attCounters, attCounters,
+        hst d (lt_of_le_of_ne hd fun he => hda (gIdx_injective he))]
+  unfold attLazyKey attInput
+  rw [← buildKey_sliceGlue H x σ Fo prv₀ ν 0 (attStreams G (attOuts sX)),
+    ← buildKey_sliceGlue H x σ Fo prv₀ ν 0 (attStreams G (attOuts sX')),
+    ← honestDigest_sliceGlue H x σ Fo prv₀ ν 0 (attStreams G (attOuts sX)),
+    ← honestDigest_sliceGlue H x σ Fo prv₀ ν 0 (attStreams G (attOuts sX'))]
+  rw [buildKey_honest_congr E prv₀ x ν _ _ a.1 hρ hJ]
 
 omit [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
 /-- **A chain input of a challenge is not a final input**: it is a round content. -/
-theorem not_isFinalPt_lazyInput (ρX : ChIdx P t → XOut k e) (c : ChIdx P t) :
-    ¬ M.IsFinalPt σ (lazyInput (E := E) H x σ Fo prv₀ ν ρX c) := by
+theorem not_isFinalPt_lazyInput (ρ : ChIdx (withGrindingP P γ) t → Out k e)
+    (J : ChIdx (withGrindingP P γ) t → ℕ) (c : ChIdx (withGrindingP P γ) t) :
+    ¬ M.IsFinalPt σ (lazyInput (E := E) H x σ Fo prv₀ ν ρ J c) := by
   rintro ⟨d, hd, hs, he⟩
   have hc := M.senc.encode_injective (M.wf_buildRound _ _ _ _ _ _ c) hd
     (Query.transcript.inj (Query.toBits.injective he))
@@ -1722,36 +2193,73 @@ theorem not_isFinalPt_lazyInput (ρX : ChIdx P t → XOut k e) (c : ChIdx P t) :
   simp [roundContent] at hs
 
 omit [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
-/-- **Distinct challenges read distinct chain inputs**: their contents differ in the leaf or in
-the number of own items. -/
-theorem lazyInput_injective (ρX : ChIdx P t → XOut k e) :
-    Function.Injective (lazyInput (E := E) H x σ Fo prv₀ ν ρX) := fun c c' hcc => by
+include G in
+/-- **Distinct attempts of a challenge have distinct own chains**: a challenge with more than one
+attempt follows a prover round with a `nonce nb` role (`attempts_eq`), whose honest messages at
+the two attempts carry the nonces of their counters (`honestMsg`, `nonceCounter_of_succ`), and
+the honest write keeps them apart (`honestWrite_writesNonce`,
+`GrindRound.eq_of_sameNonce_setNonce`). -/
+theorem eq_of_lazyLeaf_eq (ρ : ChIdx (withGrindingP P γ) t → Out k e)
+    (J : ChIdx (withGrindingP P γ) t → ℕ) (c : ChIdx (withGrindingP P γ) t)
+    {j j' : Fin (M.attempts c)}
+    (he : lazyLeaf (E := E) H x prv₀ ν ρ (Function.update J c j) c.leaf c.idx.1 =
+      lazyLeaf (E := E) H x prv₀ ν ρ (Function.update J c j') c.leaf c.idx.1) : j = j' := by
+  rcases M.attempts_eq c with h1 | ⟨i, nb, hir, hrole, hA⟩
+  · exact Fin.ext (by have := j.2; have := j'.2; omega)
+  · have hget := congrArg (fun l => l[i.1.1]?) he
+    simp only [lazyLeaf] at hget
+    rw [M.buildLeaf_getElem? _ _ _ _ _ _ i.1.1 (by omega),
+      M.buildLeaf_getElem? _ _ _ _ _ _ i.1.1 (by omega)] at hget
+    unfold buildItem at hget
+    rw [dite_eq_left i.1.2, dite_eq_left i.2, dite_eq_left i.1.2, dite_eq_left i.2] at hget
+    have hw : SPBCS.honestWrite' E prv₀ x ρ (Function.update J c j) c.leaf i
+          (M.rootsOf (chainOracle H) (SPBCS.honestDigest E prv₀ x ν (chainOracle H) ρ
+            (Function.update J c j)) c.leaf i) =
+        SPBCS.honestWrite' E prv₀ x ρ (Function.update J c j') c.leaf i
+          (M.rootsOf (chainOracle H) (SPBCS.honestDigest E prv₀ x ν (chainOracle H) ρ
+            (Function.update J c j')) c.leaf i) :=
+      eq_of_heq (Sigma.mk.inj (Item.write.inj (Option.some_inj.1 hget))).2
+    rw [← SPBCS.honestWrite_eq E prv₀ x ν (chainOracle H) ρ _ c.leaf i,
+      ← SPBCS.honestWrite_eq E prv₀ x ν (chainOracle H) ρ _ c.leaf i] at hw
+    have hm := honestWrite_writesNonce G E ν (chainOracle H) c.leaf i _ _ hw
+    simp only [honestMsg, M.nonceCounter_of_succ _ c i hir, Function.update_self] at hm
+    have hj : j.1 < 256 ^ nb := hA ▸ j.2
+    have hj' : j'.1 < 256 ^ nb := hA ▸ j'.2
+    exact Fin.ext (GrindRound.eq_of_sameNonce_setNonce hrole hj hj' hm)
+
+omit [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
+/-- **Distinct attempts read distinct chain inputs**: the contents of distinct challenges differ
+in the leaf or in the number of own items, and two attempts of one challenge differ in the nonce
+before it (`eq_of_lazyLeaf_eq`). -/
+theorem attInput_injective (s : M.Att → Out k e) :
+    Function.Injective (attInput (E := E) G H x σ Fo prv₀ ν s) := by
+  rintro ⟨c, j⟩ ⟨c', j'⟩ hcc
   have h2 := Query.transcript.inj (Query.toBits.injective (congrArg Subtype.val hcc))
   have hc := M.senc.encode_injective (M.wf_buildRound _ _ _ _ _ _ c)
     (M.wf_buildRound _ _ _ _ _ _ c') h2
-  have hl := congrArg Content.obs hc
-  have ho := congrArg Content.ownLength hc
-  simp only [roundContent, Content.obs_round, Merges.Obs.leaf.injEq] at hl
-  simp only [roundContent, Content.ownLength, SPBCS.length_buildLeaf] at ho
   obtain ⟨p, i⟩ := c
   obtain ⟨p', i'⟩ := c'
-  dsimp only at hl ho
-  subst hl
-  have : i = i' := Subtype.ext (Fin.ext ho)
-  rw [this]
+  unfold roundContent at hc
+  obtain ⟨-, rfl, -, -, hown⟩ := Content.round.inj hc
+  have hown := eq_of_heq hown
+  have hl := congrArg List.length hown
+  simp only [SPBCS.length_buildLeaf] at hl
+  obtain rfl : i = i' := Subtype.ext (Fin.ext hl)
+  have hj := eq_of_lazyLeaf_eq G H x prv₀ ν (attStreams G s) (attCounters G s) ⟨p, i⟩ hown
+  exact Sigma.ext rfl (heq_of_eq hj)
 
 omit [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
 /-- **The chain inputs read the slice part only at the final inputs.** -/
 theorem lazyInput_congr {Fo' : {b // b ∉ Set.range (SPBCS.xofEmb (k := k) (kN := kN) (L := L) σ)} →
-    XOut k e} (ρX : ChIdx P t → XOut k e) (hF : ∀ b, M.IsFinalPt σ b → Fo b = Fo' b)
-    (c : ChIdx P t) :
-    lazyInput (E := E) H x σ Fo prv₀ ν ρX c = lazyInput (E := E) H x σ Fo' prv₀ ν ρX c := by
-  have hw := M.wf_finalContent_of (ss := ⟨σ, x⟩) (chs := lazyChains (E := E) H x prv₀ ν ρX)
-  have : lazyFinals (E := E) H x σ Fo prv₀ ν ρX = lazyFinals (E := E) H x σ Fo' prv₀ ν ρX :=
+    XOut k e} (ρ : ChIdx (withGrindingP P γ) t → Out k e) (J : ChIdx (withGrindingP P γ) t → ℕ)
+    (hF : ∀ b, M.IsFinalPt σ b → Fo b = Fo' b) (c : ChIdx (withGrindingP P γ) t) :
+    lazyInput (E := E) H x σ Fo prv₀ ν ρ J c = lazyInput (E := E) H x σ Fo' prv₀ ν ρ J c := by
+  have hw := M.wf_finalContent_of (ss := ⟨σ, x⟩) (chs := lazyChains (E := E) H x prv₀ ν ρ J)
+  have : lazyFinals (E := E) H x σ Fo prv₀ ν ρ J = lazyFinals (E := E) H x σ Fo' prv₀ ν ρ J :=
     finalsWith_congr_oracle fun fs s => by
       have hwf := hw fs (M.chainWF_buildChains _ _ _ _) (M.length_buildChains _ _ _ _) s
       have hq : M.querySalt (.transcript (M.senc.encode (finalContent ⟨σ, x⟩
-          (lazyChains (E := E) H x prv₀ ν ρX) fs s))) = some σ := by
+          (lazyChains (E := E) H x prv₀ ν ρ J) fs s))) = some σ := by
         rw [M.querySalt_transcript_encode hwf]
         rfl
       rw [sliceGlue_transcript_eq H σ Fo 0 hq, sliceGlue_transcript_eq H σ Fo' 0 hq,
@@ -1759,217 +2267,163 @@ theorem lazyInput_congr {Fo' : {b // b ∉ Set.range (SPBCS.xofEmb (k := k) (kN 
   simp only [lazyInput, this]
 
 omit [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
-/-- **The key collision of the lazy keys**: for fixed streams, over a uniform slice part, two
-challenges have equal keys with probability at most `keyCollision (t.size n) k`. The final digests
-are read from the slice part at the final inputs, which are not chain inputs of a challenge. -/
-theorem prob_lazyKey_not_injective_le (ρX : ChIdx P t → XOut k e) :
+/-- **The key collision of the attempts**: for fixed attempt streams, over a uniform slice part,
+two attempts have equal keys with probability at most `keyCollision (card Att) k`
+(`prob_not_injective_le_keyCollision`). The final digests are read from the slice part at the
+final inputs, which are not chain inputs of an attempt. -/
+theorem prob_attLazyKey_not_injective_le (sX : M.Att → XOut k e) :
     ((PMF.uniformOfFintype ({b // b ∉ Set.range (SPBCS.xofEmb (k := k) (kN := kN) (L := L) σ)} →
       XOut k e)).toOuterMeasure
-      {Fo | ¬ Function.Injective fun c => lazyKey (E := E) H x σ Fo prv₀ ν c ρX}).toReal ≤
-        (SPBCS.keyCollision (t.size n) k).toReal := by
+      {Fo | ¬ Function.Injective fun a => attLazyKey (E := E) G H x σ Fo prv₀ ν a sX}).toReal ≤
+        (SPBCS.keyCollision (Fintype.card M.Att) k).toReal := by
   classical
-  set NX := {b // b ∉ Set.range (SPBCS.xofEmb (k := k) (kN := kN) (L := L) σ)}
-  set a : (NX → XOut k e) → ChIdx P t → NX := fun Fo =>
-    lazyInput (E := E) H x σ Fo prv₀ ν ρX
-  set g : XOut k e → Digest k := fun y => (outEquiv k e y).digest
-  have hg : (PMF.uniformOfFintype (XOut k e)).map g = PMF.uniformOfFintype (Digest k) := by
-    rw [show g = Prod.fst ∘ Out.equivProd ∘ outEquiv k e from rfl, ← PMF.map_comp, ← PMF.map_comp,
-      PMF.map_uniformOfFintype_equiv, PMF.map_uniformOfFintype_equiv, PMF.map_fst_uniformOfFintype]
-  have hpair : ∀ c c' : ChIdx P t, c ≠ c' →
-      ((PMF.uniformOfFintype (NX → XOut k e)).toOuterMeasure
-        {Fo | g (Fo (a Fo c)) = g (Fo (a Fo c'))}).toReal = ((2 : ℝ) ^ (8 * k))⁻¹ := fun c c' hcc => by
-    rw [prob_comp_eq_comp_of_local g hg (M.IsFinalPt σ) (a := fun Fo => a Fo c)
-      (b := fun Fo => a Fo c')
-      (fun Fo Fo' hag => ⟨lazyInput_congr H x σ Fo prv₀ ν ρX hag c,
-        lazyInput_congr H x σ Fo prv₀ ν ρX hag c'⟩)
-      (fun Fo => not_isFinalPt_lazyInput H x σ Fo prv₀ ν ρX c)
-      (fun Fo => not_isFinalPt_lazyInput H x σ Fo prv₀ ν ρX c')
-      (fun Fo => (lazyInput_injective H x σ Fo prv₀ ν ρX).ne hcc), Out.card_digest]
-    push_cast
-    rfl
-  have hset : {Fo : NX → XOut k e | ¬ Function.Injective fun c =>
-      lazyKey (E := E) H x σ Fo prv₀ ν c ρX} ⊆
-      ⋃ c' : ChIdx P t, ⋃ c : ChIdx P t,
-        {Fo | SPBCS.gIdx c < SPBCS.gIdx c' ∧ g (Fo (a Fo c)) = g (Fo (a Fo c'))} := by
-    intro Fo hFo
-    simp only [Set.mem_ofPred_eq, Function.Injective, not_forall] at hFo
-    obtain ⟨c, c', heq, hne⟩ := hFo
-    simp only [Set.mem_iUnion, Set.mem_ofPred_eq]
-    rcases lt_or_gt_of_ne (fun he : SPBCS.gIdx c = SPBCS.gIdx c' =>
-      hne (SPBCS.gIdx_injective he)) with h | h
-    · exact ⟨c', c, h, heq⟩
-    · exact ⟨c, c', h, heq.symm⟩
-  calc ((PMF.uniformOfFintype (NX → XOut k e)).toOuterMeasure
-        {Fo | ¬ Function.Injective fun c => lazyKey (E := E) H x σ Fo prv₀ ν c ρX}).toReal
-      ≤ ((PMF.uniformOfFintype (NX → XOut k e)).toOuterMeasure (⋃ c' : ChIdx P t,
-          ⋃ c : ChIdx P t, {Fo | SPBCS.gIdx c < SPBCS.gIdx c' ∧
-            g (Fo (a Fo c)) = g (Fo (a Fo c'))})).toReal :=
-        ENNReal.toReal_mono (by rw [PMF.toOuterMeasure_apply]; exact PMF.tsum_coe_indicator_ne_top _ _)
-          (MeasureTheory.measure_mono hset)
-    _ ≤ ∑ c' : ChIdx P t, ∑ c : ChIdx P t,
-          ((PMF.uniformOfFintype (NX → XOut k e)).toOuterMeasure
-            {Fo | SPBCS.gIdx c < SPBCS.gIdx c' ∧
-              g (Fo (a Fo c)) = g (Fo (a Fo c'))}).toReal :=
-        (PMF.toReal_toOuterMeasure_iUnion_le _ _).trans
-          (Finset.sum_le_sum fun c' _ => PMF.toReal_toOuterMeasure_iUnion_le _ _)
-    _ ≤ ∑ c' : ChIdx P t, ∑ c : ChIdx P t,
-          (if SPBCS.gIdx c < SPBCS.gIdx c' then ((2 : ℝ) ^ (8 * k))⁻¹ else 0) :=
-        Finset.sum_le_sum fun c' _ => Finset.sum_le_sum fun c _ => by
-          split_ifs with h
-          · rw [← hpair c c' (fun he => by subst he; omega)]
-            exact ENNReal.toReal_mono
-              (by rw [PMF.toOuterMeasure_apply]; exact PMF.tsum_coe_indicator_ne_top _ _)
-              (MeasureTheory.measure_mono fun Fo hFo => hFo.2)
-          · simp [h]
-    _ = (∑ c' : ChIdx P t, ((Finset.univ.filter fun c : ChIdx P t =>
-          SPBCS.gIdx c < SPBCS.gIdx c').card : ℝ)) * ((2 : ℝ) ^ (8 * k))⁻¹ := by
-        simp only [Finset.sum_ite, Finset.sum_const_zero, add_zero, Finset.sum_const, nsmul_eq_mul,
-          Finset.sum_mul]
-    _ ≤ ((t.size n).choose 2 : ℝ) * ((2 : ℝ) ^ (8 * k))⁻¹ :=
-        mul_le_mul_of_nonneg_right (SPBCS.sum_card_earlier_le P t) (by positivity)
-    _ = (SPBCS.keyCollision (t.size n) k).toReal := by
-        rw [SPBCS.keyCollision, ENNReal.toReal_div, ← div_eq_mul_inv]
-        simp
+  let _ : LinearOrder M.Att := attOrder (withGrindingP P γ) t M.attempts
+  have hg : (PMF.uniformOfFintype (XOut k e)).map (fun y => (outEquiv k e y).digest) =
+      PMF.uniformOfFintype (Digest k) := by
+    rw [show (fun y => (outEquiv k e y).digest) = Prod.fst ∘ Out.equivProd ∘ outEquiv k e from rfl,
+      ← PMF.map_comp, ← PMF.map_comp, PMF.map_uniformOfFintype_equiv,
+      PMF.map_uniformOfFintype_equiv, PMF.map_fst_uniformOfFintype]
+  exact prob_not_injective_le_keyCollision (fun y => (outEquiv k e y).digest) hg (M.IsFinalPt σ)
+    (fun Fo => attInput (E := E) G H x σ Fo prv₀ ν (attOuts sX))
+    (fun Fo Fo' hF => funext fun a => lazyInput_congr H x σ Fo prv₀ ν _ _ hF a.1)
+    (fun Fo a => not_isFinalPt_lazyInput H x σ Fo prv₀ ν _ _ a.1)
+    (fun Fo => attInput_injective G H x σ Fo prv₀ ν (attOuts sX))
 
 end Lazy
 
-/-- The reply on the glued slice: the built proof of `prv₀` at the streams `q.2`, bounded, and
-the glued slice with `xof` part `q.1`. -/
+/-- The reply on the glued slice: the built proof of `prv₀` at the streams and counters the
+search takes on the attempts `q.2`, bounded, and the glued slice with `xof` part `q.1`. -/
 noncomputable def glueOut (σ : FiatShamirSalt kS)
     (Fo : {b // b ∉ Set.range (SPBCS.xofEmb (k := k) (kN := kN) (L := L) σ)} → XOut k e)
-    (prv₀ : CausalProver P t X) (ν : M.Pos → MerkleSalt kN)
-    (q : (Digest k → XOut k e) × (ChIdx P t → XOut k e)) :
+    (prv₀ : CausalProver (withGrindingP P γ) t X) (ν : M.Pos → MerkleSalt kN)
+    (q : (Digest k → XOut k e) × (M.Att → XOut k e)) :
     EnvReply (M.Response B) (Bits (queryBits k kN kS L) → XOut k e) :=
   ⟨some (SPBCS.Internal.encodeTotal M B (M.buildProof (chainOracle H) σ
-      (SPBCS.honestWrite' E prv₀ x (SPBCS.outs q.2))
-      (SPBCS.honestDigest E prv₀ x ν (chainOracle H) (SPBCS.outs q.2))
-      (SPBCS.honestOpened E prv₀ x ν (SPBCS.outs q.2)
-        (VE.posC x (M.chOfStreams (SPBCS.outs q.2))))
-      (VE.posC x (M.chOfStreams (SPBCS.outs q.2))))),
+      (SPBCS.honestWrite' E prv₀ x (attStreams G (attOuts q.2)) (attCounters G (attOuts q.2)))
+      (SPBCS.honestDigest E prv₀ x ν (chainOracle H) (attStreams G (attOuts q.2))
+        (attCounters G (attOuts q.2)))
+      (SPBCS.honestOpened E prv₀ x ν (attStreams G (attOuts q.2)) (attCounters G (attOuts q.2))
+        (VE.posC x (M.chOfStreams (attStreams G (attOuts q.2)))))
+      (VE.posC x (M.chOfStreams (attStreams G (attOuts q.2)))))),
     sliceGlue (M := M) H σ Fo q.1⟩
 
 omit [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
-/-- **The real reply on the glued slice** is `glueOut` at the honest streams, a function of the
-`xof` part (`lazySol`). -/
-theorem map_realOut_eq_glue (σ : FiatShamirSalt kS) (prv₀ : CausalProver P t X)
+/-- **The real reply on the glued slice** is `glueOut` at the attempts of the honest search, a
+function of the `xof` part (`lazySol`). -/
+theorem map_realOut_eq_glue (σ : FiatShamirSalt kS) (prv₀ : CausalProver (withGrindingP P γ) t X)
     (ν : M.Pos → MerkleSalt kN) :
     (PMF.uniformOfFintype (Bits (queryBits k kN kS L) → XOut k e)).map
-        (realOut (E := E) (Qs := Qs) B H x σ prv₀ ν) =
+        (realOut (E := E) (Qs := Qs) G B H x σ prv₀ ν) =
       (PMF.uniformOfFintype ({b // b ∉ Set.range (SPBCS.xofEmb (k := k) (kN := kN) (L := L) σ)} →
         XOut k e)).bind fun Fo =>
         ((PMF.uniformOfFintype (Digest k → XOut k e)).map fun FX =>
-          (FX, lazySol (E := E) H x σ Fo prv₀ ν FX)).map (glueOut VE B H x σ Fo prv₀ ν) := by
+          (FX, lazySol (E := E) G H x σ Fo prv₀ ν FX)).map (glueOut VE G B H x σ Fo prv₀ ν) := by
   rw [← PMF.map_uniformOfFintype_equiv (splitAlong (Y' := XOut k e) (SPBCS.xofEmb σ)).symm,
     PMF.map_comp, PMF.uniformOfFintype_prod_eq_bind, PMF.map_bind]
-  congr 1
-  funext Fo
+  refine congrArg _ (funext fun Fo => ?_)
   rw [PMF.map_comp, PMF.map_comp]
-  congr 1
-  funext FX
+  refine congrArg (fun f => PMF.map f _) (funext fun FX => ?_)
   simp only [Function.comp_apply, realOut, glueOut]
   have hH : replaceSlice M.saltOfBits σ H ((splitAlong (SPBCS.xofEmb σ)).symm (Fo, FX)) =
       sliceGlue (M := M) H σ Fo FX := rfl
-  rw [hH, prove_eq_honestProof, honestProof_eq_buildProof E prv₀ x ν σ _ VE,
+  rw [hH, prove_eq_honestProof, honestProof_eq_buildProof G E prv₀ x ν σ _ VE,
     M.buildProof_congr (sliceGlue_leaf H σ Fo FX) (sliceGlue_node H σ Fo FX),
-    honestDigest_sliceGlue (E := E) H x σ Fo prv₀ ν FX]
-  have hρ : honestStreams E prv₀ x ν σ (chainOracle (sliceGlue (M := M) H σ Fo FX)) =
-      SPBCS.outs (lazySol (E := E) H x σ Fo prv₀ ν FX) := by
-    funext j
-    simp [lazySol, SPBCS.outs]
-  rw [hρ]
+    honestDigest_sliceGlue (E := E) H x σ Fo prv₀ ν FX,
+    ← attStreams_lazySol G H x σ Fo prv₀ ν FX, ← attCounters_lazySol G H x σ Fo prv₀ ν FX]
 
 omit [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
 /-- **The lazily sampled reply on the glued slice** is `glueOut` with the `xof` part
-reprogrammed at the lazy keys. -/
-theorem map_lazyOut_eq_glue (σ : FiatShamirSalt kS) (prv₀ : CausalProver P t X)
-    (ν : M.Pos → MerkleSalt kN) :
-    (PMF.uniformOfFintype (SPBCS.StreamDraw k kN kS L e P t)).map
-        (lazyOut VE B H x σ prv₀ ν) =
+reprogrammed at the keys of the attempts. The leaf digests read no counter (`hc`). -/
+theorem map_lazyOutA_eq_glue (hc : ColsIgnoreNonce E) (σ : FiatShamirSalt kS)
+    (prv₀ : CausalProver (withGrindingP P γ) t X) (ν : M.Pos → MerkleSalt kN) :
+    (PMF.uniformOfFintype M.AttDraw).map (lazyOutA VE G B H x σ prv₀ ν) =
       (PMF.uniformOfFintype ({b // b ∉ Set.range (SPBCS.xofEmb (k := k) (kN := kN) (L := L) σ)} →
         XOut k e)).bind fun Fo =>
-        ((PMF.uniformOfFintype ((Digest k → XOut k e) × (ChIdx P t → XOut k e))).map fun q =>
-          (q.1.reprogram ((SPBCS.chList P t).map fun c =>
-            ⟨lazyKey (E := E) H x σ Fo prv₀ ν c q.2, q.2 c⟩), q.2)).map
-          (glueOut VE B H x σ Fo prv₀ ν) := by
+        ((PMF.uniformOfFintype ((Digest k → XOut k e) × (M.Att → XOut k e))).map fun q =>
+          (q.1.reprogram ((attList (withGrindingP P γ) t M.attempts).map fun a =>
+            ⟨attLazyKey (E := E) G H x σ Fo prv₀ ν a q.2, q.2 a⟩), q.2)).map
+          (glueOut VE G B H x σ Fo prv₀ ν) := by
   set es := splitAlong (Y' := XOut k e) (SPBCS.xofEmb (k := k) (kN := kN) (L := L) σ)
   let eI : ({b // b ∉ Set.range (SPBCS.xofEmb (k := k) (kN := kN) (L := L) σ)} → XOut k e) ×
-      ((Digest k → XOut k e) × (ChIdx P t → XOut k e)) ≃
-        SPBCS.StreamDraw k kN kS L e P t :=
-    { toFun := fun a => ⟨es.symm (a.1, a.2.1), fun j => outEquiv k e (a.2.2 j)⟩
+      ((Digest k → XOut k e) × (M.Att → XOut k e)) ≃ M.AttDraw :=
+    { toFun := fun a => ⟨es.symm (a.1, a.2.1), attOuts a.2.2⟩
       invFun := fun b => ((es b.slice).1, ((es b.slice).2,
-        fun j => (outEquiv k e).symm (b.streams j)))
+        fun j => (outEquiv k e).symm (b.atts j)))
       left_inv := fun a => by simp
-      right_inv := fun b => by simp }
+      right_inv := fun b => AttDraw.ext (by simp) (funext fun _ => Equiv.apply_symm_apply _ _) }
   rw [← PMF.map_uniformOfFintype_equiv eI, PMF.map_comp, PMF.uniformOfFintype_prod_eq_bind,
     PMF.map_bind]
-  congr 1
-  funext Fo
+  refine congrArg _ (funext fun Fo => ?_)
   rw [PMF.map_comp, PMF.map_comp]
-  congr 1
-  funext q
-  obtain ⟨FX, ρX⟩ := q
-  simp only [Function.comp_apply, glueOut, eI, Equiv.coe_fn_mk, lazyOut, outB]
+  refine congrArg (fun f => PMF.map f _) (funext fun q => ?_)
+  obtain ⟨FX, sX⟩ := q
+  simp only [Function.comp_apply, glueOut, eI, Equiv.coe_fn_mk, lazyOutA, outBA]
   have hH : replaceSlice M.saltOfBits σ H (es.symm (Fo, FX)) = sliceGlue (M := M) H σ Fo FX := rfl
   rw [hH, M.buildProof_congr (sliceGlue_leaf H σ Fo FX) (sliceGlue_node H σ Fo FX)]
   congr 2
-  rw [buildAssign, List.map_map, ← reprogram_sliceGlue H σ Fo FX, List.map_map]
-  refine congrArg (Function.reprogram _) (List.map_congr_left fun c _ => ?_)
-  simp only [Function.comp_apply, Equiv.symm_apply_apply]
-  rw [show (fun j => outEquiv k e (ρX j)) = SPBCS.outs ρX from rfl, buildKey_sliceGlue]
+  rw [buildAssignAtt, List.map_map, ← reprogram_sliceGlue H σ Fo FX, List.map_map]
+  refine congrArg (Function.reprogram _) (List.map_congr_left fun a _ => ?_)
+  simp only [Function.comp_apply, Equiv.symm_apply_apply, attOuts]
+  rw [honestDigest_congr_counters hc prv₀ x ν (chainOracle H) _ _
+      (Function.update (attCounters G (attOuts sX)) a.1 a.2.1),
+    buildKey_sliceGlue]
   rfl
 
 omit [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
-/-- **The average key collision** over a uniform slice part and uniform streams. -/
-theorem expect_prob_lazyKey_le (σ : FiatShamirSalt kS) (prv₀ : CausalProver P t X)
-    (ν : M.Pos → MerkleSalt kN) :
+/-- **The average key collision of the attempts** over a uniform slice part and uniform attempt
+streams. -/
+theorem expect_prob_attLazyKey_le (σ : FiatShamirSalt kS)
+    (prv₀ : CausalProver (withGrindingP P γ) t X) (ν : M.Pos → MerkleSalt kN) :
     𝔼 Fo : {b // b ∉ Set.range (SPBCS.xofEmb (k := k) (kN := kN) (L := L) σ)} → XOut k e,
-      ((PMF.uniformOfFintype (ChIdx P t → XOut k e)).toOuterMeasure
-        {ρX | ¬ Function.Injective fun c => lazyKey (E := E) H x σ Fo prv₀ ν c ρX}).toReal ≤
-      (SPBCS.keyCollision (t.size n) k).toReal := by
+      ((PMF.uniformOfFintype (M.Att → XOut k e)).toOuterMeasure
+        {sX | ¬ Function.Injective fun a => attLazyKey (E := E) G H x σ Fo prv₀ ν a sX}).toReal ≤
+      (SPBCS.keyCollision (Fintype.card M.Att) k).toReal := by
   classical
   have hswap : (𝔼 Fo : {b // b ∉ Set.range (SPBCS.xofEmb (k := k) (kN := kN) (L := L) σ)} →
-      XOut k e, ((PMF.uniformOfFintype (ChIdx P t → XOut k e)).toOuterMeasure
-        {ρX | ¬ Function.Injective fun c => lazyKey (E := E) H x σ Fo prv₀ ν c ρX}).toReal) =
-      𝔼 ρX : ChIdx P t → XOut k e,
+      XOut k e, ((PMF.uniformOfFintype (M.Att → XOut k e)).toOuterMeasure
+        {sX | ¬ Function.Injective fun a => attLazyKey (E := E) G H x σ Fo prv₀ ν a sX}).toReal) =
+      𝔼 sX : M.Att → XOut k e,
         ((PMF.uniformOfFintype ({b // b ∉ Set.range (SPBCS.xofEmb (k := k) (kN := kN) (L := L) σ)} →
           XOut k e)).toOuterMeasure
-          {Fo | ¬ Function.Injective fun c => lazyKey (E := E) H x σ Fo prv₀ ν c ρX}).toReal := by
+          {Fo | ¬ Function.Injective fun a =>
+            attLazyKey (E := E) G H x σ Fo prv₀ ν a sX}).toReal := by
     simp only [PMF.toReal_toOuterMeasure_apply, PMF.toReal_uniformOfFintype_apply,
       Finset.expect_eq_sum_div_card, Set.mem_ofPred_eq]
     rw [Finset.sum_comm]
     simp only [Finset.sum_div]
-    refine Finset.sum_congr rfl fun ρX _ => Finset.sum_congr rfl fun Fo _ => ?_
+    refine Finset.sum_congr rfl fun sX _ => Finset.sum_congr rfl fun Fo _ => ?_
     split_ifs <;> simp only [Finset.card_univ] <;> ring
   rw [hswap]
-  refine (Finset.expect_le_expect fun ρX _ =>
-    prob_lazyKey_not_injective_le (E := E) H x σ prv₀ ν ρX).trans ?_
+  refine (Finset.expect_le_expect fun sX _ =>
+    prob_attLazyKey_not_injective_le (E := E) G H x σ prv₀ ν sX).trans ?_
   rw [Finset.expect_const Finset.univ_nonempty]
 
-/-- **Lazy sampling at fixed prover coins**: within the key collision. -/
-theorem tvDist_realOut_lazyOut_le (σ : FiatShamirSalt kS) (prv₀ : CausalProver P t X)
-    (ν : M.Pos → MerkleSalt kN) :
+/-- **Lazy sampling over the attempts at fixed prover coins**: within the key collision over the
+attempts, at most `keyCollisionBound`. -/
+theorem tvDist_realOut_lazyOutA_le (hc : ColsIgnoreNonce E) (σ : FiatShamirSalt kS)
+    (prv₀ : CausalProver (withGrindingP P γ) t X) (ν : M.Pos → MerkleSalt kN) :
     (PMF.uniformOfFintype (Bits (queryBits k kN kS L) → XOut k e)).map
-        (realOut (E := E) (Qs := Qs) B H x σ prv₀ ν)
-      ≈[(SPBCS.keyCollision (t.size n) k).toReal]
-      (PMF.uniformOfFintype (SPBCS.StreamDraw k kN kS L e P t)).map
-        (lazyOut VE B H x σ prv₀ ν) := by
-  rw [map_realOut_eq_glue VE B H x σ prv₀ ν, map_lazyOut_eq_glue VE B H x σ prv₀ ν]
+        (realOut (E := E) (Qs := Qs) G B H x σ prv₀ ν)
+      ≈[M.keyCollisionBound.toReal]
+      (PMF.uniformOfFintype M.AttDraw).map (lazyOutA VE G B H x σ prv₀ ν) := by
+  let _ : LinearOrder M.Att := attOrder (withGrindingP P γ) t M.attempts
+  rw [map_realOut_eq_glue VE G B H x σ prv₀ ν, map_lazyOutA_eq_glue VE G B H x hc σ prv₀ ν]
   refine (PMF.tvDist_uniformOfFintype_bind_le _ _).trans ?_
   refine (Finset.expect_le_expect fun Fo _ => (PMF.tvDist_map_le _ _ _).trans
-    (@tvDist_lazy_le (Digest k) (XOut k e) _ _ _ _ (ChIdx P t) _ _
-      (SPBCS.chOrder P t) _ (SPBCS.chList P t) SPBCS.nodup_chList
-      SPBCS.mem_chList
-      (fun c ρX => lazyKey (E := E) H x σ Fo prv₀ ν c ρX)
-      (fun c ρX ρX' h => lazyKey_causal (E := E) H x σ Fo prv₀ ν c ρX ρX' h)
-      (lazySol (E := E) H x σ Fo prv₀ ν) (lazySol_eq (E := E) H x σ Fo prv₀ ν))).trans ?_
-  exact expect_prob_lazyKey_le (E := E) H x σ prv₀ ν
+    (tvDist_lazy_le (attList (withGrindingP P γ) t M.attempts) nodup_attList mem_attList
+      (fun a sX => attLazyKey (E := E) G H x σ Fo prv₀ ν a sX)
+      (fun a sX sX' h => attLazyKey_causal (E := E) G H x σ Fo prv₀ ν a sX sX' h)
+      (lazySol (E := E) G H x σ Fo prv₀ ν) (lazySol_eq (E := E) G H x σ Fo prv₀ ν))).trans ?_
+  refine (expect_prob_attLazyKey_le (E := E) G H x σ prv₀ ν).trans ?_
+  exact ENNReal.toReal_mono (SPBCS.keyCollision_ne_top _ _) (keyCollision_card_att_le M)
 
 omit [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
 /-- `innerR` averages over the prover's coins. -/
 theorem innerR_eq_bind (σ : FiatShamirSalt kS) :
-    innerR (E := E) (Qs := Qs) B H x prv σ = (PMF.uniformOfFintype (M.ProverCoins R)).bind fun c =>
+    innerR (E := E) (Qs := Qs) G B H x prv σ = (PMF.uniformOfFintype (M.ProverCoins R)).bind
+      fun c =>
       (PMF.uniformOfFintype (Bits (queryBits k kN kS L) → XOut k e)).map
-        (realOut (E := E) (Qs := Qs) B H x σ (prv c.iop) c.merkleSalts) := by
+        (realOut (E := E) (Qs := Qs) G B H x σ (prv c.iop) c.merkleSalts) := by
   rw [innerR, ← PMF.map_uniformOfFintype_equiv (FreshSlice.equivProd _ _ (M.ProverCoins R)).symm,
     PMF.map_comp, PMF.uniformOfFintype_prod_eq_bind, PMF.map_bind]
   congr 1
@@ -1980,43 +2434,46 @@ theorem innerR_eq_bind (σ : FiatShamirSalt kS) :
 omit [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
 /-- `innerL` averages over the prover's coins. -/
 theorem innerL_eq_bind (σ : FiatShamirSalt kS) :
-    innerL VE B H x prv σ = (PMF.uniformOfFintype (M.ProverCoins R)).bind fun c =>
-      (PMF.uniformOfFintype (SPBCS.StreamDraw k kN kS L e P t)).map
-        (lazyOut VE B H x σ (prv c.iop) c.merkleSalts) := by
+    innerL VE G B H x prv σ = (PMF.uniformOfFintype (M.ProverCoins R)).bind fun c =>
+      (PMF.uniformOfFintype M.AttDraw).map (lazyOutA VE G B H x σ (prv c.iop) c.merkleSalts) := by
   rw [innerL, PMF.uniformOfFintype_prod_eq_bind, PMF.map_bind]
   congr 1
   funext c
   rw [PMF.map_comp]
   rfl
 
-/-- **Lazy sampling on the `xof` slice of the salt**: within the key collision over all rounds. -/
-theorem tvDist_innerR_innerL_le (σ : FiatShamirSalt kS) :
-    innerR (E := E) (Qs := Qs) B H x prv σ ≈[(SPBCS.keyCollision (t.size n) k).toReal]
-      innerL VE B H x prv σ := by
-  rw [innerR_eq_bind B H x prv σ, innerL_eq_bind VE B H x prv σ]
+/-- **Lazy sampling on the `xof` slice of the salt**: within the key collision over every attempt
+of the search (`keyCollisionBound`). -/
+theorem tvDist_innerR_innerL_le (hc : ColsIgnoreNonce E) (σ : FiatShamirSalt kS) :
+    innerR (E := E) (Qs := Qs) G B H x prv σ ≈[M.keyCollisionBound.toReal]
+      innerL VE G B H x prv σ := by
+  rw [innerR_eq_bind G B H x prv σ, innerL_eq_bind VE G B H x prv σ]
   refine (PMF.tvDist_uniformOfFintype_bind_le _ _).trans ?_
-  refine (Finset.expect_le_expect fun c _ => ?_).trans (Finset.expect_const Finset.univ_nonempty _).le
-  exact tvDist_realOut_lazyOut_le VE B H x σ (prv c.iop) c.merkleSalts
+  refine (Finset.expect_le_expect fun c _ => ?_).trans
+    (Finset.expect_const Finset.univ_nonempty _).le
+  exact tvDist_realOut_lazyOutA_le VE G B H x hc σ (prv c.iop) c.merkleSalts
 
 /-- The reply with the leaf digests and the Merkle salts of the opened positions given per
-position by `z`. -/
-noncomputable def leafOut (σ : FiatShamirSalt kS) (prv₀ : CausalProver P t X)
-    (d : SPBCS.StreamDraw k kN kS L e P t) (z : M.Pos → MerkleSalt kN × Digest k) :
+position by `z`, and the honest columns of the taken streams at the opened positions. -/
+noncomputable def leafOut (σ : FiatShamirSalt kS) (prv₀ : CausalProver (withGrindingP P γ) t X)
+    (d : M.AttDraw) (z : M.Pos → MerkleSalt kN × Digest k) :
     EnvReply (M.Response B) (Bits (queryBits k kN kS L) → XOut k e) :=
-  outB B H x σ d.slice d.streams (SPBCS.honestWrite' E prv₀ x d.streams) (fun q => (z q).2)
-    ((VE.posC x (M.chOfStreams d.streams)).map fun q =>
-      MerkleLeaf.mk (z q).1 (SPBCS.honestCol (E := E) x prv₀ d q))
-    (VE.posC x (M.chOfStreams d.streams))
+  outBA B H x σ d.slice d.atts (attStreams G d.atts) (attCounters G d.atts)
+    (SPBCS.honestWrite' E prv₀ x (attStreams G d.atts)) (fun q => (z q).2)
+    ((VE.posC x (M.chOfStreams (attStreams G d.atts))).map fun q =>
+      MerkleLeaf.mk (z q).1 (SPBCS.honestCol (E := E) x prv₀ (d.taken G) q))
+    (VE.posC x (M.chOfStreams (attStreams G d.atts)))
 
 omit [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
-/-- `innerL` as independent per-position laws given the prover's coins and the draw. -/
-theorem innerL_eq_pi (σ : FiatShamirSalt kS) :
-    innerL VE B H x prv σ =
-      (PMF.uniformOfFintype (R × SPBCS.StreamDraw k kN kS L e P t)).bind fun o =>
+/-- `innerL` as independent per-position laws given the prover's coins and the draw. The honest
+columns read no nonce (`hc`). -/
+theorem innerL_eq_pi (hc : ColsIgnoreNonce E) (σ : FiatShamirSalt kS) :
+    innerL VE G B H x prv σ =
+      (PMF.uniformOfFintype (R × M.AttDraw)).bind fun o =>
         (PMF.pi fun q => (PMF.uniformOfFintype (MerkleSalt kN)).map
-          (SPBCS.lazyLeafLaw VE H x (prv o.1) o.2 q)).map (leafOut VE B H x σ (prv o.1) o.2) := by
-  let eq : M.ProverCoins R × SPBCS.StreamDraw k kN kS L e P t ≃
-      (R × SPBCS.StreamDraw k kN kS L e P t) × (M.Pos → MerkleSalt kN) :=
+          (SPBCS.lazyLeafLaw VE H x (prv o.1) (o.2.taken G) q)).map
+            (leafOut VE G B H x σ (prv o.1) o.2) := by
+  let eq : M.ProverCoins R × M.AttDraw ≃ (R × M.AttDraw) × (M.Pos → MerkleSalt kN) :=
     { toFun := fun a => ((a.1.iop, a.2), a.1.merkleSalts)
       invFun := fun b => (⟨b.1.1, b.2⟩, b.1.2)
       left_inv := fun _ => rfl
@@ -2028,23 +2485,25 @@ theorem innerL_eq_pi (σ : FiatShamirSalt kS) :
   rw [← PMF.pi_map, ← PMF.pi_uniformOfFintype, PMF.map_comp, PMF.map_comp]
   congr 1
   funext ν
-  simp only [Function.comp_apply, eq, Equiv.coe_fn_symm_mk, lazyOut, leafOut]
+  simp only [Function.comp_apply, eq, Equiv.coe_fn_symm_mk, lazyOutA, leafOut]
   congr 1
   · funext q
-    by_cases hq : q ∈ VE.posC x (M.chOfStreams o.2.streams) <;>
-      simp [SPBCS.lazyLeafLaw, hq, SPBCS.honestDigest, SPBCS.honestCol]
+    by_cases hq : q ∈ VE.posC x (M.chOfStreams (attStreams G o.2.atts)) <;>
+      simp [SPBCS.lazyLeafLaw, hq, SPBCS.honestDigest, SPBCS.honestCol, AttDraw.taken,
+        cols_honestMsg hc]
   · exact List.map_congr_left fun q hq => by
-      simp [SPBCS.lazyLeafLaw, hq, SPBCS.honestCol]
+      simp [SPBCS.lazyLeafLaw, hq, SPBCS.honestCol, AttDraw.taken, cols_honestMsg hc]
 
 omit [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
-/-- `innerD` as independent per-position laws given the prover's coins and the draw. -/
-theorem innerD_eq_pi (σ : FiatShamirSalt kS) :
-    innerD VE B H x prv σ =
-      (PMF.uniformOfFintype (R × SPBCS.StreamDraw k kN kS L e P t)).bind fun o =>
+/-- `innerD` as independent per-position laws given the prover's coins and the draw. The honest
+columns read no nonce (`hc`). -/
+theorem innerD_eq_pi (hc : ColsIgnoreNonce E) (σ : FiatShamirSalt kS) :
+    innerD VE G B H x prv σ =
+      (PMF.uniformOfFintype (R × M.AttDraw)).bind fun o =>
         (PMF.pi fun q => (PMF.uniformOfFintype (MerkleSalt kN × Digest k)).map
-          (SPBCS.mixLeaf VE H x (prv o.1) o.2 q)).map (leafOut VE B H x σ (prv o.1) o.2) := by
-  let eq : M.LeafDraw R ≃ (R × SPBCS.StreamDraw k kN kS L e P t) ×
-      (M.Pos → MerkleSalt kN × Digest k) :=
+          (SPBCS.mixLeaf VE H x (prv o.1) (o.2.taken G) q)).map
+            (leafOut VE G B H x σ (prv o.1) o.2) := by
+  let eq : M.LeafDraw R ≃ (R × M.AttDraw) × (M.Pos → MerkleSalt kN × Digest k) :=
     { toFun := fun a => ((a.iop, a.draw), a.leaves)
       invFun := fun b => ⟨b.1.1, b.1.2, b.2⟩
       left_inv := fun _ => rfl
@@ -2056,139 +2515,470 @@ theorem innerD_eq_pi (σ : FiatShamirSalt kS) :
   rw [← PMF.pi_map, ← PMF.pi_uniformOfFintype, PMF.map_comp, PMF.map_comp]
   congr 1
   funext z
-  simp only [Function.comp_apply, eq, Equiv.coe_fn_symm_mk, mixOut, leafOut]
+  simp only [Function.comp_apply, eq, Equiv.coe_fn_symm_mk, mixOutA, leafOut]
   congr 1
   · funext q
-    by_cases hq : q ∈ VE.posC x (M.chOfStreams o.2.streams) <;>
-      simp [SPBCS.mixLeaf, hq, SPBCS.mixDigest, SPBCS.honestDigest,
-        SPBCS.honestCol]
-  · exact List.map_congr_left fun q hq => by simp [SPBCS.mixLeaf, hq, SPBCS.honestCol]
+    by_cases hq : q ∈ VE.posC x (M.chOfStreams (attStreams G o.2.atts)) <;>
+      simp [SPBCS.mixLeaf, hq, SPBCS.mixDigest, SPBCS.honestDigest, SPBCS.honestCol,
+        AttDraw.taken, cols_honestMsg hc]
+  · exact List.map_congr_left fun q hq => by
+      simp [SPBCS.mixLeaf, hq, SPBCS.honestCol, AttDraw.taken, cols_honestMsg hc]
 
 /-- **The unopened leaves**: one leaf distance per position. -/
-theorem tvDist_innerL_innerD_le (σ : FiatShamirSalt kS) :
-    innerL VE B H x prv σ ≈[Fintype.card M.Pos * SPBCS.leafMax (fun b => outEquiv k e (H b))]
-      (innerD VE B H x prv σ) := by
+theorem tvDist_innerL_innerD_le (hc : ColsIgnoreNonce E) (σ : FiatShamirSalt kS) :
+    innerL VE G B H x prv σ ≈[Fintype.card M.Pos * SPBCS.leafMax (fun b => outEquiv k e (H b))]
+      (innerD VE G B H x prv σ) := by
   classical
-  rw [innerL_eq_pi VE B H x prv σ, innerD_eq_pi VE B H x prv σ]
+  rw [innerL_eq_pi VE G B H x prv hc σ, innerD_eq_pi VE G B H x prv hc σ]
   refine (PMF.tvDist_uniformOfFintype_bind_le _ _).trans ?_
-  have hpos : ∀ o : R × SPBCS.StreamDraw k kN kS L e P t, PMF.tvDist
+  have hpos : ∀ o : R × M.AttDraw, PMF.tvDist
       (PMF.pi fun q => (PMF.uniformOfFintype (MerkleSalt kN)).map
-        (SPBCS.lazyLeafLaw VE H x (prv o.1) o.2 q))
+        (SPBCS.lazyLeafLaw VE H x (prv o.1) (o.2.taken G) q))
       (PMF.pi fun q => (PMF.uniformOfFintype (MerkleSalt kN × Digest k)).map
-        (SPBCS.mixLeaf VE H x (prv o.1) o.2 q)) ≤
+        (SPBCS.mixLeaf VE H x (prv o.1) (o.2.taken G) q)) ≤
         Fintype.card M.Pos * SPBCS.leafMax (fun b => outEquiv k e (H b)) := fun o => by
     refine (PMF.tvDist_pi_le _ _).trans ?_
     calc ∑ q, PMF.tvDist ((PMF.uniformOfFintype (MerkleSalt kN)).map
-            (SPBCS.lazyLeafLaw VE H x (prv o.1) o.2 q))
+            (SPBCS.lazyLeafLaw VE H x (prv o.1) (o.2.taken G) q))
           ((PMF.uniformOfFintype (MerkleSalt kN × Digest k)).map
-            (SPBCS.mixLeaf VE H x (prv o.1) o.2 q))
+            (SPBCS.mixLeaf VE H x (prv o.1) (o.2.taken G) q))
         ≤ ∑ _q : M.Pos, SPBCS.leafMax (fun b => outEquiv k e (H b)) :=
           Finset.sum_le_sum fun q _ =>
-            SPBCS.tvDist_lazyLeafLaw_mixLeaf_le VE H x (prv o.1) o.2 q
+            SPBCS.tvDist_lazyLeafLaw_mixLeaf_le VE H x (prv o.1) (o.2.taken G) q
       _ = Fintype.card M.Pos * SPBCS.leafMax (fun b => outEquiv k e (H b)) := by
           rw [Finset.sum_const, Finset.card_univ, nsmul_eq_mul]
-  calc 𝔼 o : R × SPBCS.StreamDraw k kN kS L e P t, PMF.tvDist _ _ ≤
-        𝔼 _o : R × SPBCS.StreamDraw k kN kS L e P t,
+  calc 𝔼 o : R × M.AttDraw, PMF.tvDist _ _ ≤
+        𝔼 _o : R × M.AttDraw,
           (Fintype.card M.Pos * SPBCS.leafMax (fun b => outEquiv k e (H b))) :=
         Finset.expect_le_expect fun o _ => (PMF.tvDist_map_le _ _ _).trans (hpos o)
     _ = _ := Finset.expect_const Finset.univ_nonempty _
 
-omit [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
-/-- `innerD` as a draw of the leaves and the slice, then of the streams, then of the prover's
-coins. -/
-theorem innerD_eq_bind_streams (σ : FiatShamirSalt kS) :
-    innerD VE B H x prv σ =
-      (PMF.uniformOfFintype M.LeafSlice).bind fun q =>
-        (PMF.uniformOfFintype (ChIdx P t → Out k e)).bind fun ρ =>
-          (PMF.uniformOfFintype R).map fun r => outViewAt VE B H x σ q.2 (M.chOfStreams ρ) ρ
-            (fun p => (q.1 p).1) (fun p => (q.1 p).2)
-            (VE.MV.view ((prv r).run x (M.chOfStreams ρ))) := by
-  let eq : M.LeafDraw R ≃ (M.LeafSlice × (ChIdx P t → Out k e)) × R :=
-    { toFun := fun a => (((a.leaves, a.draw.slice), a.draw.streams), a.iop)
-      invFun := fun b => ⟨b.2, ⟨b.1.1.2, b.1.2⟩, b.1.1.1⟩
-      left_inv := fun _ => rfl
-      right_inv := fun _ => rfl }
-  rw [innerD, ← PMF.map_uniformOfFintype_equiv eq.symm, PMF.map_comp,
-    PMF.uniformOfFintype_prod_eq_bind, PMF.map_bind,
-    PMF.uniformOfFintype_prod_eq_bind (β := M.LeafSlice), PMF.bind_bind]
-  congr 1
-  funext q
-  rw [PMF.bind_map]
-  congr 1
-  funext ρ
-  rw [Function.comp_apply, PMF.map_comp]
-  congr 1
-  funext r
-  exact innerD_out_eq VE B H x (prv r) σ _ _ _ _
-
 end OneProof
 
-/-! ### The simulator -/
+/-! ### The simulator's draws
 
-section Simulator
+The simulator draws one stream per attempt, as `innerD` does, and replaces the rest of each taken
+stream by a preimage of the rest of its challenge (`GrindRound.WordSplit.restPreimage`), the
+rest read off the base challenge of the joint simulator's view and an extra draw
+(`GrindRound.RestC.equiv`). The search tests the head alone (`GrindRound.WordSplit.test`), so
+the taken attempts do not move (`attTaken_spliceAtts`). -/
 
-variable [∀ j i, Nonempty ((P j).Challenge i)] (VR : M.ViewRead) {Pub : Type} (B : ℕ)
-  [∀ j i, Fintype ((M.comp j).MessageWrite i)]
+section Draws
 
-/-- **The reply built from challenges, streams and a view**: the writes and opened columns read
-off the view, the opened positions with their Merkle salts, the drawn digests elsewhere, the proof
-built with the oracle seen through `H` (bounded), and each challenge's stream at the `xof` input
-of its key on the built chains, the final digests read from the oracle; the empty response if no
-writes can be read off the view. -/
-def jointRun (H : Bits (queryBits k kN kS L) → XOut k e) (x : X) (σ : FiatShamirSalt kS)
-    (ch : Chs P t) (ρ : ChIdx P t → Out k e) (ν : M.Pos → MerkleSalt kN)
-    (d : M.Pos → Digest k) (o : CausalView VR.MV) :
+variable [∀ j i, Nonempty ((P j).Challenge i)] {M} (G : Internal.GrindSearch M)
+
+/-- The challenge type of a compiled challenge, as the word split reads it, is finite. -/
+local instance instFintypeChType (c : ChIdx (withGrindingP P γ) t) :
+    Fintype ((P c.leaf.label).Type c.idx.1) :=
+  inferInstanceAs (Fintype c.dropGrinding.Challenge)
+
+/-- The challenge type of a compiled challenge, as the word split reads it, has decidable
+equality. -/
+local instance instDecEqChType (c : ChIdx (withGrindingP P γ) t) :
+    DecidableEq ((P c.leaf.label).Type c.idx.1) :=
+  inferInstanceAs (DecidableEq c.dropGrinding.Challenge)
+
+omit [∀ j i, Fintype ((P j).Challenge i)] [∀ j i, DecidableEq ((P j).Challenge i)]
+  [∀ j i, Nonempty ((P j).Challenge i)] in
+variable (γ) in
+/-- **The rest of compiled challenge `c`** after the head the search tests
+(`GrindRound.RestC`): the base challenge, with the nonce at a `nonce` role. -/
+abbrev RestAt (c : ChIdx (withGrindingP P γ) t) : Type :=
+  (c.dropGrinding.role γ).RestC c.dropGrinding.Challenge
+
+/-- **The word split of challenge `c`** of the honest search (`Internal.GrindSearch.split`). -/
+abbrev splitAt (c : ChIdx (withGrindingP P γ) t) :=
+  G.split c.leaf.label c.idx
+
+/-- **The sampler of the rest of challenge `c`** (`GrindRound.WordSplit.restSampler`). -/
+def restSamplerAt (c : ChIdx (withGrindingP P γ) t) : Sampler k e (RestAt γ c) :=
+  (splitAt G c).restSampler
+
+/-- **The preimage sampler of the rest of challenge `c`**, from the preimage sampler of `c`
+(`GrindRound.WordSplit.restPreimage`). -/
+def restPreAt (T : M.Preimages) (c : ChIdx (withGrindingP P γ) t) :
+    (restSamplerAt G c).Preimage :=
+  (splitAt G c).restPreimage (T c)
+
+/-- **A stream as its head and its rest** at challenge `c` (`GrindRound.WordSplit.head`). -/
+def spAt (c : ChIdx (withGrindingP P γ) t) :
+    Out k e ≃ (Fin (splitAt G c).headLen → Byte) × (Fin (k + e - (splitAt G c).headLen) → Byte) :=
+  Out.streamEquiv.trans (streamSplit (splitAt G c).headLen_le)
+
+omit [∀ j i, Nonempty ((P j).Challenge i)] in
+/-- **The head of a stream at its split** is the head the word split reads. -/
+theorem spAt_fst (c : ChIdx (withGrindingP P γ) t) (y : Out k e) :
+    (spAt G c y).1 = (splitAt G c).head y.stream :=
+  rfl
+
+omit [∀ j i, Nonempty ((P j).Challenge i)] in
+/-- **The search test reads the head alone.** -/
+theorem okAt_congr_head {c : ChIdx (withGrindingP P γ) t} {y y' : Out k e}
+    (h : (spAt G c y).1 = (spAt G c y').1) : G.okAt c y = G.okAt c y' :=
+  (splitAt G c).test_congr_head h
+
+omit [∀ j i, Nonempty ((P j).Challenge i)] in
+/-- **The sampler of a rest rejects exactly where the sampler rejects.** -/
+theorem restSamplerAt_sample_eq_none_iff (c : ChIdx (withGrindingP P γ) t)
+    (s : Fin (k + e) → Byte) :
+    (restSamplerAt G c).sample s = none ↔ ((M.comp c.leaf.label).sampler c.idx).sample s = none :=
+  (splitAt G c).restSampler_sample_eq_none_iff s
+
+omit [∀ j i, Nonempty ((P j).Challenge i)] in
+/-- **The taken attempts read the heads alone**, one taken attempt per challenge. -/
+theorem headSelect_attTaken : HeadSelect Sigma.fst (spAt G) (attTaken G) where
+  owner_sel _ _ := rfl
+  sel_congr s s' h := funext fun c => by
+    have hJ : attCounters G s c = attCounters G s' c :=
+      searchIndex_congr fun j hj => by
+        simp only [attStream, dif_pos hj]
+        exact okAt_congr_head G (h ⟨c, ⟨j, hj⟩⟩)
+    exact Sigma.ext rfl (heq_of_eq (Fin.ext hJ))
+
+/-- **The attempts with the rests of the taken ones from `f`** (`spliceSwapFun`): every attempt
+keeps its stream, except the taken attempt of each challenge `c`, which keeps its head and takes
+the rest of `f c`. -/
+def spliceAtts (s : M.Att → Out k e) (f : ChIdx (withGrindingP P γ) t → Out k e) :
+    M.Att → Out k e :=
+  (spliceSwapFun Sigma.fst (spAt G) (attTaken G) (s, f)).1
+
+omit [∀ j i, Nonempty ((P j).Challenge i)] in
+/-- **Splicing moves no taken attempt.** -/
+theorem attTaken_spliceAtts (s : M.Att → Out k e) (f : ChIdx (withGrindingP P γ) t → Out k e) :
+    attTaken G (spliceAtts G s f) = attTaken G s :=
+  sel_spliceSwapFun (headSelect_attTaken G) (s, f)
+
+omit [∀ j i, Nonempty ((P j).Challenge i)] in
+/-- **Splicing keeps the taken counters.** -/
+theorem attCounters_spliceAtts (s : M.Att → Out k e) (f : ChIdx (withGrindingP P γ) t → Out k e) :
+    attCounters G (spliceAtts G s f) = attCounters G s :=
+  funext fun c => congrArg (fun a : M.Att => a.2.1) (congrFun (attTaken_spliceAtts G s f) c)
+
+omit [∀ j i, Nonempty ((P j).Challenge i)] in
+/-- **The taken streams after splicing**: the head of the taken attempt with the rest of `f`. -/
+theorem attStreams_spliceAtts (s : M.Att → Out k e) (f : ChIdx (withGrindingP P γ) t → Out k e)
+    (c : ChIdx (withGrindingP P γ) t) :
+    attStreams G (spliceAtts G s f) c = mixRest (spAt G) c (s (attTaken G s c)) (f c) := by
+  rw [attStreams_eq, attTaken_spliceAtts]
+  have hc : (attTaken G s c).1 = c := rfl
+  simp only [spliceAtts, spliceSwapFun, hc, if_true]
+
+omit [∀ j i, Nonempty ((P j).Challenge i)] in
+/-- **Uniform attempts spliced with uniform fresh streams are uniform** (`map_splice_uniform`). -/
+theorem map_spliceAtts_uniform :
+    (PMF.uniformOfFintype ((M.Att → Out k e) × (ChIdx (withGrindingP P γ) t → Out k e))).map
+        (fun p => spliceAtts G p.1 p.2) =
+      PMF.uniformOfFintype (M.Att → Out k e) :=
+  map_splice_uniform (headSelect_attTaken G)
+
+variable (γ) in
+/-- **The rest of every challenge** from base challenges `xb` and what the rests add `ex`
+(`GrindRound.RestC.equiv`). -/
+def restOf (xb : Chs P t)
+    (ex : (c : ChIdx (withGrindingP P γ) t) → (c.dropGrinding.role γ).RestExtra)
+    (c : ChIdx (withGrindingP P γ) t) : RestAt γ c :=
+  GrindRound.RestC.equiv _ _ (xb c.dropGrinding, ex c)
+
+/-- **The rests as base challenges and what they add.** -/
+def restEquiv :
+    ((c : ChIdx (withGrindingP P γ) t) → RestAt γ c) ≃
+      Chs P t × ((c : ChIdx (withGrindingP P γ) t) → (c.dropGrinding.role γ).RestExtra) where
+  toFun y := (fun c₀ => ((GrindRound.RestC.equiv _ _).symm (y (c₀.withGrinding γ))).1,
+    fun c => ((GrindRound.RestC.equiv _ _).symm (y c)).2)
+  invFun q := restOf γ q.1 q.2
+  left_inv y := funext fun c => by
+    simp only [restOf]
+    exact (GrindRound.RestC.equiv _ _).apply_symm_apply (y c)
+  right_inv q := by
+    refine Prod.ext (funext fun c₀ => ?_) (funext fun c => ?_)
+    · simp only [restOf, Equiv.symm_apply_apply]
+      rfl
+    · simp only [restOf, Equiv.symm_apply_apply]
+
+variable (T : M.Preimages)
+
+/-- **The fresh streams of the rests** `restOf γ xb ex`, drawn by preimage
+(`Sampler.preStreams` at `restPreAt`). -/
+def freshStreams (xb : Chs P t)
+    (ex : (c : ChIdx (withGrindingP P γ) t) → (c.dropGrinding.role γ).RestExtra)
+    (pre : ∀ c, (restPreAt G T c).Coins) : ChIdx (withGrindingP P γ) t → Out k e :=
+  Sampler.preStreams (restPreAt G T) (restOf γ xb ex) pre
+
+/-- **What grinding adds to the challenges** read from the taken streams `ρ` with the rests `y`
+(`GrindRound.WordSplit.extraOf`): the word of each head at a `check`, the nonce of the rest at a
+`nonce` role. -/
+def extrasOf (ρ : ChIdx (withGrindingP P γ) t → Out k e)
+    (y : (c : ChIdx (withGrindingP P γ) t) → RestAt γ c) : GrindExtras P γ t := fun c₀ =>
+  (splitAt G (c₀.withGrinding γ)).extraOf ((splitAt G (c₀.withGrinding γ)).head
+    (ρ (c₀.withGrinding γ)).stream) (y (c₀.withGrinding γ))
+
+omit [∀ j i, Nonempty ((P j).Challenge i)] in
+/-- **The stream of a taken attempt after splicing with the fresh streams** is the head of the
+taken attempt with the preimage of the rest. -/
+theorem stream_attStreams_spliceAtts (s : M.Att → Out k e) (xb : Chs P t)
+    (ex : (c : ChIdx (withGrindingP P γ) t) → (c.dropGrinding.role γ).RestExtra)
+    (pre : ∀ c, (restPreAt G T c).Coins) (c : ChIdx (withGrindingP P γ) t) :
+    (attStreams G (spliceAtts G s (freshStreams G T xb ex pre)) c).stream =
+      (splitAt G c).withHead ((splitAt G c).head (s (attTaken G s c)).stream)
+        ((restPreAt G T c).pre (restOf γ xb ex c) (pre c)) := by
+  rw [attStreams_spliceAtts, ← Out.streamEquiv_apply]
+  simp only [mixRest, spAt, Equiv.symm_trans_apply, Equiv.trans_apply, Equiv.apply_symm_apply,
+    freshStreams, Sampler.preStreams]
+  rfl
+
+/-- **The challenges read from the spliced taken streams** are the base challenges `xb` with
+what grinding adds (`extrasOf`), when every sampler accepts some stream
+(`GrindRound.WordSplit.sample_withHead_restPreimage`, `combine_eq_attach`). -/
+theorem chOfStreams_spliceAtts
+    (hne : ∀ c : ChIdx (withGrindingP P γ) t,
+      ∃ s, (((M.comp c.leaf.label).sampler c.idx).sample s).isSome)
+    (s : M.Att → Out k e) (xb : Chs P t)
+    (ex : (c : ChIdx (withGrindingP P γ) t) → (c.dropGrinding.role γ).RestExtra)
+    (pre : ∀ c, (restPreAt G T c).Coins) :
+    M.chOfStreams (attStreams G (spliceAtts G s (freshStreams G T xb ex pre))) =
+      Chs.attach xb (extrasOf G (attStreams G (spliceAtts G s (freshStreams G T xb ex pre)))
+        (restOf γ xb ex)) := by
+  funext c
+  have hs : ((M.comp c.leaf.label).sampler c.idx).sample ((splitAt G c).withHead
+        ((splitAt G c).head (s (attTaken G s c)).stream)
+        ((restPreAt G T c).pre (restOf γ xb ex c) (pre c))) =
+      some ((splitAt G c).combine ((splitAt G c).head (s (attTaken G s c)).stream)
+        (restOf γ xb ex c)) :=
+    (splitAt G c).sample_withHead_restPreimage (T c) (hne c)
+      ((splitAt G c).head (s (attTaken G s c)).stream) (restOf γ xb ex c) (pre c)
+  have hh := (splitAt G c).head_withHead ((splitAt G c).head (s (attTaken G s c)).stream)
+    ((restPreAt G T c).pre (restOf γ xb ex c) (pre c))
+  have hst := stream_attStreams_spliceAtts G T s xb ex pre c
+  unfold chOfStreams
+  rw [hst]
+  change (Option.getD _ _) = (c.dropGrinding.role γ).attach (xb c.dropGrinding)
+    ((splitAt G c).extraOf ((splitAt G c).head
+      (attStreams G (spliceAtts G s (freshStreams G T xb ex pre)) c).stream)
+      (restOf γ xb ex c))
+  rw [hst, hh]
+  rw [hs]
+  have hb : GrindRound.RestC.base _ (restOf γ xb ex c) = xb c.dropGrinding := by
+    simp only [GrindRound.RestC.base, restOf, Equiv.symm_apply_apply]
+  exact ((splitAt G c).combine_eq_attach _ _).trans
+    (congrArg (fun b => GrindRound.attach (γ c.leaf.label c.idx.1) b
+      ((splitAt G c).extraOf ((splitAt G c).head (s (attTaken G s c)).stream)
+        (restOf γ xb ex c))) hb)
+
+end Draws
+
+/-! ### The simulator at the compiled model with grinding -/
+
+section SimCoins
+
+variable [∀ j i, Nonempty ((P j).Challenge i)] {M} (G : Internal.GrindSearch M) (T : M.Preimages)
+
+/-- **The simulator's draw after the joint simulator's coins**: one stream per attempt of the
+search, what the rest of each challenge adds to its base challenge
+(`GrindRound.RestExtra`), the coins of the preimage sampler of each challenge's rest
+(`restPreAt`), and a Merkle salt and a digest per position. -/
+@[ext]
+structure GrindDraw where
+  /-- The stream of each attempt. -/
+  atts : M.Att → Out k e
+  /-- What the rest of each challenge adds to its base challenge. -/
+  extras : (c : ChIdx (withGrindingP P γ) t) → (c.dropGrinding.role γ).RestExtra
+  /-- The coins of the preimage sampler of each challenge's rest. -/
+  pre : ∀ c, (restPreAt G T c).Coins
+  /-- The Merkle salt and the digest of each position. -/
+  leaves : M.Pos → MerkleSalt kN × Digest k
+
+/-- The simulator's draw as its four parts. -/
+def GrindDraw.equivProd : GrindDraw G T ≃ (M.Att → Out k e) ×
+    ((c : ChIdx (withGrindingP P γ) t) → (c.dropGrinding.role γ).RestExtra) ×
+      (∀ c, (restPreAt G T c).Coins) × (M.Pos → MerkleSalt kN × Digest k) where
+  toFun u := (u.atts, u.extras, u.pre, u.leaves)
+  invFun q := ⟨q.1, q.2.1, q.2.2.1, q.2.2.2⟩
+  left_inv _ := rfl
+  right_inv _ := rfl
+
+instance : Fintype (GrindDraw G T) := Fintype.ofEquiv _ (GrindDraw.equivProd G T).symm
+
+instance : Nonempty (GrindDraw G T) :=
+  ⟨⟨fun _ => Classical.arbitrary _, fun _ => Classical.arbitrary _,
+    fun _ => Classical.arbitrary _, fun _ => Classical.arbitrary _⟩⟩
+
+/-- **The coins of the simulator after the salt**: the joint simulator's coins and the draw. -/
+@[ext]
+structure GrindSimCoins {Pub : Type} {MV₀ : CausalViews P t}
+    (Sim : CausalJointSimulator MV₀ Pub) where
+  /-- The joint simulator's coins. -/
+  sim : Sim.Coins
+  /-- The draw after them. -/
+  draw : GrindDraw G T
+
+/-- The simulator's coins as their two parts. -/
+def GrindSimCoins.equivProd {Pub : Type} {MV₀ : CausalViews P t}
+    (Sim : CausalJointSimulator MV₀ Pub) : GrindSimCoins G T Sim ≃ Sim.Coins × GrindDraw G T where
+  toFun c := (c.sim, c.draw)
+  invFun q := ⟨q.1, q.2⟩
+  left_inv _ := rfl
+  right_inv _ := rfl
+
+instance {Pub : Type} {MV₀ : CausalViews P t} (Sim : CausalJointSimulator MV₀ Pub) :
+    Fintype (GrindSimCoins G T Sim) :=
+  Fintype.ofEquiv _ (GrindSimCoins.equivProd G T Sim).symm
+
+instance {Pub : Type} {MV₀ : CausalViews P t} (Sim : CausalJointSimulator MV₀ Pub) :
+    Nonempty (GrindSimCoins G T Sim) :=
+  ⟨⟨Classical.arbitrary _, Classical.arbitrary _⟩⟩
+
+/-- The simulator's coins have decidable equality (classically: the joint simulator's and the
+preimage samplers' coins carry no decision). -/
+noncomputable instance instDecidableEqGrindSimCoins {Pub : Type} {MV₀ : CausalViews P t}
+    (Sim : CausalJointSimulator MV₀ Pub) : DecidableEq (GrindSimCoins G T Sim) :=
+  Classical.decEq _
+
+/-- **The attempt streams of the simulator** at the base challenges `xb`: the drawn attempt
+streams, with the rest of each taken attempt replaced by the preimage of its rest
+(`spliceAtts`, `freshStreams`). -/
+def simAtts (xb : Chs P t) (u : GrindDraw G T) : M.Att → Out k e :=
+  spliceAtts G u.atts (freshStreams G T xb u.extras u.pre)
+
+/-- **The counters the simulated search takes.** -/
+def simCounters (xb : Chs P t) (u : GrindDraw G T) : ChIdx (withGrindingP P γ) t → ℕ :=
+  attCounters G (simAtts G T xb u)
+
+/-- **What grinding adds in the simulator** (`extrasOf` at its taken streams). -/
+def simExtras (xb : Chs P t) (u : GrindDraw G T) : GrindExtras P γ t :=
+  extrasOf G (attStreams G (simAtts G T xb u)) (restOf γ xb u.extras)
+
+/-- **The compiled challenges of the simulator**: the base challenges `xb` with what grinding
+adds. -/
+def simChs (xb : Chs P t) (u : GrindDraw G T) : Chs (withGrindingP P γ) t :=
+  Chs.attach xb (simExtras G T xb u)
+
+end SimCoins
+
+section SimDefs
+
+variable [∀ j i, Nonempty ((P j).Challenge i)] {M} {MV₀ : CausalViews P t}
+  (VR : M.ViewRead (MV₀.withGrinding γ)) {Pub : Type} (B : ℕ)
+  [∀ j i, Fintype ((M.comp j).MessageWrite i)] (G : Internal.GrindSearch M) (pub : X → Pub)
+  (Sim : CausalJointSimulator MV₀ Pub) (T : M.Preimages)
+
+/-- **The compiled view at the counters `J`** read off the base view `v`: `v` with what grinding
+adds (`CausalView.withGrinding`), the nonces of the counters set (`CausalView.setNonces`). -/
+def simView (v : CausalView MV₀) (u : GrindDraw G T) (J : ChIdx (withGrindingP P γ) t → ℕ) :
+    CausalView (MV₀.withGrinding γ) :=
+  (v.withGrinding (simExtras G T v.challenges u)).setNonces (M.nonceCounter J)
+
+/-- **The leaf digests of the simulated proof**: at an opened position, the leaf hash of its
+Merkle salt and the column read off the view at the taken counters; the drawn digest
+elsewhere. -/
+def simLeaf (h : Query k kN kS L → Out k e) (x : X) (v : CausalView MV₀) (u : GrindDraw G T)
+    (q : M.Pos) : Digest k :=
+  if q ∈ VR.posC x (simChs G T v.challenges u) then
+    MerkleTree.leafDigest h ⟨(u.leaves q).1, VR.colOf x (simChs G T v.challenges u)
+      (simView G T v u (simCounters G T v.challenges u)) q⟩
+  else (u.leaves q).2
+
+/-- **The simulated reply at a base view and a draw**: the writes read off the view at the taken
+counters, the opened positions with their Merkle salts and the columns read off the view, the
+drawn digests elsewhere, the proof built with the oracle seen through `H` (bounded), and the
+oracle programmed at the key of every attempt (`simAssignAtt`): the taken attempt of each
+challenge with its spliced stream, the others with their drawn streams, each key at the writes
+of its counters; the empty response if no writes can be read off the view. -/
+def grindRun (H : Bits (queryBits k kN kS L) → XOut k e) (x : X) (σ : FiatShamirSalt kS)
+    (v : CausalView MV₀) (u : GrindDraw G T) :
     NARG.SimOutput (Bits (queryBits k kN kS L)) (XOut k e) (M.Response B) :=
-  (VR.writesOf x ch o).elim ⟨none, []⟩ fun wr =>
-    ⟨SPBCS.Internal.encodeTotal M B (M.buildProof (chainOracle H) σ wr (M.jointLeaf VR (chainOracle H) x ch ν d o)
-        ((VR.posC x ch).map fun q => ⟨ν q, VR.colOf x ch o q⟩) (VR.posC x ch)),
-      (M.buildAssign (chainOracle H) ⟨σ, x⟩ ρ wr (M.jointLeaf VR (chainOracle H) x ch ν d o)).map
+  (VR.writesOf x (simChs G T v.challenges u)
+      (simView G T v u (simCounters G T v.challenges u))).elim ⟨none, []⟩ fun w0 =>
+    ⟨SPBCS.Internal.encodeTotal M B
+        (M.buildProof (chainOracle H) σ w0 (simLeaf VR G T (chainOracle H) x v u)
+          ((VR.posC x (simChs G T v.challenges u)).map fun q =>
+            ⟨(u.leaves q).1, VR.colOf x (simChs G T v.challenges u)
+              (simView G T v u (simCounters G T v.challenges u)) q⟩)
+          (VR.posC x (simChs G T v.challenges u))),
+      (M.simAssignAtt (chainOracle H) ⟨σ, x⟩ (simAtts G T v.challenges u)
+          (attStreams G (simAtts G T v.challenges u))
+          (fun J => (VR.writesOf x (simChs G T v.challenges u) (simView G T v u J)).getD w0)
+          (simLeaf VR G T (chainOracle H) x v u) (simCounters G T v.challenges u)).map
         fun qa => ⟨Query.toBits qa.input, (outEquiv k e).symm qa.output⟩⟩
 
-/-- **The simulator of the spBCS compiler at a joint simulator of the composite view**: from
-the salt, the joint simulator's coins, the preimage samplers' coins, the Merkle salts and the
-digests: the joint simulator's view at the public statement `pub x` (its challenges included),
-one stream per challenge drawn by its preimage sampler at the challenge, and the reply
-`jointRun`.
+/-- **The simulator of the spBCS compiler with grinding at a joint simulator of the base view**:
+from the salt and its coins, the joint simulator's view `v` at the public statement `pub x`, the
+base challenges `v.challenges`; one stream per attempt of the search, the counters the search
+takes on their heads, and at each challenge the taken attempt's head with the preimage of the
+rest of its challenge (`simAtts`); the compiled challenges, the base challenges with what grinding
+adds (`simChs`); and the reply `grindRun` over the views read off `v` (`simView`).
 
 Running time: polynomial in the proof size. One run of the joint simulator `Sim` (polynomial by
-its own Running time paragraph); one run of each challenge's preimage sampler (polynomial by its
-own cost statement); reading the writes and opened columns off the view with the read-off
-functions of the view laws. Oracle points: one `leaf` query per opened position, at most
-`nLeaves - 1` `node` queries per tree, one `transcript` query per site (its final input, holding
-the chains its sink reads in full and at most `nJ` final digests, the sites taken in the order of
-the numbers of branches hidden from their sinks) and one `transcript` query per challenge (its
-chain input, holding the chains its leaf reads in full, at most `nJ` final digests and its leaf's
-items); in all at most `2|Pos| + t.size n + |sites|` points, as the counted program
-`niJointSimulatorProg` (`GordieHowe/SPBCS/SimProg.lean`) makes them. The assignment list has one
-entry per challenge. This running time is argued here, not proved in Lean. -/
-def niJointSimulator (pub : X → Pub) (Sim : CausalJointSimulator VR.MV Pub) (T : M.Preimages) :
+its own Running time paragraph); one run of the preimage sampler of each challenge's rest
+(`GrindRound.WordSplit.restPreimage`, polynomial by its own cost statement); one test of the head
+of each attempt (`Internal.GrindSearch.okAt`); reading the writes and opened columns off the views with the
+read-off functions of the view laws, once per attempt. Oracle points: one `leaf` query per opened
+position, at most `nLeaves - 1` `node` queries per tree, one `transcript` query per site, and one
+`transcript` query per attempt (its key, holding the chains its leaf reads in full, at most `nJ`
+final digests and its leaf's items at the writes of its counters); the assignment list programs
+one point per attempt, at most `keyCount` points (`card_att_le_keyCount`). This running time is
+argued here, not proved in Lean. -/
+def niGrindSimulator :
     NARG.SimulatorFn (Bits (queryBits k kN kS L)) (XOut k e) X (M.Response B)
-      (SaltedCoins (FiatShamirSalt kS) (M.JointSimCoins VR Sim T)) where
-  run H x a := M.jointRun VR B H x a.salt (Sim.sim (pub x) a.coins.sim).challenges
-    (Sampler.preStreams T (Sim.sim (pub x) a.coins.sim).challenges a.coins.pre) a.coins.merkleSalts
-    a.coins.digests (Sim.sim (pub x) a.coins.sim)
+      (SaltedCoins (FiatShamirSalt kS) (GrindSimCoins G T Sim)) where
+  run H x a := grindRun VR B G T H x a.salt (Sim.sim (pub x) a.coins.sim) a.coins.draw
   coins_nonempty := inferInstance
 
-section Joint
+end SimDefs
 
-variable {M VR B} {E : (j : ι) → (M.comp j).Encoder} {V : X → FullTr P t → Bool}
-  {Qs : ∀ x, M.IOPQueries V x} (VE : M.ViewEncoder E Qs) {Wit R : Type} [Fintype R] [Nonempty R]
-  (honest : Wit → R → CausalProver P t X) (pub : X → Pub)
-  (Sim : CausalJointSimulator VE.MV Pub) (T : M.Preimages)
+/-! ### Uniform draws as one draw -/
+
+section UniformPairs
+
+variable {A A' B C : Type} [Fintype A] [Nonempty A] [Fintype A'] [Nonempty A'] [Fintype B]
+  [Nonempty B]
+
+omit [Fintype A'] [Nonempty A'] in
+/-- **A uniform draw then a uniform draw is one uniform draw of the pair.** -/
+theorem uniform_bind_map_eq (g : A → B → C) :
+    (PMF.uniformOfFintype A).bind (fun a => (PMF.uniformOfFintype B).map (g a)) =
+      (PMF.uniformOfFintype (A × B)).map fun p => g p.1 p.2 := by
+  rw [PMF.uniformOfFintype_prod_eq_bind, PMF.map_bind]
+  congr 1
+  funext a
+  rw [PMF.map_comp]
+  rfl
+
+/-- **A uniform-preserving map on the first component of a uniform pair** keeps it uniform. -/
+theorem map_fst_uniform_eq {φ : A → A'}
+    (hφ : (PMF.uniformOfFintype A).map φ = PMF.uniformOfFintype A') :
+    (PMF.uniformOfFintype (A × B)).map (fun p => (φ p.1, p.2)) = PMF.uniformOfFintype (A' × B) := by
+  rw [PMF.uniformOfFintype_prod_eq_bind, PMF.map_bind, PMF.uniformOfFintype_prod_eq_bind, ← hφ,
+    PMF.bind_map]
+  congr 1
+  funext a
+  rw [PMF.map_comp]
+  rfl
+
+end UniformPairs
+
+/-! ### The simulator's proofs -/
+
+section SimProofs
+
+variable [∀ j i, Nonempty ((P j).Challenge i)] {Pub : Type}
+  [∀ j i, Fintype ((M.comp j).MessageWrite i)]
+variable {M} (B : ℕ) (G : Internal.GrindSearch M) {E : (j : ι) → (M.comp j).Encoder}
+  {V : X → FullTr (withGrindingP P γ) t → Bool} {Qs : ∀ x, M.IOPQueries V x}
+  {MV₀ : CausalViews P t} (VE : M.ViewEncoder E Qs (MV₀.withGrinding γ)) {Wit R : Type}
+  [Fintype R] [Nonempty R] (honest : Wit → R → CausalProver P t X) (pub : X → Pub)
+  (Sim : CausalJointSimulator MV₀ Pub) (T : M.Preimages)
 
 omit [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
-variable (B) in
 open Classical in
-/-- **The spBCS compiler is local in its salt at the joint simulator.** -/
+/-- **The spBCS compiler is local in its salt at the simulator with grinding.** -/
 theorem saltedLocal :
-    SaltedLocal M.saltOfBits (M.niProverZKM B honest E Qs) (PMF.uniformOfFintype _)
-      (M.niJointSimulator VE.toViewRead B pub Sim T) where
+    SaltedLocal M.saltOfBits (M.niProverZKM B (fun w r => (honest w r).withGrinding γ) G E Qs)
+      (PMF.uniformOfFintype _) (niGrindSimulator VE.toViewRead B G pub Sim T) where
   prove_congr H H' x w c hH := by
     simp only [niProverZKM]
     rw [prove_eq_honestProof, prove_eq_honestProof,
-      honestProof_congr_salt E (honest w c.coins.iop) x c.coins.merkleSalts c.salt (Qs x)
-      fun q hq => by
+      honestProof_congr_salt G E ((honest w c.coins.iop).withGrinding γ) x c.coins.merkleSalts
+        c.salt (Qs x) fun q hq => by
       simp only [chainOracle]
       rw [hH _ (by rw [M.saltOfBits_toBits]; exact hq)]]
     rfl
@@ -2201,153 +2991,414 @@ theorem saltedLocal :
       hh _ (Or.inl rfl)
     have hnode : ∀ l r, chainOracle H (.node l r) = chainOracle H' (.node l r) := fun l r =>
       hh _ (Or.inl rfl)
-    simp only [niJointSimulator, jointRun, SPBCS.ViewEncoder.toViewRead]
-    rcases VE.writesOf x (Sim.sim (pub x) s.coins.sim).challenges (Sim.sim (pub x) s.coins.sim) with
-      _ | wr
-    · simp only [Option.elim_none]
-    simp only [Option.elim_some, buildAssign, M.jointLeaf_congr _ hleaf,
-      M.buildProof_congr hleaf hnode]
+    have hld : simLeaf VE.toViewRead G T (chainOracle H) x (Sim.sim (pub x) s.coins.sim)
+        s.coins.draw = simLeaf VE.toViewRead G T (chainOracle H') x
+          (Sim.sim (pub x) s.coins.sim) s.coins.draw := by
+      funext q
+      simp only [simLeaf, MerkleTree.leafDigest, hleaf]
+    simp only [niGrindSimulator, grindRun, hld]
+    rcases VE.writesOf x _ _ with _ | w0
+    · rfl
+    simp only [Option.elim_some, simAssignAtt, M.buildProof_congr hleaf hnode]
     congr 3
-    funext c
-    rw [M.buildKey_congr _ _ _ _ hleaf hnode (fun b hb => hh _ (Or.inr hb))]
+    funext a
+    rw [simKey_congr _ hleaf hnode (fun b hb => hh _ (Or.inr hb))]
   run_salt H x s a ha := by
-    simp only [niJointSimulator, jointRun, SPBCS.ViewEncoder.toViewRead] at ha
-    obtain ⟨wr, hs⟩ : ∃ wr, VE.writesOf x (Sim.sim (pub x) s.coins.sim).challenges
-        (Sim.sim (pub x) s.coins.sim) = some wr := by
-      cases hs : VE.writesOf x (Sim.sim (pub x) s.coins.sim).challenges (Sim.sim (pub x) s.coins.sim)
-        with
-      | none => simp [hs] at ha
-      | some wr => exact ⟨wr, rfl⟩
-    simp only [hs, Option.elim_some, List.mem_map] at ha
-    obtain ⟨qa, hqa, rfl⟩ := ha
-    simp only [buildAssign, List.mem_map] at hqa
-    obtain ⟨c, -, rfl⟩ := hqa
-    rw [M.saltOfBits_toBits]
-    rfl
+    simp only [niGrindSimulator, grindRun] at ha
+    cases hs : VE.writesOf x (simChs G T (Sim.sim (pub x) s.coins.sim).challenges s.coins.draw)
+        (simView G T (Sim.sim (pub x) s.coins.sim) s.coins.draw
+          (simCounters G T (Sim.sim (pub x) s.coins.sim).challenges s.coins.draw)) with
+    | none =>
+      simp only [ViewEncoder.toViewRead, hs, Option.elim_none] at ha
+      exact absurd ha List.not_mem_nil
+    | some w0 =>
+      simp only [ViewEncoder.toViewRead, hs, Option.elim_some, List.mem_map] at ha
+      obtain ⟨qa, hqa, rfl⟩ := ha
+      simp only [simAssignAtt, List.mem_map] at hqa
+      obtain ⟨c, -, rfl⟩ := hqa
+      rw [M.saltOfBits_toBits]
+      rfl
   coins_eq := rfl
 
 variable (H : Bits (queryBits k kN kS L) → XOut k e) (x : X)
 
-variable (B) in
-/-- The simulated reply on the slice `F` of `σ` at the coins `c`. -/
-noncomputable def simOutJ (σ : FiatShamirSalt kS) (c : M.JointSimCoins VE.toViewRead Sim T)
+/-- The simulated reply on the slice `F` of `σ` at the base view `v` and the draw `u`. -/
+noncomputable def simOutG (σ : FiatShamirSalt kS) (v : CausalView MV₀) (u : GrindDraw G T)
     (F : Bits (queryBits k kN kS L) → XOut k e) :
     EnvReply (M.Response B) (Bits (queryBits k kN kS L) → XOut k e) :=
   let H' := replaceSlice M.saltOfBits σ H F
-  let r := (M.niJointSimulator VE.toViewRead B pub Sim T).run H' x ⟨σ, c⟩
+  let r := grindRun VE.toViewRead B G T H' x σ v u
   ⟨some r.proof, H'.reprogram r.assignments⟩
 
-variable (B) in
-/-- `innerSJ`: the slice of the simulator at the salt `σ`. -/
-noncomputable def innerSJ (σ : FiatShamirSalt kS) :
+/-- `innerSG`: the slice of the simulator at the salt `σ`. -/
+noncomputable def innerSG (σ : FiatShamirSalt kS) :
     PMF (EnvReply (M.Response B) (Bits (queryBits k kN kS L) → XOut k e)) :=
   (PMF.uniformOfFintype
-    (FreshSlice (Bits (queryBits k kN kS L)) (XOut k e) (M.JointSimCoins VE.toViewRead Sim T))).map
-    fun a => simOutJ B VE pub Sim T H x σ a.coins a.slice
+    (FreshSlice (Bits (queryBits k kN kS L)) (XOut k e) (GrindSimCoins G T Sim))).map
+    fun a => simOutG B G VE T H x σ (Sim.sim (pub x) a.coins.sim) a.coins.draw a.slice
 
 omit [∀ j i, Nonempty ((P j).Challenge i)] [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
-variable (B) in
 open Classical in
-theorem simSlice_joint_eq_bind :
-    simSlice M.saltOfBits (M.niJointSimulator VE.toViewRead B pub Sim T) H x =
-      (PMF.uniformOfFintype (FiatShamirSalt kS)).bind fun σ => innerSJ B VE pub Sim T H x σ := by
+theorem simSlice_grind_eq_bind :
+    simSlice M.saltOfBits (niGrindSimulator VE.toViewRead B G pub Sim T) H x =
+      (PMF.uniformOfFintype (FiatShamirSalt kS)).bind fun σ =>
+        innerSG B G VE pub Sim T H x σ := by
   rw [simSlice, FreshSlice.map_uniformOfFintype_salted]
   rfl
 
-omit [∀ j i, Nonempty ((P j).Challenge i)] [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
-variable (B) in
-theorem simOutJ_eq (σ : FiatShamirSalt kS) (c : M.JointSimCoins VE.toViewRead Sim T)
-    (F : Bits (queryBits k kN kS L) → XOut k e) :
-    simOutJ B VE pub Sim T H x σ c F =
-      outViewAt VE B H x σ F (Sim.sim (pub x) c.sim).challenges
-        (Sampler.preStreams T (Sim.sim (pub x) c.sim).challenges c.pre) c.merkleSalts c.digests
-        (Sim.sim (pub x) c.sim) := by
-  simp only [simOutJ, niJointSimulator, jointRun, outViewAt]
-  rcases VE.writesOf x (Sim.sim (pub x) c.sim).challenges (Sim.sim (pub x) c.sim) with _ | wr
-  · rfl
-  simp only [Option.elim_some, SPBCS.jointLeaf_eq, leafDigest_replaceSlice]
-  rfl
-
-omit [∀ j i, Nonempty ((P j).Challenge i)] [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
-variable (B) in
-/-- `innerSJ` as a draw of the leaves and the slice, then of the joint simulator's view, then of
-the streams by preimage. -/
-theorem innerSJ_eq_bind (σ : FiatShamirSalt kS) :
-    innerSJ B VE pub Sim T H x σ =
-      (PMF.uniformOfFintype M.LeafSlice).bind fun q =>
-        (Sim.law (pub x)).bind fun v => (Sampler.preLaw T v.challenges).map fun ρ =>
-          outViewAt VE B H x σ q.2 v.challenges ρ (fun p => (q.1 p).1) (fun p => (q.1 p).2) v := by
-  let eq : M.LeafSlice × (Sim.Coins × ∀ c, (T c).Coins) ≃
-      FreshSlice (Bits (queryBits k kN kS L)) (XOut k e) (M.JointSimCoins VE.toViewRead Sim T) :=
-    { toFun := fun a => ⟨⟨a.2.1, a.2.2, fun p => (a.1.1 p).1, fun p => (a.1.1 p).2⟩, a.1.2⟩
-      invFun := fun b => ((fun p => (b.coins.merkleSalts p, b.coins.digests p), b.slice),
-        (b.coins.sim, b.coins.pre))
+omit [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
+/-- `innerSG` as the joint simulator's view, then the draw and the slice. -/
+theorem innerSG_eq_bind (σ : FiatShamirSalt kS) :
+    innerSG B G VE pub Sim T H x σ =
+      (Sim.law (pub x)).bind fun v =>
+        (PMF.uniformOfFintype (GrindDraw G T × (Bits (queryBits k kN kS L) → XOut k e))).map
+          fun q => simOutG B G VE T H x σ v q.1 q.2 := by
+  let eq : Sim.Coins × (GrindDraw G T × (Bits (queryBits k kN kS L) → XOut k e)) ≃
+      FreshSlice (Bits (queryBits k kN kS L)) (XOut k e) (GrindSimCoins G T Sim) :=
+    { toFun := fun a => ⟨⟨a.1, a.2.1⟩, a.2.2⟩
+      invFun := fun b => (b.coins.sim, b.coins.draw, b.slice)
       left_inv := fun _ => rfl
       right_inv := fun _ => rfl }
-  rw [innerSJ, ← PMF.map_uniformOfFintype_equiv eq, PMF.map_comp,
-    PMF.uniformOfFintype_prod_eq_bind, PMF.map_bind]
-  congr 1
-  funext q
-  rw [PMF.map_comp, PMF.uniformOfFintype_prod_eq_bind, PMF.map_bind, CausalJointSimulator.law,
-    PMF.bind_map]
+  rw [innerSG, ← PMF.map_uniformOfFintype_equiv eq, PMF.map_comp,
+    PMF.uniformOfFintype_prod_eq_bind, PMF.map_bind, CausalJointSimulator.law, PMF.bind_map]
   congr 1
   funext c
-  simp only [Function.comp_apply]
-  rw [Sampler.preLaw, PMF.map_comp, PMF.map_comp]
+  rw [PMF.map_comp]
+  rfl
+
+/-! #### The hybrid at the simulator's draws -/
+
+omit [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
+/-- **The simulated reply at the base view of a run** is the reply of `innerD` at the spliced
+attempt streams of the draw, when every sampler accepts some stream: the writes and the opened
+columns read off the view are those of the run with grinding at the compiled challenges
+(`view_searchRun`, `view_withGrinding_run`). -/
+theorem simOutG_view
+    (hne : ∀ c : ChIdx (withGrindingP P γ) t,
+      ∃ s, (((M.comp c.leaf.label).sampler c.idx).sample s).isSome)
+    (σ : FiatShamirSalt kS) (prv₀ : CausalProver P t X) (xb : Chs P t) (u : GrindDraw G T)
+    (F : Bits (queryBits k kN kS L) → XOut k e) :
+    simOutG B G VE T H x σ (MV₀.view (prv₀.run x xb)) u F =
+      mixOutA VE G B H x σ (prv₀.withGrinding γ) ⟨F, simAtts G T xb u⟩ u.leaves := by
+  have hv : (MV₀.view (prv₀.run x xb)).challenges = xb := CausalProver.challenges_run prv₀ x xb
+  have hch : M.chOfStreams (attStreams G (simAtts G T xb u)) = simChs G T xb u :=
+    chOfStreams_spliceAtts G T hne u.atts xb u.extras u.pre
+  -- the views read off the base view are the views of the search runs with grinding
+  have hview : ∀ J, simView G T (MV₀.view (prv₀.run x xb)) u J =
+      (MV₀.withGrinding γ).view (M.searchRun (prv₀.withGrinding γ) x (simChs G T xb u) J) := fun J => by
+    rw [M.view_searchRun, simChs, CausalViews.view_withGrinding_run, simView, hv]
+  have hw : ∀ J, VE.writesOf x (simChs G T xb u)
+      ((MV₀.withGrinding γ).view (M.searchRun (prv₀.withGrinding γ) x (simChs G T xb u) J)) =
+        some (honestWrite' E (prv₀.withGrinding γ) x (attStreams G (simAtts G T xb u)) J) :=
+    fun J => by
+      rw [VE.writesOf_obs]
+      congr 1
+      funext p i rts
+      simp only [honestWrite', hch]
+      rw [M.searchRun_message]
+  have hcol : ∀ J, ∀ q ∈ VE.posC x (simChs G T xb u), VE.colOf x (simChs G T xb u)
+      ((MV₀.withGrinding γ).view (M.searchRun (prv₀.withGrinding γ) x (simChs G T xb u) J)) q =
+        (E q.leaf.label).cols q.pos.msg
+          (M.honestMsg (prv₀.withGrinding γ) x (simChs G T xb u) J q.leaf q.pos.msg)
+          q.pos.tree q.pos.leaf := fun J q hq => by
+    have hl := VE.pos_eq x (M.buildChains (chainOracle H) (attStreams G (simAtts G T xb u))
+      (honestWrite' E (prv₀.withGrinding γ) x (attStreams G (simAtts G T xb u)) J)
+      (fun q => (u.leaves q).2)) (simChs G T xb u) (M.writesAll_buildChains _ _ _ _)
+    rw [VE.colOf_obs x _ (simChs G T xb u) _ (M.challengesAre_searchRun _ x _ J) q (hl ▸ hq),
+      M.searchRun_message]
+  have hld : simLeaf VE.toViewRead G T (chainOracle (replaceSlice M.saltOfBits σ H F)) x
+      (MV₀.view (prv₀.run x xb)) u = mixDigest VE H x (prv₀.withGrinding γ)
+        (fun q => (u.leaves q).1) (fun q => (u.leaves q).2) (attStreams G (simAtts G T xb u))
+        (attCounters G (simAtts G T xb u)) := by
+    funext q
+    simp only [simLeaf, hv, hview, simCounters, mixDigest, hch, honestDigest]
+    split_ifs with hq
+    · rw [leafDigest_replaceSlice, hcol _ q hq]
+    · rfl
+  have hops : (VE.posC x (simChs G T xb u)).map (fun q => MerkleLeaf.mk (u.leaves q).1
+      (VE.colOf x (simChs G T xb u) ((MV₀.withGrinding γ).view (M.searchRun (prv₀.withGrinding γ) x
+        (simChs G T xb u) (attCounters G (simAtts G T xb u)))) q)) =
+      (VE.posC x (simChs G T xb u)).map (fun q => MerkleLeaf.mk (u.leaves q).1
+        ((E q.leaf.label).cols q.pos.msg (M.honestMsg (prv₀.withGrinding γ) x (simChs G T xb u)
+          (attCounters G (simAtts G T xb u)) q.leaf q.pos.msg) q.pos.tree q.pos.leaf)) :=
+    List.map_congr_left fun q hq => by rw [hcol _ q hq]
+  simp only [ViewEncoder.toViewRead] at hld
+  simp only [simOutG, grindRun, ViewEncoder.toViewRead, hv, hview, hw, Option.elim_some,
+    Option.getD_some, mixOutA, outBA, honestOpened, hch, simCounters]
+  rw [hld, hops, simAssignAtt_honestWrite]
+
+omit [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
+/-- **The fresh streams drawn by preimage at uniform base challenges and extras** are the
+preimages of uniform rests (`restEquiv`). -/
+theorem map_freshStreams_eq_bind :
+    (PMF.uniformOfFintype ((Chs P t × ((c : ChIdx (withGrindingP P γ) t) →
+        (c.dropGrinding.role γ).RestExtra)) × ∀ c, (restPreAt G T c).Coins)).map
+        (fun p => freshStreams G T p.1.1 p.1.2 p.2) =
+      (PMF.uniformOfFintype ((c : ChIdx (withGrindingP P γ) t) → RestAt γ c)).bind
+        (Sampler.preLaw (restPreAt G T)) := by
+  rw [show Sampler.preLaw (restPreAt G T) = fun y =>
+      (PMF.uniformOfFintype (∀ c, (restPreAt G T c).Coins)).map
+        (Sampler.preStreams (restPreAt G T) y) from rfl]
+  rw [uniform_bind_map_eq, ← PMF.map_uniformOfFintype_equiv
+    (Equiv.prodCongr (restEquiv (γ := γ) (P := P) (t := t)).symm (Equiv.refl _)), PMF.map_comp]
+  rfl
+
+omit [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
+/-- **The fresh streams are uniform up to the overrun**: a uniform stream per challenge and the
+preimage streams of uniform rests are within the probability that some sampler rejects
+(`Sampler.tvDist_preLaw_le` at the samplers of the rests, which reject where the samplers
+reject). -/
+theorem tvDist_freshStreams_le :
+    PMF.tvDist (PMF.uniformOfFintype (ChIdx (withGrindingP P γ) t → Out k e))
+      ((PMF.uniformOfFintype ((Chs P t × ((c : ChIdx (withGrindingP P γ) t) →
+        (c.dropGrinding.role γ).RestExtra)) × ∀ c, (restPreAt G T c).Coins)).map
+        (fun p => freshStreams G T p.1.1 p.1.2 p.2)) ≤ M.overrun.toReal := by
+  classical
+  rw [map_freshStreams_eq_bind]
+  refine (Sampler.tvDist_preLaw_le (restPreAt G T)).trans ?_
+  have hev : ∀ g : ChIdx (withGrindingP P γ) t → Out k e,
+      (∃ c, (restSamplerAt G c).sample (g c).stream = none) ↔
+        ∃ c, ((M.comp c.leaf.label).sampler c.idx).sample (g c).stream = none :=
+    fun g => exists_congr fun c => restSamplerAt_sample_eq_none_iff G c _
+  simp only [hev]
+  exact ENNReal.toReal_mono M.overrun_ne_top M.prob_reject_le
+
+variable (prv : R → CausalProver (withGrindingP P γ) t X)
+
+/-- The attempt streams and the leaves of `innerD`. -/
+abbrev AttLeaves : Type := (M.Att → Out k e) × (M.Pos → MerkleSalt kN × Digest k)
+
+/-- **`innerD` on the slice `F`**: the reply of `innerD` with the slice answered by `F`, at
+uniform causal prover's coins, attempt streams and leaves. -/
+noncomputable def innerDF (σ : FiatShamirSalt kS) (F : Bits (queryBits k kN kS L) → XOut k e) :
+    PMF (EnvReply (M.Response B) (Bits (queryBits k kN kS L) → XOut k e)) :=
+  (PMF.uniformOfFintype (R × M.AttLeaves)).map fun o =>
+    mixOutA VE G B H x σ (prv o.1) ⟨F, o.2.1⟩ o.2.2
+
+omit [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
+/-- **`innerD` is the average of `innerDF` over the slice.** -/
+theorem innerD_eq_bind_slice (σ : FiatShamirSalt kS) :
+    innerD VE G B H x prv σ =
+      (PMF.uniformOfFintype (Bits (queryBits k kN kS L) → XOut k e)).bind
+        (innerDF B G VE H x prv σ) := by
+  let eq : (Bits (queryBits k kN kS L) → XOut k e) × (R × M.AttLeaves) ≃ M.LeafDraw R :=
+    { toFun := fun a => ⟨a.2.1, ⟨a.1, a.2.2.1⟩, a.2.2.2⟩
+      invFun := fun d => (d.draw.slice, (d.iop, (d.draw.atts, d.leaves)))
+      left_inv := fun _ => rfl
+      right_inv := fun _ => rfl }
+  rw [innerD, ← PMF.map_uniformOfFintype_equiv eq, PMF.map_comp,
+    PMF.uniformOfFintype_prod_eq_bind, PMF.map_bind]
   congr 1
-  funext r
-  exact simOutJ_eq B VE pub Sim T H x σ _ _
+  funext F
+  rw [innerDF, PMF.map_comp]
+  rfl
+
+/-- **The kernel of `innerDF` at its attempt streams and leaves**: uniform causal prover's
+coins. -/
+noncomputable def attKernel (σ : FiatShamirSalt kS) (F : Bits (queryBits k kN kS L) → XOut k e)
+    (a : M.AttLeaves) : PMF (EnvReply (M.Response B) (Bits (queryBits k kN kS L) → XOut k e)) :=
+  (PMF.uniformOfFintype R).map fun r => mixOutA VE G B H x σ (prv r) ⟨F, a.1⟩ a.2
+
+/-- **Splicing fresh streams `f` into uniform attempt streams.** -/
+noncomputable def spliceKernel (f : ChIdx (withGrindingP P γ) t → Out k e) : PMF M.AttLeaves :=
+  (PMF.uniformOfFintype M.AttLeaves).map fun a => (spliceAtts G a.1 f, a.2)
+
+omit [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
+/-- **`innerDF` at spliced uniform fresh streams** (`map_spliceAtts_uniform`). -/
+theorem innerDF_eq_splice (σ : FiatShamirSalt kS) (F : Bits (queryBits k kN kS L) → XOut k e) :
+    innerDF B G VE H x prv σ F =
+      ((PMF.uniformOfFintype (ChIdx (withGrindingP P γ) t → Out k e)).bind
+        (spliceKernel G)).bind (attKernel B G VE H x prv σ F) := by
+  have hQ : (PMF.uniformOfFintype (ChIdx (withGrindingP P γ) t → Out k e)).bind
+      (spliceKernel G) = PMF.uniformOfFintype M.AttLeaves := by
+    rw [show spliceKernel G = fun f => (PMF.uniformOfFintype M.AttLeaves).map
+        fun a => (spliceAtts G a.1 f, a.2) from rfl]
+    rw [uniform_bind_map_eq]
+    let eq : ((M.Att → Out k e) × (ChIdx (withGrindingP P γ) t → Out k e)) ×
+        (M.Pos → MerkleSalt kN × Digest k) ≃
+          (ChIdx (withGrindingP P γ) t → Out k e) × M.AttLeaves :=
+      { toFun := fun p => (p.1.2, (p.1.1, p.2))
+        invFun := fun q => ((q.2.1, q.1), q.2.2)
+        left_inv := fun _ => rfl
+        right_inv := fun _ => rfl }
+    rw [← PMF.map_uniformOfFintype_equiv eq, PMF.map_comp]
+    exact map_fst_uniform_eq (map_spliceAtts_uniform G)
+  rw [hQ]
+  unfold attKernel
+  rw [uniform_bind_map_eq]
+  let eq : M.AttLeaves × R ≃ R × M.AttLeaves := Equiv.prodComm _ _
+  rw [innerDF, ← PMF.map_uniformOfFintype_equiv eq, PMF.map_comp]
+  rfl
+
+variable (w : Wit)
+
+/-- **The honest view at the simulator's draws, on the slice `F`**: the base view of the honest
+run, then the simulated reply at a uniform draw. -/
+noncomputable def innerVF (σ : FiatShamirSalt kS) (F : Bits (queryBits k kN kS L) → XOut k e) :
+    PMF (EnvReply (M.Response B) (Bits (queryBits k kN kS L) → XOut k e)) :=
+  (MV₀.honestView honest x w).bind fun v =>
+    (PMF.uniformOfFintype (GrindDraw G T)).map fun u => simOutG B G VE T H x σ v u F
+
+omit [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
+/-- **The honest view at the simulator's draws is `innerDF` at the preimage fresh streams**,
+when every sampler accepts some stream (`simOutG_view`). -/
+theorem innerVF_eq_splice
+    (hne : ∀ c : ChIdx (withGrindingP P γ) t,
+      ∃ s, (((M.comp c.leaf.label).sampler c.idx).sample s).isSome)
+    (σ : FiatShamirSalt kS) (F : Bits (queryBits k kN kS L) → XOut k e) :
+    innerVF B G VE honest T H x w σ F =
+      (((PMF.uniformOfFintype ((Chs P t × ((c : ChIdx (withGrindingP P γ) t) →
+        (c.dropGrinding.role γ).RestExtra)) × ∀ c, (restPreAt G T c).Coins)).map
+        (fun p => freshStreams G T p.1.1 p.1.2 p.2)).bind (spliceKernel G)).bind
+        (attKernel B G VE H x (fun r => (honest w r).withGrinding γ) σ F) := by
+  rw [innerVF, CausalViews.honestView_eq_map, PMF.bind_map, PMF.bind_bind, PMF.bind_map]
+  simp only [Function.comp_def, spliceKernel, PMF.bind_map, attKernel, uniform_bind_map_eq]
+  simp only [simOutG_view B G VE T H x hne]
+  let eq : (Chs P t × R) × GrindDraw G T ≃
+      ((Chs P t × ((c : ChIdx (withGrindingP P γ) t) → (c.dropGrinding.role γ).RestExtra)) ×
+        ∀ c, (restPreAt G T c).Coins) × (M.AttLeaves × R) :=
+    { toFun := fun a => (((a.1.1, a.2.extras), a.2.pre), ((a.2.atts, a.2.leaves), a.1.2))
+      invFun := fun b => ((b.1.1.1, b.2.2), ⟨b.2.1.1, b.1.1.2, b.1.2, b.2.1.2⟩)
+      left_inv := fun _ => rfl
+      right_inv := fun _ => rfl }
+  rw [← PMF.map_uniformOfFintype_equiv eq, PMF.map_comp]
+  rfl
+
+omit [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
+/-- **The fresh rests**: on every slice, `innerDF` and the honest view at the simulator's draws
+are within the overrun. -/
+theorem tvDist_innerDF_innerVF_le (σ : FiatShamirSalt kS)
+    (F : Bits (queryBits k kN kS L) → XOut k e) :
+    innerDF B G VE H x (fun r => (honest w r).withGrinding γ) σ F ≈[M.overrun.toReal]
+      innerVF B G VE honest T H x w σ F := by
+  classical
+  by_cases hne : ∀ c : ChIdx (withGrindingP P γ) t,
+      ∃ s, (((M.comp c.leaf.label).sampler c.idx).sample s).isSome
+  · rw [innerDF_eq_splice, innerVF_eq_splice B G VE honest T H x w hne]
+    exact (PMF.tvDist_bind_right_le _ _ _).trans
+      ((PMF.tvDist_bind_right_le _ _ _).trans (tvDist_freshStreams_le G T))
+  · obtain ⟨c, hc⟩ := not_forall.1 hne
+    have hone : Pr[ρ ← (ChIdx (withGrindingP P γ) t → Out k e) :
+        ∃ c : ChIdx (withGrindingP P γ) t,
+          ((M.comp c.leaf.label).sampler c.idx).sample (ρ c).stream = none] = 1 := by
+      rw [probUniform_eq_card_div, Finset.filter_true_of_mem fun ρ _ =>
+        ⟨c, Option.not_isSome_iff_eq_none.1 fun h => hc ⟨_, h⟩⟩, Finset.card_univ]
+      exact ENNReal.div_self (by simp) (ENNReal.natCast_ne_top _)
+    have hov : 1 ≤ M.overrun.toReal := by
+      have := ENNReal.toReal_mono M.overrun_ne_top (hone ▸ M.prob_reject_le)
+      simpa using this
+    exact (PMF.tvDist_le_one _ _).trans hov
+
+/-- **The simulator on the slice `F`**: the joint simulator's view, then the simulated reply at a
+uniform draw. -/
+noncomputable def innerSF (σ : FiatShamirSalt kS) (F : Bits (queryBits k kN kS L) → XOut k e) :
+    PMF (EnvReply (M.Response B) (Bits (queryBits k kN kS L) → XOut k e)) :=
+  (Sim.law (pub x)).bind fun v =>
+    (PMF.uniformOfFintype (GrindDraw G T)).map fun u => simOutG B G VE T H x σ v u F
+
+omit [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
+/-- **`innerSG` is the average of `innerSF` over the slice.** -/
+theorem innerSG_eq_bind_slice (σ : FiatShamirSalt kS) :
+    innerSG B G VE pub Sim T H x σ =
+      (PMF.uniformOfFintype (Bits (queryBits k kN kS L) → XOut k e)).bind
+        (innerSF B G VE pub Sim T H x σ) := by
+  rw [innerSG_eq_bind]
+  have hsw : ∀ v : CausalView MV₀,
+      (PMF.uniformOfFintype (GrindDraw G T × (Bits (queryBits k kN kS L) → XOut k e))).map
+        (fun q => simOutG B G VE T H x σ v q.1 q.2) =
+      (PMF.uniformOfFintype (Bits (queryBits k kN kS L) → XOut k e)).bind fun F =>
+        (PMF.uniformOfFintype (GrindDraw G T)).map fun u => simOutG B G VE T H x σ v u F := by
+    intro v
+    rw [uniform_bind_map_eq, ← PMF.map_uniformOfFintype_equiv (Equiv.prodComm _ _),
+      PMF.map_comp]
+    rfl
+  simp only [hsw]
+  exact PMF.bind_comm _ _ _
 
 variable {rel : Set (X × Wit)} {δ : ℝ≥0}
 
-variable (B) in
-/-- **The view**: replacing the honest view at the challenges read from the streams by the joint
-simulator's costs at most the samplers' rejection and the HVZK error. -/
-theorem tvDist_innerD_innerSJ_le (hvzk : CausalHVZK VE.MV rel honest pub Sim δ) {w : Wit}
-    (hw : (x, w) ∈ rel) (σ : FiatShamirSalt kS) :
-    (innerD VE B H x (honest w) σ) ≈[M.overrun.toReal + δ] innerSJ B VE pub Sim T H x σ := by
-  rw [innerD_eq_bind_streams VE B H x (honest w) σ, innerSJ_eq_bind B VE pub Sim T H x σ]
-  refine (PMF.tvDist_uniformOfFintype_bind_le _ _).trans ?_
-  refine (Finset.expect_le_expect fun q _ => ?_).trans_eq
-    (Finset.expect_const Finset.univ_nonempty _)
-  have h := SPBCS.tvDist_obs_joint_le VE honest pub Sim T x hvzk hw fun ch ρ o =>
-    PMF.pure (outViewAt VE B H x σ q.2 ch ρ (fun p => (q.1 p).1) (fun p => (q.1 p).2) o)
-  simp only [← PMF.bind_pure_comp]
-  exact h
+omit [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
+/-- **The view**: on every slice, the honest view at the simulator's draws and the simulator are
+within the HVZK error. -/
+theorem tvDist_innerVF_innerSF_le (hvzk : CausalHVZK MV₀ rel honest pub Sim δ)
+    (hw : (x, w) ∈ rel) (σ : FiatShamirSalt kS) (F : Bits (queryBits k kN kS L) → XOut k e) :
+    innerVF B G VE honest T H x w σ F ≈[δ] innerSF B G VE pub Sim T H x σ F :=
+  (PMF.tvDist_bind_right_le _ _ _).trans (hvzk x w hw)
 
-variable (B) in
+omit [∀ j i, Fintype ((M.comp j).MessageWrite i)] in
+/-- **The simulator step on one slice**: `innerDF` and the simulator are within
+`overrun + δ`. -/
+theorem tvDist_innerDF_innerSF_le (hvzk : CausalHVZK MV₀ rel honest pub Sim δ)
+    (hw : (x, w) ∈ rel) (σ : FiatShamirSalt kS) (F : Bits (queryBits k kN kS L) → XOut k e) :
+    innerDF B G VE H x (fun r => (honest w r).withGrinding γ) σ F
+      ≈[M.overrun.toReal + δ] innerSF B G VE pub Sim T H x σ F :=
+  (PMF.tvDist_triangle _ (innerVF B G VE honest T H x w σ F) _).trans
+    (add_le_add (tvDist_innerDF_innerVF_le B G VE honest T H x w σ F)
+      (tvDist_innerVF_innerSF_le B G VE honest pub Sim T H x w hvzk hw σ F))
+
+/-- **The simulator step**: `innerD` and the simulator are within `overrun + δ`. -/
+theorem tvDist_innerD_innerSG_le (hvzk : CausalHVZK MV₀ rel honest pub Sim δ)
+    (hw : (x, w) ∈ rel) (σ : FiatShamirSalt kS) :
+    innerD VE G B H x (fun r => (honest w r).withGrinding γ) σ
+      ≈[M.overrun.toReal + δ] innerSG B G VE pub Sim T H x σ := by
+  rw [innerD_eq_bind_slice, innerSG_eq_bind_slice]
+  refine (PMF.tvDist_uniformOfFintype_bind_le _ _).trans ?_
+  exact (Finset.expect_le_expect fun F _ =>
+    tvDist_innerDF_innerSF_le B G VE honest pub Sim T H x w hvzk hw σ F).trans_eq
+      (Finset.expect_const Finset.univ_nonempty _)
+
 /-- **One merge proof on a fresh slice, at one salt**: the honest reply and the simulated
 reply are within `oneProofBound δ H`. -/
-theorem tvDist_innerR_innerSJ_le (hvzk : CausalHVZK VE.MV rel honest pub Sim δ) {w : Wit}
-    (hw : (x, w) ∈ rel) (σ : FiatShamirSalt kS) :
-    (innerR (E := E) (Qs := Qs) B H x (honest w) σ) ≈[M.oneProofBound δ H]
-      (innerSJ B VE pub Sim T H x σ) := by
-  have h1 := tvDist_innerR_innerL_le VE B H x (honest w) σ
-  have h2 := tvDist_innerL_innerD_le VE B H x (honest w) σ
-  have h3 := tvDist_innerD_innerSJ_le B VE honest pub Sim T H x hvzk hw σ
-  have t1 := PMF.tvDist_triangle (innerR (E := E) (Qs := Qs) B H x (honest w) σ)
-    (innerL VE B H x (honest w) σ) (innerSJ B VE pub Sim T H x σ)
-  have t2 := PMF.tvDist_triangle (innerL VE B H x (honest w) σ)
-    (innerD VE B H x (honest w) σ) (innerSJ B VE pub Sim T H x σ)
+theorem tvDist_innerR_innerSG_le (hc : ColsIgnoreNonce E)
+    (hvzk : CausalHVZK MV₀ rel honest pub Sim δ) (hw : (x, w) ∈ rel) (σ : FiatShamirSalt kS) :
+    (innerR (E := E) (Qs := Qs) G B H x (fun r => (honest w r).withGrinding γ) σ)
+      ≈[M.oneProofBound δ H]
+      (innerSG B G VE pub Sim T H x σ) := by
+  have h1 := tvDist_innerR_innerL_le VE G B H x (fun r => (honest w r).withGrinding γ) hc σ
+  have h2 := tvDist_innerL_innerD_le VE G B H x (fun r => (honest w r).withGrinding γ) hc σ
+  have h3 := tvDist_innerD_innerSG_le B G VE honest pub Sim T H x w hvzk hw σ
+  have t1 := PMF.tvDist_triangle
+    (innerR (E := E) (Qs := Qs) G B H x (fun r => (honest w r).withGrinding γ) σ)
+    (innerL VE G B H x (fun r => (honest w r).withGrinding γ) σ)
+    (innerSG B G VE pub Sim T H x σ)
+  have t2 := PMF.tvDist_triangle (innerL VE G B H x (fun r => (honest w r).withGrinding γ) σ)
+    (innerD VE G B H x (fun r => (honest w r).withGrinding γ) σ)
+    (innerSG B G VE pub Sim T H x σ)
   simp only [SPBCS.oneProofBound]
   linarith
 
-variable (B) in
+end SimProofs
+
+section SliceClose
+
+variable [∀ j i, Nonempty ((P j).Challenge i)] {Pub : Type}
+  [∀ j i, Fintype ((M.comp j).MessageWrite i)]
+variable {M} (B : ℕ) (G : Internal.GrindSearch M) {E : (j : ι) → (M.comp j).Encoder}
+  {V : X → FullTr (withGrindingP P γ) t → Bool} {Qs : ∀ x, M.IOPQueries V x}
+  {MV₀ : CausalViews P t} (VE : M.ViewEncoder E Qs (MV₀.withGrinding γ)) {Wit R : Type}
+  [Fintype R] [Nonempty R] (honest : Wit → R → CausalProver P t X) (pub : X → Pub)
+  (Sim : CausalJointSimulator MV₀ Pub) (T : M.Preimages)
+  {rel : Set (X × Wit)} {δ : ℝ≥0}
+
 open Classical in
 /-- **One merge proof is simulated on a fresh slice** at the bound `oneProofBound δ`.
 
-Hypothesis: `hvzk`, honest-verifier zero knowledge of the composite (`CausalHVZK`, CY24
-Definition 23.1.8) at the joint simulator `Sim`. -/
-theorem sliceClose (hvzk : CausalHVZK VE.MV rel honest pub Sim δ) :
-    SliceClose M.saltOfBits (fun x w => (x, w) ∈ rel) (M.niProverZKM B honest E Qs)
-      (M.niJointSimulator VE.toViewRead B pub Sim T) (M.oneProofBound δ) where
+Hypotheses: `hc`, the encoders' columns ignore the nonce (`ColsIgnoreNonce`); `hvzk`,
+honest-verifier zero knowledge of the base composite (`CausalHVZK`, CY24 Definition 23.1.8) at
+the joint simulator `Sim`. -/
+theorem sliceClose (hc : ColsIgnoreNonce E) (hvzk : CausalHVZK MV₀ rel honest pub Sim δ) :
+    SliceClose M.saltOfBits (fun x w => (x, w) ∈ rel)
+      (M.niProverZKM B (fun w r => (honest w r).withGrinding γ) G E Qs)
+      (niGrindSimulator VE.toViewRead B G pub Sim T) (M.oneProofBound δ) where
   close H x w hw := by
-    rw [realSlice_eq_bind B H x honest w, simSlice_joint_eq_bind B VE pub Sim T H x]
+    rw [realSlice_eq_bind G B H x (fun w r => (honest w r).withGrinding γ) w,
+      simSlice_grind_eq_bind B G VE pub Sim T H x]
     refine (PMF.tvDist_uniformOfFintype_bind_le _ _).trans ?_
-    calc 𝔼 σ, PMF.tvDist (innerR (E := E) (Qs := Qs) B H x (honest w) σ)
-          (innerSJ B VE pub Sim T H x σ)
+    calc 𝔼 σ, PMF.tvDist
+          (innerR (E := E) (Qs := Qs) G B H x (fun r => (honest w r).withGrinding γ) σ)
+          (innerSG B G VE pub Sim T H x σ)
         ≤ 𝔼 _σ : FiatShamirSalt kS, M.oneProofBound δ H := Finset.expect_le_expect fun σ _ =>
-          tvDist_innerR_innerSJ_le B VE honest pub Sim T H x hvzk hw σ
+          tvDist_innerR_innerSG_le B G VE honest pub Sim T H x w hc hvzk hw σ
       _ = M.oneProofBound δ H := Finset.expect_const Finset.univ_nonempty _
   nonneg H := by
     have h1 := SPBCS.leafMax_nonneg (kN := kN) (L := L) H
@@ -2366,37 +3417,43 @@ theorem sliceClose (hvzk : CausalHVZK VE.MV rel honest pub Sim δ) :
       simp only [SPBCS.leafMax, digestLaw, hcomp]
     simp only [SPBCS.oneProofBound, this]
 
-end Joint
-
-end Simulator
+end SliceClose
 
 /-! ### Zero knowledge -/
 
 variable {M} in
 open Classical in
-/-- **Everlasting zero knowledge of the spBCS compiler** (QROM). For every spBCS compiler datum `M` with view laws `VE`, every causal honest prover
-`honest` with honest-verifier zero knowledge of the composite (`CausalHVZK`, CY24
-Definition 23.1.8) at the joint simulator `Sim` on public statements `pub x` with error `δ`,
-preimage samplers `T`, every bound `B` on the proof format, and all finite statement and witness
-types read in through `fx` and `fw`: every distinguisher with a request budget of `tq` queries
-(`EverlastingZeroKnowledgePure`; unbounded after its last proof query), against environments
-answering `Q` proof queries, distinguishes the honest prover `niProverZKM`, on uniform coins, from the simulator
-`niJointSimulator` with advantage at most `zkError δ tq Q`, the error of the compiler over the
-term: `4Qt/2^(4kS) + Q(Q - 1)/2^(8kS) + Q · (keyCollision (t.size n) k + overrun + δ +
+/-- **Everlasting zero knowledge of the spBCS compiler** (QROM). For every spBCS compiler datum
+`M` of a composite with grinding at the roles `γ`, with view laws `VE` and honest search `G`, whose
+encoders' columns ignore the nonce (`hc`); every causal honest prover `honest` of the base
+composite with honest-verifier zero knowledge (`CausalHVZK`, CY24 Definition 23.1.8) on its views
+`MV₀` at the joint simulator `Sim` on public statements `pub x` with error `δ`, the compiled views
+the views with grinding; preimage samplers `T`, every bound `B` on the proof
+format, and all finite statement and witness types read in through `fx` and `fw`: every
+distinguisher with a request budget of `tq` queries (`EverlastingZeroKnowledgePure`; unbounded
+after its last proof query), against environments answering `Q` proof queries, distinguishes the
+honest prover `niProverZKM` with grinding, on uniform coins, from the simulator `niGrindSimulator`
+with advantage at most `zkError δ tq Q`, the error of the compiler over the term:
+`4Qt/2^(4kS) + Q(Q - 1)/2^(8kS) + Q · (keyCollisionBound + overrun + δ +
 |Pos| · leafBound k kN L)`. -/
 theorem everlastingZeroKnowledge [∀ j i, Nonempty ((P j).Challenge i)]
     [∀ j i, Fintype ((M.comp j).MessageWrite i)] {E : (j : ι) → (M.comp j).Encoder}
-    {V : X → FullTr P t → Bool} {Qs : ∀ x, M.IOPQueries V x} (VE : M.ViewEncoder E Qs)
-    (B : ℕ) {Wit R : Type} [Fintype R] [Nonempty R] {honest : Wit → R → CausalProver P t X}
-    {Pub : Type} {pub : X → Pub} {Sim : CausalJointSimulator VE.MV Pub} (T : M.Preimages)
+    {V : X → FullTr (withGrindingP P γ) t → Bool} {Qs : ∀ x, M.IOPQueries V x}
+    {MV₀ : CausalViews P t} (VE : M.ViewEncoder E Qs (MV₀.withGrinding γ))
+    (B : ℕ) (G : Internal.GrindSearch M) {Wit R : Type} [Fintype R] [Nonempty R]
+    {honest : Wit → R → CausalProver P t X}
+    {Pub : Type} {pub : X → Pub}
+    {Sim : CausalJointSimulator MV₀ Pub} (T : M.Preimages)
     {rel : Set (X × Wit)} {δ : ℝ≥0} {X' W' : Type} [Fintype X'] [DecidableEq X'] [Fintype W']
-    [DecidableEq W'] (fx : X' → X) (fw : W' → Wit) (hvzk : CausalHVZK VE.MV rel honest pub Sim δ) :
+    [DecidableEq W'] (fx : X' → X) (fw : W' → Wit) (hc : ColsIgnoreNonce E)
+    (hvzk : CausalHVZK MV₀ rel honest pub Sim δ) :
     EverlastingZeroKnowledgePure (fun x w => (fx x, fw w) ∈ rel)
-      ((M.niProverZKM B honest E Qs).comap fx fw) (PMF.uniformOfFintype _)
-      ((M.niJointSimulator VE.toViewRead B pub Sim T).comap fx) (M.zkError δ) := by
+      ((M.niProverZKM B (fun w r => (honest w r).withGrinding γ) G E Qs).comap fx fw)
+      (PMF.uniformOfFintype _)
+      ((niGrindSimulator VE.toViewRead B G pub Sim T).comap fx) (M.zkError δ) := by
   have hzk := everlastingZeroKnowledgePure_of_sliceClose _ _ _ _ _
-    ((saltedLocal B VE honest pub Sim T).comap fx fw)
-    ((sliceClose B VE honest pub Sim T hvzk).comap fx fw)
+    ((saltedLocal B G VE honest pub Sim T).comap fx fw)
+    ((sliceClose B G VE honest pub Sim T hc hvzk).comap fx fw)
   refine EverlastingZeroKnowledgePure.mono hzk fun tq Q => ?_
   unfold SPBCS.zkError
   have hsalt : (Fintype.card (FiatShamirSalt kS) : ℝ) = 2 ^ (8 * kS) := by
@@ -2410,5 +3467,13 @@ theorem everlastingZeroKnowledge [∀ j i, Nonempty ((P j).Challenge i)]
   gcongr
 
 end
+
+/-- **The zero-knowledge error of a grinding**: `zkError` of its compiled model `S.model`. -/
+noncomputable abbrev Grinding.zkError {ι : Type} {n : ι → ℕ} {P : (j : ι) → ProtocolSpec (n j)}
+    [∀ j i, Fintype ((P j).Challenge i)] [∀ j i, DecidableEq ((P j).Challenge i)]
+    [∀ j i, Nonempty ((P j).Challenge i)]
+    {t : SPTerm ι} {Mg : Merges t} {X : Type} {M : SPBCS Mg P X k kN kS L e} {ρ : GrindRoles n}
+    (S : M.Grinding ρ) (δ : ℝ≥0) (tq Q : ℕ) : ℝ :=
+  S.model.zkError δ tq Q
 
 end GordieHowe.SPBCS

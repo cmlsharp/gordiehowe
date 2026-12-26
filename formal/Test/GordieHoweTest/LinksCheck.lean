@@ -8,8 +8,9 @@ import GordieHoweCerts.Generated.MDL.ECDSA.V2Params.FieldTable
 /-!
 # Tests of the link check on the ECDSA mDL
 
-The V2 mDL's exported program has one link in the exponent (predicate `1589`, `link.equal`,
-between `H = GF(2^128)` and `A = F_p256`). The link check (`RealizedProgram.linksB`, at the field
+The V2 mDL's exported program has one link in the exponent (`link.equal`, between
+`H = GF(2^128)` and `A = F_p256`). Its predicate, values and domains are read from the program's
+link sites (`RealizedProgram.linkSites`). The link check (`RealizedProgram.linksB`, at the field
 table's keys) accepts it, and refuses one-field edits: the quotient bits off by one, `exact`
 flipped, an order certificate whose factors do not multiply to `2^128 - 1`, a generator of order a
 proper divisor of `2^128 - 1` (`x^3`, of order `(2^128 - 1) / 3`), a predicate reading the mask
@@ -31,8 +32,17 @@ abbrev ir : RealizedProgram := Program.program
 /-- The field table's keys. -/
 abbrev key : ℕ → FieldKey := fieldTable.interp.key
 
+/-- The program's link site: predicate, cross predicate and link realization. -/
+abbrev site : ℕ × CrossPred × LinkRealization := ir.linkSites.head!
+
 /-- The link's predicate. -/
-abbrev linkPred : ℕ := 1589
+abbrev linkPred : ℕ := site.1
+
+/-- The link's cross predicate. -/
+abbrev cross : CrossPred := site.2.1
+
+/-- The link's realization. -/
+abbrev link : LinkRealization := site.2.2
 
 /-- The program with the link's realization edited by `f`. -/
 def tamperL (f : LinkRealization → LinkRealization) : RealizedProgram :=
@@ -53,7 +63,7 @@ def tamperV (v : ℕ) (f : Value → Value) : RealizedProgram :=
 def withPreds (qs : List Predicate) : RealizedProgram :=
   { ir with predicates := ir.predicates ++ qs }
 
-/-- The exported program has one link, at predicate `1589`. -/
+/-- The exported program has one link, at `linkPred`. -/
 example : ir.linkSites.map (·.1) = [linkPred] := by decide +kernel
 
 /-- **The exported link passes.** -/
@@ -72,13 +82,13 @@ example : (tamperL fun L =>
     { L with orderCert := { L.orderCert with factors := L.orderCert.factors.dropLast } }).linksB
     key = false := by decide +kernel
 
-/-- The generator `x^3` (code `8`), of order `(2^128 - 1) / 3`: refused. -/
+/-- The generator `x^3` (field code `8`), of order `(2^128 - 1) / 3`: refused. -/
 example : (tamperL fun L => { L with generator := 8 }).linksB key = false := by decide +kernel
 
-/-- A predicate of `A` reading the mask `R` (value `497`). -/
+/-- A predicate of `A` (the link's `y` domain) reading the mask `R` (`link.mask`). -/
 def readsMask : Predicate where
   name := "reads.mask"
-  body := PredBody.equal 1 (Expr.leaf 497) (Expr.leaf 497) (Target.gkr 1)
+  body := PredBody.equal cross.dy (Expr.leaf link.mask) (Expr.leaf link.mask) (Target.gkr cross.dy)
   reads := []
   degree := []
   role := PredRole.source
@@ -87,10 +97,12 @@ def readsMask : Predicate where
 example : (withPreds [readsMask]).linksB key = false := by decide +kernel
 
 /-- The mask's bits `R_H` of type Field: refused. -/
-example : (tamperV 498 fun v => { v with type := .field }).linksB key = false := by decide +kernel
+example : (tamperV link.maskBits fun v => { v with type := .field }).linksB key = false := by
+  decide +kernel
 
-/-- The one-time pad `O` with one coordinate fewer: refused. -/
-example : (tamperV 499 fun v => { v with shape := [19] }).linksB key = false := by decide +kernel
+/-- The one-time pad `O` (`link.otp`) with one coordinate fewer: refused. -/
+example : (tamperV link.otp fun v => { v with shape := v.shape.map (· - 1) }).linksB key =
+    false := by decide +kernel
 
 /-- A second link: refused. -/
 example : (withPreds [ir.predicate linkPred]).linksB key = false := by decide +kernel
@@ -102,12 +114,12 @@ def xa : List ℕ :=
   | _ => []
 
 /-- `X_A` given the mask's packing-tree node (a cell): refused. -/
-example : (tamperV (xa.headD 0) fun v => { v with node := (ir.value 497).node }).linksB key =
+example : (tamperV (xa.headD 0) fun v => { v with node := (ir.value link.mask).node }).linksB key =
     false := by decide +kernel
 
-/-- `A`'s field of degree `2` (the shape is `exact = false` with `d = 2`, not `Link.shapeOf`'s):
-refused. -/
-example : ({ ir with fields := ir.fields.modify (ir.domainField 1) fun f =>
+/-- `A`'s field (the link's `y` domain) of degree `2` (the shape is `exact = false` with `d = 2`,
+not `Link.shapeOf`'s): refused. -/
+example : ({ ir with fields := ir.fields.modify (ir.domainField cross.dy) fun f =>
     { f with degree := 2 } }).linksB key = false := by decide +kernel
 
 end GordieHoweTest.LinksCheck

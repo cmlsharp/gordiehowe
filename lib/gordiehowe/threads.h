@@ -12,6 +12,7 @@
 #ifndef PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_THREADS_H_
 #define PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_THREADS_H_
 
+#include <algorithm>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -59,6 +60,83 @@ inline size_t available_cores() {
 #endif
   const unsigned n = std::thread::hardware_concurrency();
   return n > 0 ? n : 1;
+}
+
+// The L3 cache id of each CPU under ROOT (sysfs's /sys/devices/system/cpu),
+// by CPU number: cpuN/cache/index3/id, -1 where it is missing or not a
+// number, the vector ending at the last CPU with an id. One CPU's
+// cache/index3/shared_cpu_list names the CPUs that share its L3, which take
+// its id unread: a machine of 256 CPUs and 32 L3s takes 64 reads, not 256
+// (each costs tens of microseconds). A list that is missing, does not parse
+// or leaves out its own CPU is ignored, and the CPUs it would have named are
+// read one by one. The CPUs scanned are those of ROOT/possible, all of
+// 0 .. CPU_SETSIZE - 1 when that file is missing or does not parse.
+inline std::vector<int> read_l3_ids(const std::string &root) {
+  std::vector<int> out;
+#if defined(__linux__)
+  char buf[4096];
+  auto read = [&](const std::string &path) {
+    FILE *f = std::fopen(path.c_str(), "r");
+    if (f == nullptr) return false;
+    const size_t got = std::fread(buf, 1, sizeof(buf) - 1, f);
+    std::fclose(f);
+    buf[got] = 0;
+    return got > 0;
+  };
+  // The CPUs of a list such as "0-7,128-135\n", or none when it does not
+  // parse.
+  auto cpus = [](const char *s, std::vector<int> &list) {
+    list.clear();
+    for (;;) {
+      char *end = nullptr;
+      const long a = std::strtol(s, &end, 10);
+      if (end == s || a < 0) return false;
+      long b = a;
+      s = end;
+      if (*s == '-') {
+        b = std::strtol(s + 1, &end, 10);
+        if (end == s + 1 || b < a) return false;
+        s = end;
+      }
+      for (long c = a; c <= b && c < CPU_SETSIZE; ++c) list.push_back(int(c));
+      if (*s == ',') {
+        ++s;
+        continue;
+      }
+      while (*s == '\n' || *s == ' ') ++s;
+      return *s == 0;
+    }
+  };
+  std::vector<int> list;
+  int last = CPU_SETSIZE - 1;
+  if (read(root + "/possible") && cpus(buf, list) && !list.empty())
+    last = *std::max_element(list.begin(), list.end());
+  std::vector<int> ids(size_t(last) + 1, -1);
+  std::vector<bool> done(ids.size(), false);
+  for (int c = 0; c <= last; ++c) {
+    if (done[size_t(c)]) continue;
+    const std::string dir = root + "/cpu" + std::to_string(c) + "/cache/index3/";
+    if (!read(dir + "id")) continue;
+    char *end = nullptr;
+    const long id = std::strtol(buf, &end, 10);
+    if (end == buf || id < 0 || id > INT32_MAX) continue;
+    ids[size_t(c)] = int(id);
+    done[size_t(c)] = true;
+    if (!read(dir + "shared_cpu_list") || !cpus(buf, list) ||
+        std::find(list.begin(), list.end(), c) == list.end())
+      continue;
+    for (int d : list)
+      if (d <= last && !done[size_t(d)]) {
+        ids[size_t(d)] = int(id);
+        done[size_t(d)] = true;
+      }
+  }
+  size_t n = ids.size();
+  while (n > 0 && ids[n - 1] < 0) --n;
+  ids.resize(n);
+  out = std::move(ids);
+#endif
+  return out;
 }
 
 // A fork-join pool of worker threads that spin while idle. A proof or
@@ -240,26 +318,9 @@ class TaskPool : public parallel::Runner {
   }
 
   // The L3 cache of each CPU, by CPU number (-1 where unknown), read once
-  // per process from sysfs.
+  // per process from sysfs (read_l3_ids).
   static const std::vector<int> &l3_ids() {
-    static const std::vector<int> ids = [] {
-      std::vector<int> out;
-#if defined(__linux__)
-      for (int c = 0; c < CPU_SETSIZE; ++c) {
-        char path[96];
-        std::snprintf(path, sizeof(path),
-                      "/sys/devices/system/cpu/cpu%d/cache/index3/id", c);
-        FILE *f = std::fopen(path, "r");
-        if (f == nullptr) continue;
-        int id = -1;
-        if (std::fscanf(f, "%d", &id) != 1) id = -1;
-        std::fclose(f);
-        if (out.size() <= size_t(c)) out.resize(size_t(c) + 1, -1);
-        out[size_t(c)] = id;
-      }
-#endif
-      return out;
-    }();
+    static const std::vector<int> ids = read_l3_ids("/sys/devices/system/cpu");
     return ids;
   }
   // Whether the calling thread's cores span two L3 caches or more, every

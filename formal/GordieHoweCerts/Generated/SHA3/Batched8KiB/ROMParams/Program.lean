@@ -5,7 +5,7 @@ module
 
 public import GordieHowe.Language.RealizedProgram.Encoding
 
-gh_format 7
+gh_format 8
 
 @[expose] public section
 
@@ -13988,7 +13988,6 @@ def predicatesChunk0 : List Predicate :=
     realizationCircuits := [],
     convs := [],
     rangeMessages := [],
-    redraws := [],
     sealing := .unsealed }
 
 end GordieHowe.Generated.SHA3.Batched8KiB.ROMParams.Program

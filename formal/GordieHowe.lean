@@ -611,7 +611,6 @@ public import GordieHowe.Language.Library.Select.CutoffBits
 public import GordieHowe.Applications.Keccak.Frontend.Sponge
 public import GordieHowe.Language.Library.Table
 public import GordieHowe.Language.Library.TableSelect
-public import GordieHowe.Language.Library.TableSelectDoubled
 public import GordieHowe.Language.Realizations.Bits
 public import GordieHowe.Language.Realizations.Circuit.Emit
 public import GordieHowe.Language.Realizations.Circuit.Load
@@ -629,7 +628,6 @@ public import GordieHowe.Language.Realizations.Circuit.RelSound
 public import GordieHowe.Language.Realizations.Circuit.RelTable
 public import GordieHowe.Language.Realizations.CircuitInput
 public import GordieHowe.Language.Realizations.CommittedLookup
-public import GordieHowe.Language.Realizations.CommittedLookupDoubled
 public import GordieHowe.Language.Realizations.CommittedLookupPair
 public import GordieHowe.Language.Realizations.Derivation
 public import GordieHowe.Language.Realizations.Derivation.Circuit
@@ -671,7 +669,6 @@ public import GordieHowe.Language.Realizations.RealizeMacPaper
 public import GordieHowe.Language.Realizations.RealizeMod
 public import GordieHowe.Language.Realizations.Realized
 public import GordieHowe.Language.Realizations.Link
-public import GordieHowe.Language.Realizations.Redraws
 public import GordieHowe.Language.Realizations.SharedNorm
 public import GordieHowe.Language.RealizedProgram
 public import GordieHowe.Language.RealizedProgram.Affine
@@ -731,6 +728,14 @@ public import GordieHowe.Model.IOP.DropMessage
 public import GordieHowe.Model.IOP.ExtractorMap
 public import GordieHowe.Model.IOP.FiatShamirLaw
 public import GordieHowe.Model.IOP.FuseChallenges
+public import GordieHowe.Model.IOP.Grind
+public import GordieHowe.Model.IOP.WithGrinding
+public import GordieHowe.Model.IOP.CausalGrind
+public import GordieHowe.Model.IOP.GrindSearch
+public import GordieHowe.Model.NARG.OracleSearch
+public import GordieHowe.Model.IOP.CausalGrindError
+public import GordieHowe.Model.IOP.GrindPoints
+public import GordieHowe.Model.IOP.SPIOPGrind
 public import GordieHowe.Model.IOP.HVZK
 public import GordieHowe.Model.IOP.MsgEquiv
 public import GordieHowe.Model.IOP.MsgMap
@@ -1173,7 +1178,6 @@ public import GordieHowe.ProofSystem.Program.CertifiedProgram
 public import GordieHowe.ProofSystem.Program.Comap
 public import GordieHowe.ProofSystem.Program.Definition
 public import GordieHowe.ProofSystem.Program.Domain
-public import GordieHowe.ProofSystem.Program.DoubledCharge
 public import GordieHowe.ProofSystem.Program.Errors
 public import GordieHowe.ProofSystem.Program.FieldClaimSupport
 public import GordieHowe.ProofSystem.Program.CommitFree
@@ -1268,6 +1272,8 @@ public import GordieHowe.ProofSystem.Zerocheck.UnivariateSkip
 public import GordieHowe.ProofSystem.Zerocheck.ZeroOneTwoNodes
 public import GordieHowe.ProofSystem.Zerocheck.ZeroExtend
 public import GordieHowe.SPBCS.Basic
+public import GordieHowe.SPBCS.Attempts
+public import GordieHowe.SPBCS.KeyCollision
 public import GordieHowe.SPBCS.Bytes
 public import GordieHowe.SPBCS.Complete
 public import GordieHowe.SPBCS.CompleteAdaptive
@@ -1319,6 +1325,10 @@ public import GordieHowe.SPBCS.Sampler.AvoidTight
 public import GordieHowe.SPBCS.Sampler.Basic
 public import GordieHowe.SPBCS.Sampler.ChallengeReader
 public import GordieHowe.SPBCS.Sampler.ComponentReaders
+public import GordieHowe.SPBCS.Sampler.GrindReader
+public import GordieHowe.SPBCS.Sampler.GrindPreimage
+public import GordieHowe.SPBCS.GrindSampler
+public import GordieHowe.SPBCS.GrindFixedPoint
 public import GordieHowe.SPBCS.Sealed
 public import GordieHowe.SPBCS.SealedComplete
 public import GordieHowe.SPBCS.SealedIso

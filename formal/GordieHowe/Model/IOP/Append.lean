@@ -323,6 +323,23 @@ theorem sum_appendError :
     Fintype.sum_sum_type]
   rfl
 
+/-- **The weighted errors of an appended protocol** sum to both protocols' weighted sums, each
+read at the appended challenge. -/
+theorem sum_appendError_mul (w : (P₁ ++ P₂).ChallengeIdx → ℝ≥0) :
+    ∑ i, appendError ε₁ ε₂ i * w i =
+      ∑ j, ε₁ j * w (ChallengeIdx.inl j) + ∑ j, ε₂ j * w (ChallengeIdx.inr j) := by
+  rw [Fintype.sum_equiv challengeIdxEquiv _
+    (Sum.elim (fun j => ε₁ j * w (ChallengeIdx.inl j)) fun j => ε₂ j * w (ChallengeIdx.inr j))
+    fun i => ?_, Fintype.sum_sum_type]
+  · rfl
+  rcases h : challengeIdxEquiv i with j | j
+  · obtain rfl : i = ChallengeIdx.inl j :=
+      challengeIdxEquiv.injective (h.trans (challengeIdxEquiv_inl j).symm)
+    rw [appendError_inl, Sum.elim_inl]
+  · obtain rfl : i = ChallengeIdx.inr j :=
+      challengeIdxEquiv.injective (h.trans (challengeIdxEquiv_inr j).symm)
+    rw [appendError_inr, Sum.elim_inr]
+
 variable {ε₁ ε₂} in
 /-- A bound on both protocols' errors bounds every error of the appended protocol. -/
 theorem appendError_le {δ : ℝ≥0} (h₁ : ∀ j, ε₁ j ≤ δ) (h₂ : ∀ j, ε₂ j ≤ δ)
@@ -330,6 +347,30 @@ theorem appendError_le {δ : ℝ≥0} (h₁ : ∀ j, ε₁ j ≤ δ) (h₂ : ∀
   unfold appendError
   rcases challengeIdxEquiv i with j | j
   exacts [h₁ j, h₂ j]
+
+variable {ε₁ ε₂} in
+/-- **A bound on the weighted errors of an appended protocol** (weights `w ≤ 1`): the first
+protocol's errors and the second's weighted errors within `δ`. -/
+theorem appendError_mul_le {w : (P₁ ++ P₂).ChallengeIdx → ℝ≥0} (hw : ∀ i, w i ≤ 1) {δ : ℝ≥0}
+    (h₁ : ∀ j, ε₁ j ≤ δ) (h₂ : ∀ j, ε₂ j * w (ChallengeIdx.inr j) ≤ δ)
+    (i : (P₁ ++ P₂).ChallengeIdx) : appendError ε₁ ε₂ i * w i ≤ δ := by
+  rcases h : challengeIdxEquiv i with j | j
+  · obtain rfl : i = ChallengeIdx.inl j :=
+      challengeIdxEquiv.injective (h.trans (challengeIdxEquiv_inl j).symm)
+    rw [appendError_inl]
+    exact (mul_le_of_le_one_right zero_le (hw _)).trans (h₁ j)
+  · obtain rfl : i = ChallengeIdx.inr j :=
+      challengeIdxEquiv.injective (h.trans (challengeIdxEquiv_inr j).symm)
+    rw [appendError_inr]
+    exact h₂ j
+
+variable {ε₁ ε₂} in
+/-- **The weighted errors of an appended protocol sum to at most** the first protocol's errors and
+the second's weighted errors (weights `w ≤ 1`, `sum_appendError_mul`). -/
+theorem sum_appendError_mul_le {w : (P₁ ++ P₂).ChallengeIdx → ℝ≥0} (hw : ∀ i, w i ≤ 1) :
+    ∑ i, appendError ε₁ ε₂ i * w i ≤ ∑ j, ε₁ j + ∑ j, ε₂ j * w (ChallengeIdx.inr j) := by
+  rw [sum_appendError_mul]
+  exact add_le_add (Finset.sum_le_sum fun j _ => mul_le_of_le_one_right zero_le (hw _)) le_rfl
 
 variable {ε₁ ε₂} in
 /-- A property of both protocols' errors holds at every error of the appended protocol. -/
@@ -425,6 +466,68 @@ theorem appendState_flip_natAdd (j : Fin n₂)
     appendState_iff_of_eq_add (k₂ := j.succ) (by simp [Nat.add_assoc]),
     Transcript.snd_concat_natAdd,
     Transcript.fst_concat_of_le tr msg (Fin.last n₁) (by simp)]
+
+section AfterProver
+
+variable {n : ℕ} (P : ProtocolSpec n)
+
+/-- **Round `i` follows a prover round.** -/
+def AfterProver (i : Fin n) : Prop :=
+  ∃ h : 0 < i.1, P.dir ⟨i.1 - 1, by omega⟩ = .P_to_V
+
+instance (i : Fin n) : Decidable (P.AfterProver i) :=
+  if h : 0 < i.1 then decidable_of_iff (P.dir ⟨i.1 - 1, by omega⟩ = .P_to_V)
+    ⟨fun e => ⟨h, e⟩, fun ⟨_, e⟩ => e⟩ else isFalse fun ⟨h', _⟩ => h h'
+
+/-- **The protocol ends with a prover round.** -/
+def EndsProver : Prop := ∃ h : 0 < n, P.dir ⟨n - 1, by omega⟩ = .P_to_V
+
+/-- **A round after a prover round of the second protocol** follows a prover round of the
+appended protocol. -/
+theorem AfterProver.natAdd {i : Fin n₂} (h : P₂.AfterProver i) :
+    (P₁ ++ P₂).AfterProver (Fin.natAdd n₁ i) := by
+  obtain ⟨hpos, hd⟩ := h
+  refine ⟨by simp only [Fin.val_natAdd]; omega, ?_⟩
+  have he : (⟨(Fin.natAdd n₁ i : ℕ) - 1, by simp only [Fin.val_natAdd]; omega⟩ : Fin (n₁ + n₂)) =
+      Fin.natAdd n₁ ⟨i.1 - 1, by omega⟩ := Fin.ext (by simp only [Fin.val_natAdd]; omega)
+  rw [he, append_dir_natAdd]
+  exact hd
+
+/-- **A challenge of the second protocol after a prover round** follows one in the appended
+protocol, at its index there (`ChallengeIdx.inr`). -/
+theorem AfterProver.inr {j : P₂.ChallengeIdx} (h : P₂.AfterProver j.1) :
+    (P₁ ++ P₂).AfterProver (ChallengeIdx.inr (P₁ := P₁) j).1 :=
+  AfterProver.natAdd h
+
+/-- **The first round of the second protocol** follows a prover round of the appended protocol
+when the first protocol ends with one. -/
+theorem AfterProver.natAdd_zero (h : P₁.EndsProver) {i : Fin n₂} (hi : i.1 = 0) :
+    (P₁ ++ P₂).AfterProver (Fin.natAdd n₁ i) := by
+  obtain ⟨hpos, hd⟩ := h
+  refine ⟨by simp only [Fin.val_natAdd]; omega, ?_⟩
+  have he : (⟨(Fin.natAdd n₁ i : ℕ) - 1, by simp only [Fin.val_natAdd]; omega⟩ : Fin (n₁ + n₂)) =
+      Fin.castAdd n₂ ⟨n₁ - 1, by omega⟩ := Fin.ext (by simp only [Fin.val_natAdd, Fin.val_castAdd]; omega)
+  rw [he, append_dir_castAdd]
+  exact hd
+
+/-- **An appended protocol ends with a prover round** when the second protocol does. -/
+theorem EndsProver.append (h : P₂.EndsProver) : (P₁ ++ P₂).EndsProver := by
+  obtain ⟨hpos, hd⟩ := h
+  refine ⟨by omega, ?_⟩
+  have he : (⟨n₁ + n₂ - 1, by omega⟩ : Fin (n₁ + n₂)) = Fin.natAdd n₁ ⟨n₂ - 1, by omega⟩ :=
+    Fin.ext (by simp only [Fin.val_natAdd]; omega)
+  rw [he, append_dir_natAdd]
+  exact hd
+
+/-- **An appended protocol ends with a prover round** when the first does and the second has no
+round. -/
+theorem EndsProver.append_of_zero (h : P₁.EndsProver) (hn : n₂ = 0) : (P₁ ++ P₂).EndsProver := by
+  subst hn
+  obtain ⟨hpos, hd⟩ := h
+  exact ⟨hpos, (append_dir_castAdd (P₂ := P₂) ⟨n₁ - 1, by omega⟩).trans hd⟩
+
+
+end AfterProver
 
 end ProtocolSpec
 

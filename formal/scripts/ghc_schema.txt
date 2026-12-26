@@ -317,7 +317,7 @@ structure GordieHowe.RealizedProgram.Origin (params 0)
   gadget : Nat
   slot : Nat
 inductive GordieHowe.RealizedProgram.RealCircuit (params 0)
-  | logup Nat Nat (Option Nat)
+  | logup Nat Nat
   | macH Nat
   | named String
   | unmodeled Nat

@@ -68,7 +68,7 @@ struct RuntimeFileError : std::runtime_error {
 namespace compiler {
 
 // The runtime file's format; bumped when a section's layout changes.
-inline constexpr uint64_t kRuntimeFormat = 1;
+inline constexpr uint64_t kRuntimeFormat = 2;
 inline constexpr const char kRuntimeKind[] = "gordiehowe.runtime";
 
 // Which party reads a section.

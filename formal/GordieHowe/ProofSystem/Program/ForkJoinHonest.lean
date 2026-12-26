@@ -90,7 +90,7 @@ abbrev Honest.wit (y : I) (π : Hc.app.Pads) (d : Fin C.m) : Hc.In d := Hc.app.w
 
 /-- **The honest prefix**: the commitment to the domains' honest inputs, the domains' honest
 commit rounds in order, then the application phase's honest prover. -/
-def Honest.prefixFamily (y : I) (c : Hc.Coins) (x : Stmt) : CausalTranscript (C.P .pre) :=
+def Honest.prefixFamily (y : I) (c : Hc.Coins) (x : Stmt) : CausalTranscript (C.base .pre) :=
   (CausalTranscript.oneMessage (fun d => (Hc.circuit d).commit (Hc.wit y c.pads d) (c.circuits d) :
       C.Com)).append fun _ =>
     (CausalTranscript.appendN C.m fun d =>
@@ -98,12 +98,12 @@ def Honest.prefixFamily (y : I) (c : Hc.Coins) (x : Stmt) : CausalTranscript (C.
         Hc.app.prover x y c.pads
 
 /-- The honest prefix prover. -/
-def Honest.prefixProver (y : I) (c : Hc.Coins) : Prover (C.P .pre) Stmt :=
+def Honest.prefixProver (y : I) (c : Hc.Coins) : Prover (C.base .pre) Stmt :=
   CausalTranscript.realize (Hc.prefixFamily y c)
 
 /-- **The honest branch `b` of domain `d`** on the domain's statement after the prefix. -/
 def Honest.branchProver (d : Fin C.m) (b : Fin (C.circuit d).nb) (y : I)
-    (c : Hc.Coins) : Prover (C.P (.br d b)) C.PostStmt :=
+    (c : Hc.Coins) : Prover (C.base (.br d b)) C.PostStmt :=
   CausalTranscript.realize (P := (C.circuit d).branch b) fun z =>
     (Hc.circuit d).branch b (C.domainStmt d z).pub (Hc.wit y c.pads d) (c.circuits d)
       (C.domainStmt d z).rounds
@@ -111,33 +111,39 @@ def Honest.branchProver (d : Fin C.m) (b : Fin (C.circuit d).nb) (y : I)
 /-- **The honest join part of domain `d`** on the domain's statement and its branches'
 transcripts. -/
 def Honest.joinProver (d : Fin C.m) (y : I) (c : Hc.Coins) :
-    Prover (C.P (.jn d)) (SeqStmt C.PostStmt C.P (C.branchTerm d)) :=
+    Prover (C.base (.jn d)) (SeqStmt C.PostStmt C.base (C.branchTerm d)) :=
   CausalTranscript.realize (P := (C.circuit d).join) fun z =>
     (Hc.circuit d).join (C.domainStmt d z.1).pub (Hc.wit y c.pads d) (c.circuits d)
       (C.domainStmt d z.1).rounds (C.branchTrs d z.2)
 
 /-- **The honest causal prover** (module docstring). -/
-def honest (y : I) (c : Hc.Coins) : CausalProver C.P C.term Stmt :=
-  (CausalProver.ofLeaf (P := C.P) (j := .pre) (Hc.prefixProver y c)).seq
+def honest (y : I) (c : Hc.Coins) : CausalProver C.base C.term Stmt :=
+  (CausalProver.ofLeaf (P := C.base) (j := .pre) (Hc.prefixProver y c)).seq
     (CausalProver.nodeN .par C.m fun d =>
       (CausalProver.nodeN .par (C.circuit d).nb fun b =>
-        CausalProver.ofLeaf (P := C.P) (j := .br d b) (Hc.branchProver d b y c)).seq
-      (CausalProver.ofLeaf (P := C.P) (j := .jn d) (Hc.joinProver d y c)))
+        CausalProver.ofLeaf (P := C.base) (j := .br d b) (Hc.branchProver d b y c)).seq
+      (CausalProver.ofLeaf (P := C.base) (j := .jn d) (Hc.joinProver d y c)))
+
+/-- **The honest causal prover with grinding**: `honest`, each ground point's nonce found by the
+prover's search (`CausalProver.withGrinding`; the C++ grinds before the point,
+`lib/random/transcript.h:157-184`). -/
+def honestSearch (y : I) (c : Hc.Coins) : CausalProver C.P C.term Stmt :=
+  (honest Hc y c).withGrinding C.grind
 
 /-! ### The run -/
 
 variable (C) in
 /-- The prefix's part of the composite challenges. -/
-def preCh (ch : Chs C.P C.term) : (C.P .pre).Challenges := Chs.equivLeaf ch.left
+def preCh (ch : Chs C.base C.term) : (C.base .pre).Challenges := Chs.equivLeaf ch.left
 
 variable (C) in
 /-- **Branch `b` of domain `d`'s challenges** among the composite challenges. -/
-def branchCh (d : Fin C.m) (b : Fin (C.circuit d).nb) (ch : Chs C.P C.term) :
+def branchCh (d : Fin C.m) (b : Fin (C.circuit d).nb) (ch : Chs C.base C.term) :
     ((C.circuit d).branch b).Challenges :=
   ((((Chs.right ch).partN .par C.m d).left).partN .par (C.circuit d).nb b).at
     (.here (IOP.Shape.Idx.br (S := C.shape) d b))
 
-variable (y : I) (c : Hc.Coins) (x : Stmt) (ch : Chs C.P C.term)
+variable (y : I) (c : Hc.Coins) (x : Stmt) (ch : Chs C.base C.term)
 
 /-- **The honest run at the prefix** is the honest prefix family at the prefix's challenges. -/
 theorem run_honest_pre :
@@ -148,8 +154,8 @@ theorem run_honest_pre :
 theorem run_honest_domain (d : Fin C.m) :
     ((honest Hc y c).run x ch).right.partN .par C.m d =
       ((CausalProver.nodeN .par (C.circuit d).nb fun b =>
-        CausalProver.ofLeaf (P := C.P) (j := .br d b) (Hc.branchProver d b y c)).seq
-        (CausalProver.ofLeaf (P := C.P) (j := .jn d) (Hc.joinProver d y c))).run
+        CausalProver.ofLeaf (P := C.base) (j := .br d b) (Hc.branchProver d b y c)).seq
+        (CausalProver.ofLeaf (P := C.base) (j := .jn d) (Hc.joinProver d y c))).run
           (x, ((honest Hc y c).run x ch).left) ((Chs.right ch).partN .par C.m d) :=
   CausalProver.run_nodeN_partN .par C.m _ _ _ d
 
@@ -164,7 +170,7 @@ theorem run_honest_branch (d : Fin C.m) (b : Fin (C.circuit d).nb) :
           (C.branchCh d b ch) := by
   rw [run_honest_domain]
   change ((CausalProver.nodeN .par (C.circuit d).nb fun b =>
-      CausalProver.ofLeaf (P := C.P) (j := .br d b) (Hc.branchProver d b y c)).run _
+      CausalProver.ofLeaf (P := C.base) (j := .br d b) (Hc.branchProver d b y c)).run _
         (((Chs.right ch).partN .par C.m d).left)).partN .par (C.circuit d).nb b _ = _
   rw [CausalProver.run_nodeN_partN]
   exact (CausalProver.run_ofLeaf _ _ _).trans (CausalTranscript.run_realize
@@ -182,20 +188,20 @@ theorem run_honest_join (d : Fin C.m) :
         (C.branchTrs d (((honest Hc y c).run x ch).right.partN .par C.m d).left)).transcript
           (C.joinCh d ch) := by
   rw [run_honest_domain]
-  change (CausalProver.ofLeaf (P := C.P) (j := .jn d) (Hc.joinProver d y c)).run _
+  change (CausalProver.ofLeaf (P := C.base) (j := .jn d) (Hc.joinProver d y c)).run _
     (((Chs.right ch).partN .par C.m d).right) (.here _) = _
   exact (CausalProver.run_ofLeaf _ _ _).trans (CausalTranscript.run_realize
-    (P := (C.circuit d).join) (fun z : SeqStmt C.PostStmt C.P (C.branchTerm d) =>
+    (P := (C.circuit d).join) (fun z : SeqStmt C.PostStmt C.base (C.branchTerm d) =>
       (Hc.circuit d).join (C.domainStmt d z.1).pub
       (Hc.wit y c.pads d) (c.circuits d) (C.domainStmt d z.1).rounds (C.branchTrs d z.2)) _ _)
 
 variable (C) in
 /-- The commit rounds' part of the composite challenges. -/
-def commitCh (ch : Chs C.P C.term) : C.commitRounds.Challenges := (C.preCh ch).right.left
+def commitCh (ch : Chs C.base C.term) : C.commitRounds.Challenges := (C.preCh ch).right.left
 
 variable (C) in
 /-- The application phase's part of the composite challenges. -/
-def appCh (ch : Chs C.P C.term) : C.app.spec.Challenges := (C.preCh ch).right.right
+def appCh (ch : Chs C.base C.term) : C.app.spec.Challenges := (C.preCh ch).right.right
 
 /-- The application phase's honest transcript at the composite challenges. -/
 abbrev Honest.appTr : C.app.spec.Transcript (Fin.last C.app.n) :=
@@ -219,7 +225,7 @@ theorem domainStmt_honest (d : Fin C.m) :
 /-- **The composite verifier accepts the honest run** wherever the application phase's
 challenges avoid its completeness events. -/
 theorem verifier_honest (hy : (x, y) ∈ relI) (hgood : Hc.app.Avoids x y (C.appCh ch)) :
-    C.verifier x ((honest Hc y c).run x ch) = true := by
+    C.baseVerifier x ((honest Hc y c).run x ch) = true := by
   have hok := Hc.app.ok_honest x y hy c.pads _ hgood
   have hdom := fun d => Hc.app.dom_honest x y hy c.pads _ hgood d
   change (verifierN .par C.m C.domainV (x, ((honest Hc y c).run x ch).left)
@@ -251,7 +257,7 @@ theorem verifier_honest (hy : (x, y) ∈ relI) (hgood : Hc.app.Avoids x y (C.app
 
 /-- The application phase's challenge `j` is the composite challenge of the prefix at round
 `j` of the application phase, read through its type. -/
-theorem appCh_apply (ch : Chs C.P C.term) (j : C.app.spec.ChallengeIdx) :
+theorem appCh_apply (ch : Chs C.base C.term) (j : C.app.spec.ChallengeIdx) :
     C.appCh ch j = cast (append_Challenge_inr (P₁ := C.commitRounds) (P₂ := C.app.spec) j)
       (cast (append_Challenge_inr (P₁ := commitSpec C.Com) (P₂ := C.commitRounds ++ C.app.spec)
         (ChallengeIdx.inr j)) (ch ⟨C.preLeafT, ChallengeIdx.inr (ChallengeIdx.inr j)⟩)) :=
@@ -259,7 +265,7 @@ theorem appCh_apply (ch : Chs C.P C.term) (j : C.app.spec.ChallengeIdx) :
 
 /-- **The composite challenge of round `j` of the application phase** has the phase's type. -/
 def appChEquiv (j : C.app.spec.ChallengeIdx) :
-    (⟨C.preLeafT, ChallengeIdx.inr (ChallengeIdx.inr j)⟩ : ChIdx C.P C.term).Challenge ≃
+    (⟨C.preLeafT, ChallengeIdx.inr (ChallengeIdx.inr j)⟩ : ChIdx C.base C.term).Challenge ≃
       C.app.spec.Challenge j :=
   (Equiv.cast (append_Challenge_inr (P₁ := commitSpec C.Com)
     (P₂ := C.commitRounds ++ C.app.spec) (ChallengeIdx.inr j))).trans
@@ -267,8 +273,8 @@ def appChEquiv (j : C.app.spec.ChallengeIdx) :
 
 /-- **Updating the composite challenge of round `j` of the application phase** updates the
 application phase's challenges at `j`. -/
-theorem appCh_update (ch : Chs C.P C.term) (j : C.app.spec.ChallengeIdx)
-    (v : (⟨C.preLeafT, ChallengeIdx.inr (ChallengeIdx.inr j)⟩ : ChIdx C.P C.term).Challenge) :
+theorem appCh_update (ch : Chs C.base C.term) (j : C.app.spec.ChallengeIdx)
+    (v : (⟨C.preLeafT, ChallengeIdx.inr (ChallengeIdx.inr j)⟩ : ChIdx C.base C.term).Challenge) :
     C.appCh (Function.update ch ⟨C.preLeafT, ChallengeIdx.inr (ChallengeIdx.inr j)⟩ v) =
       Function.update (C.appCh ch) j (C.appChEquiv j v) := by
   funext j'
@@ -286,11 +292,11 @@ variable (C) in
 event on them has the probability it has over the application phase's challenges
 (`QROM.probUniform_restrict`). -/
 theorem prob_appCh (E : C.app.spec.Challenges → Prop) :
-    Pr[ch ← Chs C.P C.term : E (C.appCh ch)] = Pr[a ← C.app.spec.Challenges : E a] := by
+    Pr[ch ← Chs C.base C.term : E (C.appCh ch)] = Pr[a ← C.app.spec.Challenges : E a] := by
   classical
   refine QROM.probUniform_restrict
     (fun j : C.app.spec.ChallengeIdx =>
-      (⟨C.preLeafT, ChallengeIdx.inr (ChallengeIdx.inr j)⟩ : ChIdx C.P C.term))
+      (⟨C.preLeafT, ChallengeIdx.inr (ChallengeIdx.inr j)⟩ : ChIdx C.base C.term))
     (fun j j' e => ?_) (fun j => C.appChEquiv j) E
   obtain ⟨-, hi⟩ := ChIdx.mk.inj e
   exact ChallengeIdx.inr_injective (ChallengeIdx.inr_injective (eq_of_heq hi))
@@ -299,7 +305,7 @@ theorem prob_appCh (E : C.app.spec.Challenges → Prop) :
 application phase's completeness error `e` (`hE`). -/
 theorem prob_not_avoids_of_errorBound {e : Stmt → ℝ≥0} (hE : Hc.app.ErrorBound e) (x : Stmt)
     (y : I) (hy : (x, y) ∈ relI) :
-    Pr[ch ← Chs C.P C.term : ¬ Hc.app.Avoids x y (C.appCh ch)] ≤ e x :=
+    Pr[ch ← Chs C.base C.term : ¬ Hc.app.Avoids x y (C.appCh ch)] ≤ e x :=
   (prob_appCh C _).trans_le (hE x y hy)
 
 /-- **Completeness of a multi-circuit IOP with forked domains at the completeness error `e`**: at
@@ -308,7 +314,7 @@ honest run with probability at most the application phase's completeness error `
 completeness events together have probability at most `e`). -/
 theorem completeness_of_errorBound {e : Stmt → ℝ≥0} (hE : Hc.app.ErrorBound e) (c : Hc.Coins)
     (x : Stmt) (y : I) (hy : (x, y) ∈ relI) :
-    Pr[ch ← Chs C.P C.term : C.verifier x ((honest Hc y c).run x ch) ≠ true] ≤ e x :=
+    Pr[ch ← Chs C.base C.term : C.baseVerifier x ((honest Hc y c).run x ch) ≠ true] ≤ e x :=
   (probUniform_mono fun ch hch hgood => hch (verifier_honest Hc y c x ch hy hgood)).trans
     (prob_not_avoids_of_errorBound Hc hE x y hy)
 
@@ -320,7 +326,7 @@ variable {J Ω : Type} [Fintype Ω] [Nonempty Ω] {relJ : Set (Stmt × J)} {inp 
 probability at most the application phase's completeness error over the coins `e` (`hE`). -/
 theorem prob_not_avoids_coins {e : Stmt → ℝ≥0} (hE : Hc.app.CoinErrorBound relJ inp e) (x : Stmt)
     (y : J) (hy : (x, y) ∈ relJ) :
-    Pr[u ← (Ω × Chs C.P C.term) :
+    Pr[u ← (Ω × Chs C.base C.term) :
       (x, inp y u.1) ∉ relI ∨ ¬ Hc.app.Avoids x (inp y u.1) (C.appCh u.2)] ≤ e x :=
   (probUniform_prod_congr_snd fun ω => prob_appCh C fun a =>
     (x, inp y ω) ∉ relI ∨ ¬ Hc.app.Avoids x (inp y ω) a).trans_le (hE x y hy)
@@ -331,7 +337,7 @@ theorem prob_not_avoids_coins {e : Stmt → ℝ≥0} (hE : Hc.app.CoinErrorBound
 the honest run with probability at most the application phase's completeness error over the coins
 `e` (`hE`), over uniform coins `ω` and challenges. -/
 theorem completeness_coins {e : Stmt → ℝ≥0} (hE : Hc.app.CoinErrorBound relJ inp e) (c : Hc.Coins) :
-    CausalCompleteCoins relJ C.verifier (fun y ω => honest Hc (inp y ω) c) e :=
+    CausalCompleteCoins relJ C.baseVerifier (fun y ω => honest Hc (inp y ω) c) e :=
   fun x y hy => (probUniform_mono fun u hu => by
       by_contra hn
       exact hu (verifier_honest Hc (inp y u.1) c x u.2 (not_not.mp (not_or.mp hn).1)

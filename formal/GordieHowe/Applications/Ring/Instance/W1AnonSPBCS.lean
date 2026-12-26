@@ -43,10 +43,11 @@ variable {k kN kS L e : ℕ} {Y Y₁ : Type} [AddGroup Y] [AddGroup Y₁]
   {ι : Type} {τ : SPTerm ι} {Mg : Merges τ} {nr : ι → ℕ}
   {P : (j : ι) → ProtocolSpec (nr j)} [∀ j i, Fintype ((P j).Challenge i)]
   [∀ j i, DecidableEq ((P j).Challenge i)] [∀ j i, Nonempty ((P j).Challenge i)]
-  {M : SPBCS Mg P (W1ExpStmt prims RMsg N) k kN kS L e} {Λ : SiteLayout Mg}
-  {b : ℕ} [∀ j i, Fintype ((M.comp j).MessageWrite i)] {E : (j : ι) → (M.comp j).Encoder}
-  {Vr : W1ExpStmt prims RMsg N → FullTr P τ → Bool} {Qs : ∀ x, M.IOPQueries Vr x}
-  {hb : M.FormatBounds Qs b b} {R : Type} [Fintype R] [DecidableEq R] [Nonempty R]
+  {γ : GrindRoles nr} {M : SPBCS Mg (withGrindingP P γ) (W1ExpStmt prims RMsg N) k kN kS L e}
+  {Λ : SiteLayout Mg} {b : ℕ} [∀ j i, Fintype ((M.comp j).MessageWrite i)]
+  {E : (j : ι) → (M.comp j).Encoder} {Vr : W1ExpStmt prims RMsg N → FullTr P τ → Bool}
+  {Qs : ∀ x, M.IOPQueries (withGrindingV Vr γ) x} {hb : M.FormatBounds Qs b b}
+  {G : Internal.GrindSearch M} {R : Type} [Fintype R] [DecidableEq R] [Nonempty R]
   {honest : RingSignature.RingWit (w1BaseSigner prims O βmin tol enc Lp bmsg) → R →
     CausalProver P τ (W1ExpStmt prims RMsg N)}
 
@@ -55,7 +56,7 @@ omit [NeZero (bucketCount p)] [∀ j i, Fintype ((M.comp j).MessageWrite i)] [Fi
 /-- **The prover of `w1PS` reads the base components only off the mask and check points**
 (`readsOff_w1ArgPS` at the spBCS argument). -/
 theorem readsOff_w1PS [Fintype Y] [Nonempty Y] [Nonempty (MaskBox p)] (h : W1OracleFacts O MO sp) :
-    (w1PS sp prims O βmin tol enc Lp bmsg M Λ E hb honest).ReadsOff sp
+    (w1PS sp prims O βmin tol enc Lp bmsg M Λ E hb G honest).ReadsOff sp
       (Set.range MO.pt ∪ Set.range O.gPt) :=
   readsOff_w1ArgPS h
 
@@ -63,21 +64,24 @@ omit [NeZero (bucketCount p)] [∀ j i, Fintype ((M.comp j).MessageWrite i)] [De
 /-- **Witness indistinguishability with public outputs of `w1PS` at the oracles with fixed values at
 the base signer's points** (`pubWI_w1ArgPS` at the spBCS argument): for decodings reading only the
 first component (`hO`), encoded spBCS queries that are not points of the base signer's oracles
-(`hQ`), and a composite with honest-verifier zero knowledge at error `δ` for `w1ExpRel` (`hvzk`,
-what the proof reveals read off the view by `VE`), at error `wiError δ`. -/
+(`hQ`), encoders whose columns ignore the nonce (`hc`), and a composite without grinding with
+honest-verifier zero knowledge at error `δ` for `w1ExpRel` on views `MV₀` (`hvzk`; the compiled
+views with grinding of them read by `VE`), at error
+`wiError δ`. -/
 theorem pubWI_w1PS [Fintype Y] [Nonempty Y] [Fintype Y₁] [Nonempty Y₁] (hO : O.ReadsFst sp)
-    (hQ : ∀ q : Query k kN kS L, ¬ O.IsPt (Query.toBits q)) (VE : M.ViewEncoder E Qs)
+    (hQ : ∀ q : Query k kN kS L, ¬ O.IsPt (Query.toBits q)) (hc : ColsIgnoreNonce E)
+    {MV₀ : CausalViews P τ} (VE : M.ViewEncoder E Qs (MV₀.withGrinding γ))
     {adm : KeyRing (PubKey p prims) N → Prop} {Pub : Type} {pub : W1ExpStmt prims RMsg N → Pub}
-    {Sim : CausalJointSimulator VE.toReveal.MV Pub} {δ : ℝ≥0}
-    (hvzk : CausalHVZK VE.toReveal.MV (w1ExpRel prims enc bmsg adm) honest pub Sim δ)
+    {Sim : CausalJointSimulator MV₀ Pub} {δ : ℝ≥0}
+    (hvzk : CausalHVZK MV₀ (w1ExpRel prims enc bmsg adm) honest pub Sim δ)
     (ω₂ : {x // O.IsPt x} → Y) (h₁ : {x // ¬ O.IsPt x} → Y) :
-    PubWI (fun h => (w1PS sp prims O βmin tol enc Lp bmsg M Λ E hb honest).proofLaw
+    PubWI (fun h => (w1PS sp prims O βmin tol enc Lp bmsg M Λ E hb G honest).proofLaw
         (O.split.symm (ω₂, h)))
       RingSignature.RingStmtOf.pub
       (RingSignature.ringRel (w1BaseSigner prims O βmin tol enc Lp bmsg) adm
         (O.split.symm (ω₂, h₁))) (M.wiError δ) :=
   pubWI_w1ArgPS hO (SPBCS.queriesWithin_toArgument _) (by rintro _ ⟨q, rfl⟩; exact hQ q)
-    (SPBCS.witnessIndistinguishable_toArgument VE _ hvzk) (M.wiError_nonneg δ) ω₂ h₁
+    (SPBCS.witnessIndistinguishable_toArgument hc VE _ hvzk) (M.wiError_nonneg δ) ω₂ h₁
 
 end PS
 

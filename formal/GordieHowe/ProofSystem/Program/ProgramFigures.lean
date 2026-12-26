@@ -4,7 +4,7 @@
 module
 
 public import GordieHowe.ProofSystem.Program.ForkFigures
-public import GordieHowe.ProofSystem.Program.DoubledCharge
+public import GordieHowe.ProofSystem.Program.Errors
 public import GordieHoweNative.ProofSystem.Program.Figures
 
 @[expose] public section
@@ -187,6 +187,66 @@ theorem chalLoad_stdReaders_le_std (rd : ∀ f, CReader (I f).K) {cf : ℕ → �
         ((samplerLoad (rd (ir.chalField j)).load (ir.challenge j).sampler).nsmul
           (ir.challenge j).size).bytes) (Finset.mem_univ j)⟩) k j
 
+variable (ir) in
+/-- **The load of phase `k + 1`'s challenge round's reader** (`FigCheck.phaseLoadN`) from its
+challenges' largest load `L`: `L` once per challenge of the phase (`appReaders_allLoads`), and one
+draw of the test bytes (`IOP.grindTestBytes`, `⌈w/8⌉`) per grind of the phase (`phaseGrindList`).
+The C++ grinds the phase's challenge round, the test bytes read before the challenges
+(`lib/random/transcript.h:157-184`, `:400-408`). -/
+def phaseLoad (L : Load) (k : Fin ir.phases) : Load :=
+  (ir.phaseGrindList k).foldl (fun L g => Load.add ⟨1, IOP.grindTestBytes g.bits⟩ L)
+    (L.nsmul (ir.chalList k).length)
+
+/-- **A run of grinds' test draws is at least its start, with each grind's draw added.** -/
+theorem le_foldl_grind (l : List Export.PhaseGrind) (L : Load) :
+    L ≤ l.foldl (fun L g => Load.add ⟨1, IOP.grindTestBytes g.bits⟩ L) L ∧
+      ∀ g ∈ l, Load.add ⟨1, IOP.grindTestBytes g.bits⟩ L ≤
+        l.foldl (fun L g => Load.add ⟨1, IOP.grindTestBytes g.bits⟩ L) L := by
+  have hle : ∀ (x L : Load), L ≤ Load.add x L := fun x L =>
+    ⟨Nat.le_add_left _ _, le_max_right _ _⟩
+  have hmono : ∀ (x : Load) {L L' : Load}, L ≤ L' → Load.add x L ≤ Load.add x L' :=
+    fun x _ _ h => ⟨Nat.add_le_add_left h.draws _, max_le_max le_rfl h.bytes⟩
+  induction l generalizing L with
+  | nil => exact ⟨le_rfl, fun _ h => absurd h List.not_mem_nil⟩
+  | cons g l ih =>
+    obtain ⟨h1, h2⟩ := ih (Load.add ⟨1, IOP.grindTestBytes g.bits⟩ L)
+    refine ⟨(hle _ L).trans h1, fun g' hg' => ?_⟩
+    rcases List.mem_cons.1 hg' with rfl | hg'
+    · exact h1
+    · exact (hmono _ (hle _ L)).trans (h2 g' hg')
+
+/-- **The phase's challenges' load is within the phase's load.** -/
+theorem nsmul_le_phaseLoad (L : Load) (k : Fin ir.phases) :
+    L.nsmul (ir.chalList k).length ≤ ir.phaseLoad L k :=
+  (le_foldl_grind _ _).1
+
+/-- **At a grind of the phase, the phase's challenges' load after one draw of its test bytes is
+within the phase's load.** -/
+theorem add_le_phaseLoad (L : Load) (k : Fin ir.phases) {g : Export.PhaseGrind}
+    (hg : g ∈ ir.phaseGrindList k) :
+    Load.add ⟨1, IOP.grindTestBytes g.bits⟩ (L.nsmul (ir.chalList k).length) ≤
+      ir.phaseLoad L k :=
+  (le_foldl_grind _ _).2 g hg
+
+/-- **A ground phase's challenge round reads its test bytes and then the phase's challenges**:
+the phases' readers' load at the challenge round `2 (p - 1)` of a ground phase `p`, after one draw
+of its test bytes, is within the phase's load (`phaseLoad`, `PhaseLayout.readers`), when the
+ground phases are well formed (`GrindsOk`). -/
+theorem add_appReaders_le_phaseLoad (hg : ir.GrindsOk) (rd : SamplerReaders I ir) (L : Load)
+    (hL : ∀ k (j : ir.ChalAt k), ir.chalLoad rd j.1 ≤ L) {p : Export.PhaseGrind}
+    (hp : p ∈ ir.phaseGrinds) (j : (ir.layout I).spec.ChallengeIdx)
+    (hj : (j.1 : ℕ) = 2 * (p.phase - 1)) :
+    Load.add ⟨1, IOP.grindTestBytes p.bits⟩ ((ir.appReaders rd (fun _ => L) hL) j).load ≤
+      ir.phaseLoad L (roundPhase j.1) := by
+  have h1 := (hg.2 p hp).1
+  have hk : ((roundPhase j.1 : Fin ir.phases) : ℕ) + 1 = p.phase := by
+    simp only [roundPhase]
+    omega
+  have hmem : p ∈ ir.phaseGrindList (roundPhase j.1) :=
+    List.mem_filter.2 ⟨hp, beq_iff_eq.2 hk.symm⟩
+  rw [appReaders, ProofSystem.PhaseLayout.readers, CReader.cast_load]
+  exact add_le_phaseLoad L _ hmem
+
 end ChalLoad
 
 /-! ## The figures of the composite -/
@@ -199,6 +259,10 @@ variable {ir : RealizedProgram} {I : Interp} {P : ProofParams}
 /-- **The rounds of the composite** (`forkRoundsTotal`): the commitment round, two commit rounds
 per domain, two rounds per phase, and every domain's branches and join at the circuits' shapes. -/
 def figRounds : ℕ := forkRoundsTotal R
+
+/-- **The chain inputs of the grinding points** (`ProofSystem.fieldGrindSum` at `256^nb − 1`):
+every ground phase's and every ground column point's nonce candidates past the first. -/
+def figGrindKeys : ℕ := ProofSystem.fieldGrindSum R fun _ nb => 256 ^ nb - 1
 
 /-- **The leaves of the largest tree**: the largest leaf count of the domains' opening tests
 (`OpeningFig.leaves`: Ligero's code length `N`, the evaluation test's `N`). -/
@@ -341,6 +405,8 @@ structure Check (F : ProgramFigures) (Nm : ForkNumbers R) (src : ℕ → ℕ × 
     (Lr : Fin ir.domains.length → ℕ) (mg : ℕ) : Prop where
   /-- The rounds, the seal leaf's included (`SealForm.rounds`). -/
   rounds_eq : F.rounds = figRounds R + ir.sealing.rounds
+  /-- The chain inputs: the rounds and the grinding points' (`figGrindKeys`). -/
+  keys_eq : F.keys = F.rounds + figGrindKeys R
   /-- The leaves. -/
   leaves_eq : F.N = figLeaves R
   /-- The queried leaves. -/
@@ -375,9 +441,9 @@ structure Check (F : ProgramFigures) (Nm : ForkNumbers R) (src : ℕ → ℕ × 
   branchGood : ∀ d : Fin ir.domains.length,
     ChernoffRunOk F.zNum F.zDen F.chernoff (F.k + fsExtraBytes) (4 * (R d).cod.fb)
       ((R d).forms.gkr.weightsWithin (ir.gkrWidth d)) (R d).cod.rd.load
-  /-- The phases' challenges pass on the default stream. -/
+  /-- The phases' challenge rounds pass on the default stream (`phaseLoad`). -/
   phaseGood : ∀ k : Fin ir.phases, ChernoffOk F.zNum F.zDen F.chernoff (F.k + fsExtraBytes)
-    (chal.nsmul (ir.chalList k).length)
+    (ir.phaseLoad chal k)
   /-- Every domain's round charges. -/
   errors : ∀ d : Fin ir.domains.length,
     FieldRoundsOk (R d) (I.specCard (ir.domainField d)) F.errorMax F.errorExp
@@ -393,7 +459,8 @@ variable {F : ProgramFigures} {Nm : ForkNumbers R} {src : ℕ → ℕ × ℕ} {r
 variable (F Nm src rd chal hL Lr mg) in
 /-- `Check` as one conjunction, for its decision. -/
 theorem check_iff : Check F Nm src rd chal hL Lr mg ↔
-    F.rounds = figRounds R + ir.sealing.rounds ∧ F.N = figLeaves R ∧ F.nq = figQueries R ∧
+    F.rounds = figRounds R + ir.sealing.rounds ∧ F.keys = F.rounds + figGrindKeys R ∧
+      F.N = figLeaves R ∧ F.nq = figQueries R ∧
       F.kq = figKq R + ir.sealing.queries ir.domains.length ∧
       F.pos = figPos R ∧ F.kq ≤ 2 ^ 16 ∧
       Export.hashBytes P.hash = some F.k ∧ 0 < F.k ∧ F.k ≤ 2 ^ 10 ∧
@@ -409,15 +476,16 @@ theorem check_iff : Check F Nm src rd chal hL Lr mg ↔
         ChernoffRunOk F.zNum F.zDen F.chernoff (F.k + fsExtraBytes) (4 * (R d).cod.fb)
           ((R d).forms.gkr.weightsWithin (ir.gkrWidth d)) (R d).cod.rd.load) ∧
       (∀ k : Fin ir.phases, ChernoffOk F.zNum F.zDen F.chernoff (F.k + fsExtraBytes)
-        (chal.nsmul (ir.chalList k).length)) ∧
+        (ir.phaseLoad chal k)) ∧
       (∀ d : Fin ir.domains.length,
         FieldRoundsOk (R d) (I.specCard (ir.domainField d)) F.errorMax F.errorExp) ∧
       ir.PhaseErrorsOk I.specCard src F.errorMax F.errorExp ∧
       F.errorMax = figErrorMax R src F.errorExp :=
   ⟨fun h => ⟨h.1, h.2, h.3, h.4, h.5, h.6, h.7, h.8, h.9, h.10, h.11, h.12, h.13, h.14, h.15,
-      h.16, h.17, h.18, h.19⟩,
-    fun ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19⟩ =>
-      ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19⟩⟩
+      h.16, h.17, h.18, h.19, h.20⟩,
+    fun ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19,
+        h20⟩ =>
+      ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20⟩⟩
 
 variable (F Nm src rd chal hL Lr mg) in
 /-- **The decision of a program's figures' check**, the one instance every program's generated
@@ -457,29 +525,26 @@ theorem Check.fieldRoundsLe (h : Check F Nm src rd chal hL Lr mg)
     ir.FieldRoundsLeOf cs (R d) _ rfl ((F.errorMax : ℝ≥0) / 2 ^ F.errorExp) :=
   FieldRoundsLeOf.of_ok cs T (hcard _) (h.errors d) _ rfl
 
-/-- **Every phase's error is within `errorMax / 2^errorExp`**: it is within the phase's figure
-(`phaseError_le_phaseFigure_of_ok`, the redraws well formed) and the figure is within the bound
-(`phaseFigure_le_of`) when every source challenge's error `ε₀ j` is within its source bound
+/-- **Every phase's error over `2^w`, `w` its grind bits, is within `errorMax / 2^errorExp`**
+(`phaseError_le_of`) when every source challenge's error `ε₀ j` is within its source bound
 (`sourceBound`). -/
-theorem Check.phaseError_le (h : Check F Nm src rd chal hL Lr mg) (hR : ir.RedrawsOk)
+theorem Check.phaseError_le (h : Check F Nm src rd chal hL Lr mg)
     (hcard : ∀ f, Fintype.card (I f).K = I.specCard f) (ε₀ : ℕ → ℝ≥0)
-    (hsrc : ∀ j, ir.IsSourceChal j → ε₀ j ≤ ir.sourceBound I src j) (k : Fin ir.phases) :
-    ir.phaseError I (ir.roundError I ε₀) k ≤ (F.errorMax : ℝ≥0) / 2 ^ F.errorExp :=
-  (phaseError_le_phaseFigure_of_ok hR h.phases hcard ε₀ hsrc k).trans
-    (phaseFigure_le_of ε₀ hcard hsrc h.phases k)
+    (hsrc : ∀ j, ir.IsSourceChal j → ε₀ j ≤ sourceBound src j) (k : Fin ir.phases) :
+    ir.phaseError I (ir.roundError I ε₀) k * (2 ^ ir.phaseBits k)⁻¹ ≤
+      (F.errorMax : ℝ≥0) / 2 ^ F.errorExp :=
+  phaseError_le_of ε₀ hcard hsrc h.phases k
 
-/-- **Phase `k + 1`'s error is within its own dyadic ceiling**: the phase's terms rounded up as
-one fraction at `errorExp` (`phaseFigure_le_at` through `phaseError_le_phaseFigure_of_ok`), the
-redraws well formed, when every source challenge's error `ε₀ j` is within its source bound
-(`sourceBound`). -/
-theorem Check.phaseError_le_ceil (h : Check F Nm src rd chal hL Lr mg) (hR : ir.RedrawsOk)
+/-- **Phase `k + 1`'s error over `2^w`, `w` its grind bits, is within its own dyadic ceiling**: the phase's terms rounded up as
+one fraction at `errorExp` (`phaseError_le_at`), when every source challenge's error `ε₀ j` is
+within its source bound (`sourceBound`). -/
+theorem Check.phaseError_le_ceil (h : Check F Nm src rd chal hL Lr mg)
     (hcard : ∀ f, Fintype.card (I f).K = I.specCard f) (ε₀ : ℕ → ℝ≥0)
-    (hsrc : ∀ j, ir.IsSourceChal j → ε₀ j ≤ ir.sourceBound I src j) (k : Fin ir.phases) :
-    ir.phaseError I (ir.roundError I ε₀) k ≤
+    (hsrc : ∀ j, ir.IsSourceChal j → ε₀ j ≤ sourceBound src j) (k : Fin ir.phases) :
+    ir.phaseError I (ir.roundError I ε₀) k * (2 ^ ir.phaseBits k)⁻¹ ≤
       (dyadicCeil F.errorExp (fracSum (ir.phaseTerms I.specCard src k)) : ℝ≥0) / 2 ^ F.errorExp :=
-  (phaseError_le_phaseFigure_of_ok hR h.phases hcard ε₀ hsrc k).trans
-    (phaseFigure_le_at ε₀ hcard hsrc k (h.phases.phases k).1
-      (mul_two_pow_le_dyadicCeil_mul (.inl (fracSum_eq _ (h.phases.phases k).1).1)))
+  phaseError_le_at ε₀ hcard hsrc k (h.phases.phases k).1
+    (mul_two_pow_le_dyadicCeil_mul (.inl (fracSum_eq _ (h.phases.phases k).1).1))
 
 /-- **Every domain's summed round charges within their dyadic ceilings** (`fieldSumBoundOf_le`,
 `FieldReady.partFracsOf_sublist`), at every circuit source with the circuits' shapes
@@ -574,7 +639,7 @@ theorem transcript_bounds (h : Check F Nm src rd chal hL Lr mg) {label : List By
     (hname : ∀ a, (name a).length ≤ 2 ^ 10) :
     (B.fieldForkTranscript R Lw f (Nm.fits B.enforce) label F.k stmt name appWrites
       (ir.appReaders rd (fun _ => chal) hL) mg).Bounds :=
-  B.fieldForkTranscript_bounds Lw f Nm hpre hlabel h.k_le h.k_pos hname h.bounds h.grant
+  B.fieldForkTranscript_bounds Lw f Nm hpre hlabel h.k_le h.k_pos hname h.bounds h.grant h.phases.grinds
 
 /-- **The facts the setting is built from** for the transcript of the composite checked by `chk`
 (as `transcript_bounds`, `ProofSystem.fieldForkTranscriptWith_bounds`). -/
@@ -587,7 +652,7 @@ theorem transcriptWith_bounds (h : Check F Nm src rd chal hL Lr mg) (chk : Stmt 
     (hname : ∀ a, (name a).length ≤ 2 ^ 10) :
     (B.fieldForkTranscriptWith R Lw f (Nm.fits B.enforce) chk label F.k stmt name
       appWrites (ir.appReaders rd (fun _ => chal) hL) mg).Bounds :=
-  B.fieldForkTranscriptWith_bounds Lw f Nm chk hpre hlabel h.k_le h.k_pos hname h.bounds h.grant
+  B.fieldForkTranscriptWith_bounds Lw f Nm chk hpre hlabel h.k_le h.k_pos hname h.bounds h.grant h.phases.grinds
 
 /-- The Chernoff test `2^-chernoff` at the point `zNum / zDen` at a round's own stream length,
 `k + fsExtraBytes` plus its grant. -/
@@ -634,7 +699,17 @@ theorem weightsGoodAt (h : Check F Nm src rd chal hL Lr mg) (d : Fin ir.domains.
 theorem appGood (h : Check F Nm src rd chal hL Lr mg) :
     (ir.appReaders rd (fun _ => chal) hL).AllGranted (GoodAt F) :=
   SpecReaders.AllGranted.of_allLoads (goodAt_mono F)
-    (ir.appReaders_allLoads rd (fun _ => chal) hL fun k => (h.phaseGood k).passes)
+    (ir.appReaders_allLoads rd (fun _ => chal) hL fun k =>
+      (h.phaseGood k).passes.of_le (nsmul_le_phaseLoad chal k))
+
+/-- **Every ground phase's challenge round passes on the default stream** with its test bytes
+(`add_appReaders_le_phaseLoad`). -/
+theorem phaseGrindGood (h : Check F Nm src rd chal hL Lr mg) :
+    ∀ p ∈ ir.phaseGrinds, ∀ j : (ir.layout I).spec.ChallengeIdx, (j.1 : ℕ) = 2 * (p.phase - 1) →
+      PassesChernoff ((F.zNum : ℝ) / F.zDen) ((1 / 2) ^ F.chernoff) (F.k + fsExtraBytes)
+        (Load.add ⟨1, IOP.grindTestBytes p.bits⟩ ((ir.appReaders rd (fun _ => chal) hL) j).load) :=
+  fun _ hp j hj =>
+  (h.phaseGood _).passes.of_le (add_appReaders_le_phaseLoad h.phases.grinds rd chal hL hp j hj)
 
 /-- **Every round's load passes the Chernoff test `2^-chernoff` at its own stream length**
 (`ProofSystem.fieldForkLoadsGranted`). -/
@@ -646,7 +721,7 @@ theorem loadsGranted (h : Check F Nm src rd chal hL Lr mg) {label : List Byte} {
       (ir.appReaders rd (fun _ => chal) hL) mg).readers j).AllGranted (GoodAt F) :=
   B.fieldForkLoadsGranted R Lw f (Nm.fits B.enforce) (goodAt_mono F) (h.restSizes)
     (h.restGoodAt) (fun d m hm g L hg hL => h.weightsGoodAt d hm hg hL)
-    (fun d n hn => h.stageGoodAt d n hn) h.appGood
+    (fun d n hn => h.stageGoodAt d n hn) h.appGood h.phaseGrindGood
 
 /-- **Every round's load of the transcript checked by `chk` passes the Chernoff test
 `2^-chernoff` at its own stream length** (`ProofSystem.fieldForkLoadsGrantedWith`). -/
@@ -660,7 +735,7 @@ theorem loadsGrantedWith (h : Check F Nm src rd chal hL Lr mg) (chk : Stmt → B
   B.fieldForkLoadsGrantedWith R Lw f (Nm.fits B.enforce) (goodAt_mono F)
     (h.restSizes)
     (h.restGoodAt) (fun d m hm g L hg hL => h.weightsGoodAt d hm hg hL)
-    (fun d n hn => h.stageGoodAt d n hn) h.appGood
+    (fun d n hn => h.stageGoodAt d n hn) h.appGood h.phaseGrindGood
 
 /-- **Every round's load passes the Chernoff test `2^-chernoff` on the default stream**, the
 transcript's `k + fsExtraBytes` at `k`-byte digests (`ProofSystem.fieldForkLoads`), every domain's
@@ -677,7 +752,9 @@ theorem loads (h : Check F Nm src rd chal hL Lr mg) (hu : DefaultLoadsOk F Nm) {
   B.fieldForkLoads R Lw f (Nm.fits B.enforce)
     (fun d _ hle => (hu d).1.passes.of_le hle)
     (fun d i => (weightsAt_le_gkrWidth B.enforce i).trans (hu d).2)
-    (ir.appReaders_allLoads rd (fun _ => chal) hL fun k => (h.phaseGood k).passes)
+    (ir.appReaders_allLoads rd (fun _ => chal) hL fun k =>
+      (h.phaseGood k).passes.of_le (nsmul_le_phaseLoad chal k))
+    h.phaseGrindGood
 
 /-- **Every round's load of the transcript checked by `chk` passes the Chernoff test
 `2^-chernoff` on the default stream** (`ProofSystem.fieldForkLoadsWith`). -/
@@ -694,7 +771,9 @@ theorem loadsWith (h : Check F Nm src rd chal hL Lr mg) (hu : DefaultLoadsOk F N
   B.fieldForkLoadsWith R Lw f (Nm.fits B.enforce)
     (fun d _ hle => (hu d).1.passes.of_le hle)
     (fun d i => (weightsAt_le_gkrWidth B.enforce i).trans (hu d).2)
-    (ir.appReaders_allLoads rd (fun _ => chal) hL fun k => (h.phaseGood k).passes)
+    (ir.appReaders_allLoads rd (fun _ => chal) hL fun k =>
+      (h.phaseGood k).passes.of_le (nsmul_le_phaseLoad chal k))
+    h.phaseGrindGood
 
 end Check
 

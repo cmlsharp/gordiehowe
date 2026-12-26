@@ -57,7 +57,8 @@ variable {O}
 
 /-- **The laws of an opening test's transcript data**: a serialized leaf has at most `leafBytes`
 bytes; the verifier queries `queries` leaves of the `leaves` leaves; the commit phase has `nCommit`
-rounds and the proof phase `nProof`; the proof phase's readers load at most `loadBound`, the commit
+rounds and the proof phase `nProof`; the proof phase's readers load at most `loadBound`, its last
+round's (the column query) at most `queries` draws of the leaves' bytes, the commit
 rounds' readers at most `commitElems` field elements; with a field reader granting nothing, the
 proof phase's largest grant is the larger of the program's grant and `proofGrant`, and the
 commit rounds' is
@@ -76,6 +77,12 @@ structure Transcript.Laws (Tr : O.Transcript) : Prop where
   n_eq : O.commitProve.n = Tr.nProof
   /-- Every load of the proof phase's readers is at most `loadBound`. -/
   readers_allLoads : ∀ (r : CReader K) (g : ℕ), (Tr.readers r g).AllLoads (· ≤ Tr.loadBound r)
+  /-- The last round of the proof phase is the column query: its reader draws `queries` of the
+  `leaves` leaves. The C++ grinds this round's point in the evaluation test
+  (`lib/ligero/ligero_prover.h:587-598`), whose test bytes come before the draws. -/
+  readers_last : ∀ (r : CReader K) (g : ℕ) (i : O.commitProve.spec.ChallengeIdx),
+    (i.1 : ℕ) + 1 = Tr.nProof →
+      (Tr.readers r g i).load ≤ ⟨Tr.queries, Rejection.byteLen Tr.leaves⟩
   /-- The commit rounds' readers load at most `commitElems` field elements. -/
   commitReaders_allLoads : ∀ r : CReader K,
     (Tr.commitReaders r).AllLoads (· ≤ r.load.nsmul Tr.commitElems)
@@ -94,5 +101,18 @@ structure Data where
   transcript : O.Transcript
   /-- Their laws. -/
   laws : transcript.Laws
+
+/-- **The last round after any readers is the opening test's column query**
+(`Transcript.Laws.readers_last`), when the proof phase has a round: its reader draws `queries` of
+the `leaves` leaves. -/
+theorem Data.append_readers_last (D : O.Data) {n₁ : ℕ} {P₁ : ProtocolSpec n₁}
+    (r₁ : SpecReaders P₁) (r : CReader K) (g : ℕ) (i : (P₁ ++ O.commitProve.spec).ChallengeIdx)
+    (hi : (i.1 : ℕ) + 1 = n₁ + O.commitProve.n) (hn : 0 < D.transcript.nProof) :
+    ((r₁ ++ D.transcript.readers r g) i).load ≤
+      ⟨D.transcript.queries, Rejection.byteLen D.transcript.leaves⟩ := by
+  have he := D.laws.n_eq
+  obtain ⟨j, hj, e⟩ := SpecReaders.append_load_of_le r₁ (D.transcript.readers r g) i (by omega)
+  rw [e]
+  exact D.laws.readers_last r g j (by omega)
 
 end GordieHowe.FieldProof.OpeningTest

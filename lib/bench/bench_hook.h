@@ -299,7 +299,8 @@ inline std::string params_entry(const DomainPlan &p, const std::string &half,
         .boolean("eval_first_restricted", p.eval_first_restricted)
         .bits("batching_bits", p.commit_bits)
         .bits("constraint_bits", p.test_bits)
-        .bits("column_bits", p.column_bits);
+        .bits("column_bits", p.column_bits)
+        .num("column_grind_bits", p.column_grind_bits);
   // The evaluation test's rounds between the batching and the columns,
   // each a verifier message of its own: beta with alphal (2 / |K|), rho
   // (1 / |K|), the first sumcheck round (2 / (|K| - 1) when
@@ -335,7 +336,8 @@ inline std::string params_entry(const DomainPlan &p, const std::string &half,
       o.str("name", r.name)
           .num("count", r.count)
           .num("num", r.num)
-          .num("nonzero", r.nonzero);
+          .num("nonzero", r.nonzero)
+          .num("grind", r.grind);
       rounds.push_back(o);
     }
     // The round target's record (DomainPlan::round_target_num): the
@@ -344,7 +346,7 @@ inline std::string params_entry(const DomainPlan &p, const std::string &half,
     // 0; else num / den, den in decimal, the last rung) with the numerator
     // it allows a round over |K| (over_field) and over |K| - 1
     // (over_nonzero); each bounded challenge with
-    // its numerator at one draw and its independent draws, each MAC keyed
+    // its phase and numerator, each MAC keyed
     // in the domain with its key form, and each batch's degree, skip width,
     // zerocheck variables and point form.
     std::vector<Obj> challenges, macs, batches;
@@ -353,8 +355,7 @@ inline std::string params_entry(const DomainPlan &p, const std::string &half,
       o.str("label", c.label)
           .num("phase", c.phase)
           .num("num", c.num)
-          .num("excluded", c.excluded)
-          .num("copies", c.copies);
+          .num("excluded", c.excluded);
       challenges.push_back(o);
     }
     for (const auto &m : p.mac_keys) {
@@ -395,9 +396,7 @@ inline std::string params_entry(const DomainPlan &p, const std::string &half,
         .boolean("frobenius", p.frobenius)
         .objs("own_rounds", rounds)
         .objs("opening_rounds", opening)
-        .obj("policy", Obj()
-                           .boolean("allow_second_lookup", p.allow_second_lookup)
-                           .num("min_skip_width", p.min_skip_width))
+        .obj("policy", Obj().num("min_skip_width", p.min_skip_width))
         .obj("reachable", Obj()
                               .num("half_bits", p.reach_half)
                               .num("num", p.reach_num)

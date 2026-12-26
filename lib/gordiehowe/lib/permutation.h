@@ -321,16 +321,12 @@ Multiset<F> records_multiset(const Scope &s, Domain<F> &H,
   std::vector<Expr<F>> comps;
   for (const auto *side : {&left, &right})
     for (size_t k = 0; k < A; ++k) comps.push_back(side->component(k));
-  // One copy of the equality, named NM: its challenges (gamma when the
-  // records pack by one, then delta) and the grand products under them. The
-  // first copy is NAME; the compiler may declare a second (the amplifier
-  // below).
-  const Scope sc = s;
-  Domain<F> *const dom = &H;
-  const auto copy = [sc, dom, left, right, active, comps](
-                        const std::string &nm, bool first) {
-    Domain<F> &H = *dom;
-    Multiset<F> m;
+  // The equality's challenges (gamma when the records pack by one, then
+  // delta) and the grand products under them.
+  Multiset<F> m;
+  {
+    const Scope &sc = s;
+    const std::string &nm = name;
     m.packing = record_packing(sc, H, nm, A, comps);
     m.delta = sc[H].challenge(nm + ".delta");
     // The plan export: the shape of the equality, and the grand products'
@@ -349,30 +345,11 @@ Multiset<F> records_multiset(const Scope &s, Domain<F> &H,
       if (m.packing.gamma.has_value())
         sc.note("charge", "assert_permutation",
                 ChallengeCharge{*m.packing.gamma, Bound(n) * Bound(A - 1)});
-      if (first) sc.note("permutation", nm, rec);
+      sc.note("permutation", nm, rec);
     }
     assert_products_equal(m.delta, pack(left, m.packing), active,
                           pack(right, m.packing), sc.name(nm));
-    return m;
-  };
-  const size_t first_predicate = H.predicates().size();
-  const Multiset<F> m = copy(name, true);
-  // A second draw: fresh gamma and delta and the same grand products under
-  // them. The records are committed before either copy's challenges, so for
-  // records that are not equal as multisets each copy holds with
-  // probability at most (its gamma's and delta's numerators) / |K|
-  // (a packing collision, or the nonzero difference of the two products
-  // vanishing at delta), independently.
-  const auto ids = [](const Multiset<F> &x) {
-    std::vector<size_t> out{x.delta.id};
-    if (x.packing.gamma.has_value()) out.push_back(x.packing.gamma->id);
-    return out;
-  };
-  s.system().amplifier(s.scoped(name), ids(m),
-                       {H.index, first_predicate, H.predicates().size()},
-                       [copy, name, ids](unsigned c) {
-                         return ids(copy(name + "#" + std::to_string(c), false));
-                       });
+  }
   return m;
 }
 

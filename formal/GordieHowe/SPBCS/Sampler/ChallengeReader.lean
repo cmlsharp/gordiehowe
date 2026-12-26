@@ -529,6 +529,45 @@ def append (r₁ : SpecReaders P₁) (r₂ : SpecReaders P₂) : SpecReaders (P�
 /-- `r₁ ++ r₂` is `r₁.append r₂`. -/
 instance : HAppend (SpecReaders P₁) (SpecReaders P₂) (SpecReaders (P₁ ++ P₂)) := ⟨append⟩
 
+/-- **The load of an append at a round of the first part** is that round's reader's. -/
+theorem append_load_inl (r₁ : SpecReaders P₁) (r₂ : SpecReaders P₂) (j : P₁.ChallengeIdx) :
+    ((r₁ ++ r₂) (ChallengeIdx.inl j)).load = (r₁ j).load := by
+  change ((r₁.append r₂) _).load = _
+  unfold append
+  split
+  · rename_i j' h'
+    rw [challengeIdxEquiv_inl] at h'
+    obtain rfl := Sum.inl_injective h'
+    rw [CReader.cast_load]
+  · rename_i _ h'
+    rw [challengeIdxEquiv_inl] at h'
+    exact absurd h' (by simp)
+
+/-- **The load of an append at a round of the second part** is that round's reader's. -/
+theorem append_load_inr (r₁ : SpecReaders P₁) (r₂ : SpecReaders P₂) (j : P₂.ChallengeIdx) :
+    ((r₁ ++ r₂) (ChallengeIdx.inr j)).load = (r₂ j).load := by
+  change ((r₁.append r₂) _).load = _
+  unfold append
+  split
+  · rename_i _ h'
+    rw [challengeIdxEquiv_inr] at h'
+    exact absurd h' (by simp)
+  · rename_i j' h'
+    rw [challengeIdxEquiv_inr] at h'
+    obtain rfl := Sum.inr_injective h'
+    rw [CReader.cast_load]
+
+/-- **The load of an append at a round past the first part** is the second part's reader's at
+the round `n₁` earlier. -/
+theorem append_load_of_le (r₁ : SpecReaders P₁) (r₂ : SpecReaders P₂) (i : (P₁ ++ P₂).ChallengeIdx)
+    (h : n₁ ≤ (i.1 : ℕ)) :
+    ∃ j : P₂.ChallengeIdx, (j.1 : ℕ) = i.1 - n₁ ∧ ((r₁ ++ r₂) i).load = (r₂ j).load := by
+  rcases ChallengeIdx.inl_or_inr i with ⟨j, rfl⟩ | ⟨j, rfl⟩
+  · have := j.1.2
+    simp only [ChallengeIdx.val_inl, Fin.val_castAdd] at h
+    omega
+  · exact ⟨j, by simp, append_load_inr r₁ r₂ j⟩
+
 theorem append_allLoads {r₁ : SpecReaders P₁} {r₂ : SpecReaders P₂} {good : Load → Prop}
     (h₁ : r₁.AllLoads good) (h₂ : r₂.AllLoads good) : (r₁ ++ r₂).AllLoads good := by
   change (r₁.append r₂).AllLoads good

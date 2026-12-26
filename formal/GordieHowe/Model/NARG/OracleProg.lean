@@ -433,6 +433,34 @@ theorem bind_assoc {T : Type*} : ∀ (p : OracleProg A B R) (f : R → OraclePro
 
 end Depth
 
+section TabulateMap
+
+variable {κ ι' β γ : Type*} [DecidableEq κ] [DecidableEq ι']
+
+/-- **A tabulation over an injective image is the tabulation over the preimage list**, for
+continuations that read the tabulated values only on the list: tabulating `P` on `l.map g` and
+continuing with `K` is tabulating `P ∘ g` on `l` and continuing with `K'`, when `K F = K' F'`
+whenever `F (g i) = F' i` on `l` (`hK`). -/
+theorem tabulate_map_bind (g : ι' → κ) (hg : Function.Injective g) (dκ : κ → β) (dι : ι' → β) :
+    ∀ (l : List ι') (P : κ → OracleProg A B β) (K : (κ → β) → OracleProg A B γ)
+      (K' : (ι' → β) → OracleProg A B γ),
+      (∀ F F', (∀ i ∈ l, F (g i) = F' i) → K F = K' F') →
+      (tabulate dκ (l.map g) P).bind K = (tabulate dι l (P ∘ g)).bind K'
+  | [], _, K, K', hK => hK _ _ fun _ h => (List.not_mem_nil h).elim
+  | i :: l, P, K, K', hK => by
+    simp only [List.map_cons, tabulate, bind_assoc]
+    refine congrArg _ (funext fun b => ?_)
+    simp only [bind]
+    refine tabulate_map_bind g hg dκ dι l P _ _ fun F F' hF => hK _ _ fun j hj => ?_
+    rcases List.mem_cons.1 hj with rfl | hj
+    · simp
+    · by_cases hji : j = i
+      · subst hji
+        simp
+      · rw [Function.update_of_ne (hg.ne hji), Function.update_of_ne hji, hF j hj]
+
+end TabulateMap
+
 section AllOut
 
 variable {α β : Type*}

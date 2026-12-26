@@ -200,7 +200,7 @@ inline const Schema &gkr_schema() {
     s.structure(rp + "CDerivations", 0,
                 {"derivs : List (List " + rp + "CStep)", "ranks : Nat"});
     s.inductive(rp + "RealCircuit", 0,
-                {{"logup", {N, N, "Option Nat"}}, {"macH", {N}}, {"named", {"String"}},
+                {{"logup", {N, N}}, {"macH", {N}}, {"named", {"String"}},
                  {"unmodeled", {N}}, {"linkTree", {N, N}}});
     s.inductive(rp + "Fact", 0,
                 {{"eq", {N, ex, ex}}, {"nat", {N, ex, N}}, {"ivl", {N, ex, "Int", "Int"}},

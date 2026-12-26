@@ -77,7 +77,6 @@ ready data. -/
   restRead := r.restRead
   grantMax := r.grantMax h.ready h.figures.fits h.figures.readers
   figuresOk := h.figures.check
-  sources := h.figures.sources
   sealing := h.figures.sealing
   fieldCard := r.fieldTable.interp.card
   fieldBytes := r.fieldBytes

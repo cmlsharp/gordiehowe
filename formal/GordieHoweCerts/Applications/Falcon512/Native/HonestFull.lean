@@ -136,8 +136,6 @@ class FalconHonestFull (PN : outParam (ℕ → List String)) where
   realized row is a field-form row. -/
   realPreds : ∀ q ∈ N.realizationPreds.map Id.val, q ≠ N.signatureEquationRealized →
     program.inSource (program.predicate q) = false ∧ program.fieldRowRealB q = false
-  /-- The program draws the selection's challenge once (the V1 profiles). -/
-  secondDrawPreds_nil : N.secondDrawPreds = []
   /-- The program's number of predicates. -/
   predicates_length : program.predicates.length = N.predicateCount
   /-- The statement's one member check: the key below `q`. -/
@@ -184,7 +182,7 @@ theorem source_holds (hv : i.y.Valid) (hx : x = stmtOf i.y.pk) {q : ℕ}
     exact sigE_honest hv hx hn
   rcases FalconHNamesFacts.preds_cover (program := program) q
       ((FalconHonestFull.predicates_length (program := program) (PN := PN)) ▸ hq) with
-      hH | hS | rfl | hR | hA | hD
+      hH | hS | rfl | hR | hA
   · exact shake_holds_honest i.hL hh hH
   · obtain ⟨s1, s2, s3, s4⟩ := select_holds (x := x) (c := c) (π := π) i.hL hv hh hsel
     rw [FalconHNamesFacts.selectPreds_eq (program := program)] at hS
@@ -214,8 +212,6 @@ theorem source_holds (hv : i.y.Valid) (hx : x = stmtOf i.y.pk) {q : ℕ}
       | exact absurd rfl hC
       | exact absurd rfl hSig
       | exact hN _ (by simp)
-  · rw [FalconHonestFull.secondDrawPreds_nil (program := program) (PN := PN)] at hD
-    simp only [List.map_nil, List.not_mem_nil] at hD
 
 end Holds
 

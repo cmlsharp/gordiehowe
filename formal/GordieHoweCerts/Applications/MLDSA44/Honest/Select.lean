@@ -132,7 +132,7 @@ theorem selectStep_of (h : SelectFirstTau.stepOk 39 (candBits (program.reader e)
 
 /-- **A route predicate at the challenge value `v` holds** where the selected positions' tagged
 product is the selected bytes' at `v`'s value (`SelectFirstTau.fingerprintOk`):
-`h2c.sample.select.route` at `sampleSelectDeltaValue`, its redraw's copy at the copy's value. -/
+`h2c.sample.select.route` at `sampleSelectDeltaValue`. -/
 theorem selectRoute_of {p : RealizedProgram.PredId} {v : RealizedProgram.ValueId}
     (hbody : ∃ t, (program.predicate p).body = .equal N.domainH (selectRouteLhs program v)
       (.leaf N.zeroH) t)
@@ -285,8 +285,7 @@ theorem memOrigin_of (h : ∀ t : Fin 39, (samLowered e).origin t =
   exact CharTwo.add_self_eq_zero _
 
 /-- **A memory-check predicate at the challenge value `v` holds** where the packed reads' and
-writes' products agree at `v`'s value (`Checks.perm`): `h2c.sample.mem` at `sampleMemDeltaValue`,
-its redraw's copy at the copy's value. -/
+writes' products agree at `v`'s value (`Checks.perm`): `h2c.sample.mem` at `sampleMemDeltaValue`. -/
 theorem memPermutation_of {p : RealizedProgram.PredId} {v : RealizedProgram.ValueId}
     (hbody : ∃ t, (program.predicate p).body = .equal N.domainH (.add (.prod 295 (memR program v))
       (.prod 295 (memW program v))) (.leaf N.zeroH) t)

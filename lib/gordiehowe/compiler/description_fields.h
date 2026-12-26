@@ -69,6 +69,9 @@ inline const std::vector<DefaultedField> &defaulted_fields() {
       {"Message.field", D::kWhen, "a message of a field no domain commits, after `domain := 0`"},
       {"SpectralConv.committed", D::kWhen, "the convolution has a committed row"},
       {"SpectralConv.squares", D::kWhen, "the direct form"},
+      {"EvalNums.w", D::kAlways, "also 0"},
+      {"EvalNums.nb", D::kAlways, "also 0"},
+      {"RealizedProgram.phaseGrinds", D::kWhen, "a program with a ground phase"},
   };
   return kFields;
 }

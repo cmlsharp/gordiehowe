@@ -175,6 +175,14 @@ def fieldForkShapeArm : (b : Bool) → (hb : frobB R.forms.commitment R.Pk.p R.f
   | false, hb => ir.fieldForkShape src R hb
   | true, hb => ir.fieldForkShapeFree src R (R.frobOk hb)
 
+/-- **The commit rounds of domain `d`'s forked circuit proof end with a prover round** at either arm
+(`OpeningNumbers.endsProver_commitRounds`). -/
+theorem endsProver_fieldForkShapeArm : ∀ (b : Bool)
+    (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = b),
+    (fieldForkShapeArm src R b hb).commitRounds.EndsProver
+  | false, _ => OpeningNumbers.endsProver_commitRounds _
+  | true, _ => OpeningNumbers.endsProver_commitRounds _
+
 /-- **The forked circuit proof of domain `d` at whether it has the Frobenius response** (`frobB`,
 given as `b` with its equation): the arm's (`fieldForkShapeArm`), with the number of branches
 `ir.nBranch d R.Pk` (both arms') stated outside the dispatch, so that it reads at a domain whose

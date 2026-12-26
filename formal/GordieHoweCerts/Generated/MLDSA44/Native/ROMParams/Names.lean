@@ -248,7 +248,6 @@ instance names : GordieHowe.MLDSA44.MldsaNNamesV1 Program.program where
   samplePreds := ⟨⟨264⟩, ⟨270⟩⟩
   selectPreds := [⟨264⟩, ⟨265⟩, ⟨266⟩]
   memPreds := [⟨267⟩, ⟨268⟩, ⟨269⟩, ⟨270⟩]
-  secondDrawPreds := []
   selectThresholds := ⟨508⟩
   selectThresholdRows := ⟨509⟩
   selectStreamBits := ⟨510⟩
@@ -586,9 +585,6 @@ theorem samplePreds_mem_iff {k : Nat} : names.samplePreds.Mem k ↔ 264 ≤ k �
 theorem selectPreds_nodup : (names.selectPreds.map RealizedProgram.Id.val).Nodup := by decide
 @[shape_reads] theorem memPreds_val : names.memPreds = [⟨267⟩, ⟨268⟩, ⟨269⟩, ⟨270⟩] := rfl
 theorem memPreds_nodup : (names.memPreds.map RealizedProgram.Id.val).Nodup := by decide
-@[shape_reads] theorem secondDrawPreds_val : names.secondDrawPreds = [] := rfl
-@[shape_reads] theorem secondDrawPreds_length : names.secondDrawPreds.length = 0 := rfl
-theorem secondDrawPreds_nodup : (names.secondDrawPreds.map RealizedProgram.Id.val).Nodup := by decide
 @[shape_reads] theorem selectThresholds_val : (names.selectThresholds : Nat) = 508 := rfl
 @[shape_reads] theorem selectThresholdRows_val : (names.selectThresholdRows : Nat) = 509 := rfl
 @[shape_reads] theorem selectStreamBits_val : (names.selectStreamBits : Nat) = 510 := rfl
@@ -705,14 +701,12 @@ theorem aSourcePreds_eq :
       names.hintWeight] :=
   by decide
 
-/-- **Every predicate** is domain `H`'s, the crossing `mac.equal`, a realization predicate, one of
-domain `A`'s source predicates or one of the second draw's (checked on the predicate table by the
-export). -/
+/-- **Every predicate** is domain `H`'s, the crossing `mac.equal`, a realization predicate or one of
+domain `A`'s source predicates (checked on the predicate table by the export). -/
 theorem preds_cover :
     ∀ q < names.predicateCount, ((names.hPreds.lo : Nat) ≤ q ∧ q ≤ names.hPreds.hi) ∨
       q = names.macEqual ∨ q ∈ names.realizationPreds.map RealizedProgram.Id.val ∨
-      q ∈ names.aSourcePreds.map RealizedProgram.Id.val ∨
-      q ∈ names.secondDrawPreds.map RealizedProgram.Id.val :=
+      q ∈ names.aSourcePreds.map RealizedProgram.Id.val :=
   by decide +kernel
 
 /-- **The rounds' words are distinct values**, none the buffer, its flags, `w1`'s or `μ`'s words.

@@ -25,7 +25,8 @@ V2 is selected by two new parameter sets:
 The V1 parameter sets, `narrow` and `wide`, are unchanged by V2 and produce the same proofs as
 before.
 
-Every figure in this section is from one benchmark run on one x86-64 host.
+The figures in this section are from one benchmark run on one x86-64 host, except the table under
+[Higher targets](#higher-targets), which is from a second run on the same host.
 
 ### Results at a glance
 
@@ -33,14 +34,14 @@ Times are in milliseconds.
 
 | Statement | Version | Proof | Prove, 1 thread | Prove, 4 threads | Verify, 1 thread | Verify, 4 threads |
 |---|---|---|---|---|---|---|
-| ECDSA mDL presentation | V1 | 282 KB | 104.4 | 46.9 | 54.3 | 24.9 |
-| | V2 | 103 KB | 72.9 | 28.1 | 19.2 | 8.4 |
-| ML-DSA-44 proof of possession | V1 | 218 KB | 57.3 | 24.9 | 27.6 | 12.2 |
-| | V2 | 92 KB | 49.1 | 18.3 | 14.8 | 6.4 |
-| Falcon-512 proof of possession | V1 | 203 KB | 41.1 | 16.0 | 19.5 | 7.8 |
-| | V2 | 85 KB | 35.5 | 13.2 | 10.8 | 5.2 |
+| ECDSA mDL presentation | V1 | 282 KB | 103.9 | 46.3 | 54.0 | 24.8 |
+| | V2 | 98 KB | 71.1 | 27.5 | 18.5 | 8.2 |
+| ML-DSA-44 proof of possession | V1 | 218 KB | 56.5 | 24.5 | 27.1 | 12.0 |
+| | V2 | 87 KB | 43.0 | 16.2 | 12.0 | 5.3 |
+| Falcon-512 proof of possession | V1 | 203 KB | 40.4 | 15.8 | 19.2 | 7.7 |
+| | V2 | 82 KB | 32.3 | 11.8 | 9.0 | 4.2 |
 
-On the mDL presentation, Longfellow V2 produces a 137 KB proof in 182 ms and verifies it in
+On the mDL presentation, Longfellow V2 produces a 137 KB proof in 181 ms and verifies it in
 103 ms on the same host, on one thread. The sections below give the exact figures, the measurement
 protocol and the differences between the two systems.
 
@@ -95,10 +96,19 @@ probability the compiler will allow in any round. Each application states its ta
 strengthens individual rounds until they meet it, and stops with an error that names the round if
 it cannot.
 
-The default target is 2^-123 at `v2` and 2^-251 at `v2q`. A field with fewer than 2^123 elements
-cannot meet 2^-123. Falcon-512 in its native encoding has one such field, and the rounds over that
-field have the target 2^-108. Higher targets are available at a cost in prover time (see
-[Higher targets](#higher-targets)).
+The proofs of possession and the mDL use 2^-123 at `v2` and
+2^-251 at `v2q`. A field with fewer than 2^123 elements cannot meet 2^-123. Falcon-512 in its native
+encoding has one such field, and the rounds over that field have the target 2^-108. The ring
+signatures have these targets:
+
+| Ring signature | `v2` target | `v2q` target |
+| --- | --- | --- |
+| ML-DSA-44 native | 2^-123 | 2^-239 |
+| ML-DSA-44 carrier | 2^-113.5 | 2^-241 |
+| Falcon-512 native | 2^-108 | 2^-251 |
+| Falcon-512 carrier | 2^-114.5 | 2^-242.5 |
+
+Higher targets are available at a cost in prover time (see [Higher targets](#higher-targets)).
 
 ### Results
 
@@ -114,35 +124,35 @@ Reading the tables:
 - Times are medians of 27 proofs, in milliseconds, measured under the `performance` CPU governor.
   Prover time covers witness generation, commitment and proving.
 - Proof sizes are in bytes, at a fixed random seed. Across the 27 seeds of a row, the size varies
-  by at most 4.5 KB.
+  by at most 4.0 KB.
 
 V2:
 
 | Statement, parameter set | Proof (B) | Prove, 1 thread | Prove, 4 threads | Verify, 1 thread | Verify, 4 threads |
 |---|---|---|---|---|---|
-| ECDSA mDL, `v2` | 102,673 | 72.9 | 28.1 | 19.2 | 8.4 |
-| ML-DSA-44 emulated, `v2` | 92,184 | 49.1 | 18.3 | 14.8 | 6.4 |
-| Falcon-512 emulated, `v2` | 84,744 | 35.5 | 13.2 | 10.8 | 5.2 |
-| ML-DSA-44 native, `v2` | 69,115 | 50.0 | 18.8 | 15.5 | 7.2 |
-| Falcon-512 native, `v2` | 74,664 | 58.0 | 22.7 | 19.9 | 9.7 |
-| ML-DSA-44 emulated, `v2q` | 199,910 | 123.7 | 44.9 | 38.3 | 16.9 |
-| Falcon-512 emulated, `v2q` | 184,164 | 78.1 | 27.4 | 23.2 | 9.8 |
-| ML-DSA-44 native, `v2q` | 153,787 | 184.4 | 69.5 | 63.0 | 26.3 |
-| Falcon-512 native, `v2q` | 163,962 | 454.0 | 172.4 | 169.3 | 71.9 |
+| ECDSA mDL, `v2` | 98,067 | 71.1 | 27.5 | 18.5 | 8.2 |
+| ML-DSA-44 emulated, `v2` | 87,107 | 43.0 | 16.2 | 12.0 | 5.3 |
+| Falcon-512 emulated, `v2` | 81,523 | 32.3 | 11.8 | 9.0 | 4.2 |
+| ML-DSA-44 native, `v2` | 66,815 | 43.6 | 16.9 | 13.0 | 6.4 |
+| Falcon-512 native, `v2` | 72,366 | 53.5 | 21.3 | 20.1 | 8.8 |
+| ML-DSA-44 emulated, `v2q` | 195,441 | 105.7 | 38.4 | 30.1 | 13.4 |
+| Falcon-512 emulated, `v2q` | 179,937 | 70.0 | 23.4 | 19.5 | 7.9 |
+| ML-DSA-44 native, `v2q` | 148,318 | 120.2 | 46.2 | 38.8 | 18.9 |
+| Falcon-512 native, `v2q` | 160,159 | 365.4 | 134.5 | 135.0 | 61.1 |
 
 V1, built from the same commit:
 
 | Statement, parameter set | Proof (B) | Prove, 1 thread | Prove, 4 threads | Verify, 1 thread | Verify, 4 threads |
 |---|---|---|---|---|---|
-| ECDSA mDL, `narrow` | 282,170 | 104.4 | 46.9 | 54.3 | 24.9 |
-| ML-DSA-44 emulated, `narrow` | 218,310 | 57.3 | 24.9 | 27.6 | 12.2 |
-| Falcon-512 emulated, `narrow` | 203,342 | 41.1 | 16.0 | 19.5 | 7.8 |
-| ML-DSA-44 native, `narrow` | 165,757 | 63.4 | 28.4 | 33.2 | 15.4 |
-| Falcon-512 native, `narrow` | 184,600 | 76.5 | 35.7 | 40.2 | 18.8 |
-| ML-DSA-44 emulated, `wide` | 564,128 | 141.0 | 59.2 | 63.0 | 29.3 |
-| Falcon-512 emulated, `wide` | 525,448 | 89.8 | 33.2 | 40.4 | 15.9 |
-| ML-DSA-44 native, `wide` | 438,729 | 233.1 | 107.9 | 109.9 | 57.8 |
-| Falcon-512 native, `wide` | 432,677 | 626.0 | 282.7 | 301.2 | 163.6 |
+| ECDSA mDL, `narrow` | 282,170 | 103.9 | 46.3 | 54.0 | 24.8 |
+| ML-DSA-44 emulated, `narrow` | 218,310 | 56.5 | 24.5 | 27.1 | 12.0 |
+| Falcon-512 emulated, `narrow` | 203,342 | 40.4 | 15.8 | 19.2 | 7.7 |
+| ML-DSA-44 native, `narrow` | 165,757 | 62.8 | 28.2 | 33.1 | 15.3 |
+| Falcon-512 native, `narrow` | 184,600 | 76.1 | 35.3 | 39.9 | 18.8 |
+| ML-DSA-44 emulated, `wide` | 564,128 | 140.3 | 58.7 | 62.7 | 29.2 |
+| Falcon-512 emulated, `wide` | 525,448 | 89.4 | 32.9 | 40.3 | 15.8 |
+| ML-DSA-44 native, `wide` | 438,729 | 230.5 | 104.3 | 109.7 | 57.7 |
+| Falcon-512 native, `wide` | 432,677 | 614.7 | 272.3 | 302.3 | 163.1 |
 
 `narrow` corresponds to `v2` and `wide` to `v2q`. The V1 per-round target is 2^-113.5 at `narrow`.
 
@@ -154,20 +164,20 @@ verifier, so it has no four-thread figures.
 
 | | Proof (B) | Prove, 1 thread | Prove, 4 threads | Verify, 1 thread | Verify, 4 threads | Per-round soundness |
 |---|---|---|---|---|---|---|
-| Longfellow V2 | 136,623 | 181.7 | | 102.8 | | 2/(2^128 - 1) |
-| GordieHowe V2 | 102,673 | 72.8 | 28.2 | 19.1 | 8.4 | 2^-123 |
-| GordieHowe V2, highest target | 103,265 | 82.9 | 29.8 | 19.1 | 8.3 | 2/(2^128 - 1) |
+| Longfellow V2 | 136,623 | 181.4 | | 102.5 | | 2/(2^128 - 1) |
+| GordieHowe V2 | 98,067 | 71.0 | 27.6 | 18.7 | 8.1 | 2^-123 |
+| GordieHowe V2, highest target | 98,148 | 81.4 | 29.5 | 18.5 | 8.1 | 2/(2^128 - 1) |
 
 How the measurement was made:
 
 - **Timed region.** For the prover: witness generation, commitment and proving. For the verifier:
   setup and verification. Loading the circuit, parsing the document and serializing the proof are
   outside the timed region on both sides. Including document parsing and serialization adds at most
-  0.3 ms to each figure.
+  0.2 ms to each figure.
 - **Protocol.** Three processes per configuration, each with warm-up proofs followed by nine
   measured ones, the two systems interleaved.
-- **Where the time goes,** on one thread. Commitment takes 28.4 ms in Longfellow V2 and 25.4 ms in
-  GordieHowe V2. The rest of proving takes 153.3 ms and 47.4 ms.
+- **Where the time goes,** on one thread. Commitment takes 28.2 ms in Longfellow V2 and 25.0 ms in
+  GordieHowe V2. The rest of proving takes 153.2 ms and 46.0 ms.
 
 What differs between the two sides:
 
@@ -187,11 +197,11 @@ challenges in the smallest field. For `v2` that is 2/(2^128 - 1).
 
 | Statement, parameter set | Largest round error | Proof (B) | Prove, 1 thread | Prove, 4 threads | Verify, 1 thread | Verify, 4 threads |
 |---|---|---|---|---|---|---|
-| ECDSA mDL, `v2` | 2^-126.99 | 103,265 | 83.3 | 29.7 | 19.2 | 8.4 |
-| ML-DSA-44 emulated, `v2` | 2^-126.99 | 90,842 | 53.5 | 19.4 | 14.8 | 6.4 |
-| Falcon-512 emulated, `v2` | 2^-126.99 | 84,010 | 40.3 | 14.9 | 10.8 | 5.2 |
-| ML-DSA-44 emulated, `v2q` | 2^-254.99 | 197,200 | 139.5 | 48.4 | 38.4 | 16.9 |
-| Falcon-512 emulated, `v2q` | 2^-254.99 | 181,038 | 94.5 | 30.9 | 23.3 | 9.9 |
+| ECDSA mDL, `v2` | 2^-126.99 | 98,148 | 80.9 | 29.3 | 18.5 | 8.1 |
+| ML-DSA-44 emulated, `v2` | 2^-126.99 | 86,021 | 50.5 | 18.1 | 12.0 | 5.3 |
+| Falcon-512 emulated, `v2` | 2^-126.99 | 81,461 | 38.3 | 14.7 | 9.2 | 4.3 |
+| ML-DSA-44 emulated, `v2q` | 2^-254.99 | 190,019 | 129.4 | 44.3 | 30.3 | 13.5 |
+| Falcon-512 emulated, `v2q` | 2^-254.99 | 176,243 | 87.7 | 28.8 | 19.5 | 8.0 |
 
 ### Linking the two fields
 
@@ -208,8 +218,8 @@ An application chooses between them. The mDL application uses the exponent link 
 
 | mDL, `v2` | Proof (B) | Prove, 1 thread | Prove, 4 threads | Verify, 1 thread | Verify, 4 threads |
 |---|---|---|---|---|---|
-| Exponent link | 102,673 | 72.9 | 28.1 | 19.2 | 8.4 |
-| MAC | 108,446 | 77.0 | 27.2 | 19.0 | 8.2 |
+| Exponent link | 98,067 | 71.1 | 27.5 | 18.5 | 8.2 |
+| MAC | 105,312 | 76.1 | 26.8 | 18.4 | 8.1 |
 
 The lattice statements use their linked values in modular arithmetic outside the sumcheck circuit,
 so they keep the MAC.
@@ -227,7 +237,7 @@ theorems:
   and weak online simulation extractability. At `v2` the theorems are in the random-oracle model,
   and at `v2q` in the quantum random-oracle model. The knowledge-soundness theorems are stated at the per-round
   errors the compiler exports for each statement. Further theorems certify the bit security of
-  knowledge soundness in the random-oracle model: at least 123.09 bits at
+  knowledge soundness in the random-oracle model: at least 123.05 bits at
   `v2` and 191.70 at `v2q`. In the quantum random-oracle model they certify at least 124.24 bits
   at `v2q`.
 - **The ML-DSA-44 and Falcon-512 ring signatures, native and carrier,** at `v2` and `v2q`:

@@ -458,18 +458,6 @@ theorem aSource_holds {k : PredId} (hk : k ∈ (NN).aGadgetSourcePreds) :
     (MldsaRingEmbed.aPredCorr k hk).1).2
     (aPreds_ring (readsA_pull y x c π) hk)
 
-/-- **SampleInBall's second draw holds at the honest values**: ring predicate `predMap k` for
-every native predicate `k` of the second draw (`MldsaNNames.secondDrawPreds`; none at the V1
-profiles), by the renaming (`MldsaRingEmbed.copyCorr`, `holdsAt_pullEnv`) at the native copies'
-honest values (`copies_core`, at the native program's copies `MldsaNativeHonest.copies`). -/
-theorem copy_holds {k : PredId} (hk : k ∈ (NN).secondDrawPreds) :
-    program.HoldsAt E (program.predicate (predMap k)).body := by
-  haveI := hN.copies
-  exact (holdsAt_pullEnv (MldsaRingEmbed.embedding (program := program)) E
-    (MldsaRingEmbed.copyCorr k (List.mem_map_of_mem hk)).1).2
-    (copies_core y (readsCells_pull y x c π) (valN_hash y) (valN_selectJ y)
-      (valN_selectThresholdWords y) (valN_mem y) hk)
-
 end Source
 
 end GordieHowe.MLDSA44.Ring.Native

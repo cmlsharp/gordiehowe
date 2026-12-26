@@ -90,11 +90,12 @@ every round's load passes the test `2^-E` at a point `z` on `k + fsExtraBytes` b
 theorem overrun_le_at_granted (hb : T.MergeBounds kS) (z : ℝ) (E : ℕ)
     (h : ∀ j, (T.readers j).AllGranted fun g L =>
       Configurations.PassesChernoff z ((1 / 2) ^ E) (T.k + Configurations.fsExtraBytes + g) L) :
-    (T.setting kS hb).model.overrun ≤ (∑ q : C.shape.term.Leaf, C.rounds q.label : ℕ) / 2 ^ E := by
+    (T.model kS hb).overrun ≤ (∑ q : C.shape.term.Leaf, C.rounds q.label : ℕ) / 2 ^ E := by
   have hc := card_chIdx_le (C := C)
-  calc (T.setting kS hb).model.overrun
+  calc (T.model kS hb).overrun
       = ∑ c : ChIdx C.P C.term, (C.samplersOf T.readers T.k (Configurations.fsExtraBytes + T.maxGrant) T.stream
-          c.leaf.label c.idx).rejectionProb := rfl
+          c.leaf.label c.idx).rejectionProb :=
+        Finset.sum_congr rfl fun c _ => by rw [sampler_model hb]; rfl
     _ ≤ ∑ _c : ChIdx C.P C.term, ENNReal.ofReal ((1 / 2) ^ E) := by
         refine Finset.sum_le_sum fun c _ => ?_
         have hc' : Configurations.PassesChernoff z ((1 / 2) ^ E) (T.stream c.leaf.label c.idx)
@@ -176,6 +177,11 @@ structure _root_.GordieHowe.Configuration.{u} where
   inh : Inhabited IopWit
   /-- The bound on the rounds of the composite. -/
   rounds : ℕ
+  /-- The bound on the chain inputs of the honest prover (`SPBCS.keyCount`): one per round of the
+  composite and one per further attempt of its search. -/
+  keys : ℕ
+  /-- The bound on the probability that the honest prover's search fails (`SPBCS.searchFailure`). -/
+  searchFailure : ℝ≥0∞
   /-- The Chernoff exponent of every round's load: each round's stream overruns with probability at
   most `2^-chernoff`. -/
   chernoff : ℕ
@@ -240,6 +246,10 @@ structure GrantedFacts : Prop where
   witnessMap_mem : ∀ x w, (x, w) ∈ R.iopRel → (x, R.witnessMap x w) ∈ R.rel
   /-- The composite has at most `rounds` rounds. -/
   rounds_le : ∀ C, ∑ q : (R.iop C).shape.term.Leaf, (R.iop C).rounds q.label ≤ R.rounds
+  /-- The honest prover has at most `keys` chain inputs. -/
+  keys_le : ∀ C, ((R.T C).model R.kS (hb C)).keyCount ≤ R.keys
+  /-- The honest prover's search fails with probability at most `searchFailure`. -/
+  searchFailure_le : ∀ C, ((R.T C).model R.kS (hb C)).searchFailure ≤ R.searchFailure
   /-- Every round's load passes the Chernoff test `2^-chernoff` at the point `zNum / zDen` on the
   round's own stream length, `k + fsExtraBytes` plus its grant. -/
   loadsGranted : ∀ C j, ((R.T C).readers j).AllGranted fun g L =>
@@ -318,12 +328,22 @@ variable (R : Configuration) (F : R.GrantedFacts)
 
 /-! ## The setting, the extractor and the verifiers -/
 
-/-- **The spBCS setting of the configuration** (`SPBCS.ProofSystemTranscript.setting` of its
-transcript at `kS`-byte salts). -/
+/-- The spBCS setting of the configuration's IOP without grinding
+(`SPBCS.ProofSystemTranscript.setting` of its transcript at `kS`-byte salts), from which `setting`
+is built. -/
+@[config_template]
+abbrev baseSetting (C : R.ProofSystem) :
+    Setting (R.iop C).baseCausalIOP (R.iop C).merges (R.T C).k :=
+  (R.T C).setting R.kS (F.hb C)
+
+/-- **The spBCS setting of the configuration**: the grinding of the setting of its IOP without
+grinding (`SPBCS.ProofSystemTranscript.grinding` of its transcript at `kS`-byte salts; ethSTARK
+v1.2 §6.3), whose compiled model `argument (setting R F C)` is the paper's spBCS transformation of
+the IOP with grinding. -/
 @[config_template]
 abbrev setting (C : R.ProofSystem) :
-    Setting (R.iop C).toCausalIOP (R.iop C).merges (R.T C).k :=
-  (R.T C).setting R.kS (F.hb C)
+    (baseSetting R F C).model.Grinding (R.iop C).grind :=
+  (R.T C).grinding R.kS (F.hb C)
 
 /-- **The valuations of the configuration's program** (`Configuration.Val`): the values the honest
 strategies are stated over. -/
@@ -342,26 +362,30 @@ section Argument
 variable {ι : Type} {n : ι → ℕ} {P : (j : ι) → ProtocolSpec (n j)}
   [∀ j i, Fintype ((P j).Challenge i)] [∀ j i, DecidableEq ((P j).Challenge i)]
   {Sx : Type} {tm : SPTerm ι} {I : SPIOP P tm Sx} {Mg : Merges tm} {kMin : ℕ}
+  {γ : GrindRoles n} {F₀ : Setting I Mg kMin}
 
-/-- **The random oracle of a setting** (`SPBCS.Setting.Oracle`): the functions from the setting's
-queries to its answers, the paper's `RO`. -/
+/-- **The random oracle of a setting** (`SPBCS.Setting.Oracle` of the setting `F₀` it grinds):
+the functions from the setting's queries to its answers, the paper's `RO`. -/
 @[config_template]
-abbrev Oracle (S : Setting I Mg kMin) : Type :=
-  S.Oracle
+abbrev Oracle (_S : F₀.model.Grinding γ) : Type :=
+  F₀.Oracle
 
-/-- **The argument of a setting**: its spBCS compiler data (`SPBCS.Setting.model`), the paper's
-spBCS transformation of the IOP. -/
+/-- **The argument of a setting**: its compiled model (`SPBCS.Grinding.model`, the model with
+grinding of the setting `F₀` it grinds), the paper's spBCS transformation of the IOP with
+grinding. -/
 @[config_template]
-abbrev argument (S : Setting I Mg kMin) :=
+abbrev argument (S : F₀.model.Grinding γ) :=
   S.model
 
 end Argument
 
-/-- **The query phase of the configuration's setting** (`SPBCS.Setting.queries`), decided by the
-IOP's verifier through query locality. -/
+
+/-- **The query phase of the configuration's setting**: the query phases of the setting without
+grinding, with grinding (`SPBCS.Grinding.queries`), decided by the IOP's verifier through query
+locality. -/
 @[config_template]
 abbrev queries (C : R.ProofSystem) :=
-  (setting R F C).queries
+  (R.T C).queries R.kS (F.hb C)
 
 /-- **The proof bound of the zero-knowledge games** (`Configuration.proofBound`): the larger of the
 tree bound `N` and the query bound `nq`. -/
@@ -397,7 +421,7 @@ statement codec's parse included (for ML-DSA-44, one decision of `ExpandAWithin`
 SHAKE128 candidates). This running time is argued here, not proved in Lean. -/
 @[config_template]
 def queryDecoder (C : R.ProofSystem) :=
-  ((R.T C).setting R.kS (F.hb C)).model.senc.decode
+  ((R.T C).model R.kS (F.hb C)).senc.decode
 
 /-- **The quantum knowledge error of a proof system at `t` queries**:
 `2^9/2^(4k) + 6 t² (errorMax/2^errorExp + (max 2 m + 1) t/2^(8k))`, `m` the domains of the proof
@@ -494,11 +518,16 @@ theorem extractionErrorROM_mono (C : R.ProofSystem) {t t' : ℕ} (ht : t ≤ t')
 noncomputable abbrev overrunBound (_F : R.GrantedFacts) : ℝ≥0∞ :=
   (R.rounds : ℝ≥0∞) / 2 ^ R.chernoff
 
-/-- **The bound on the key collisions** (paper `errkey`): `C(rounds, 2)/2^(8k)`
-(`SPBCS.keyCollision` at `rounds` rounds and `k`-byte digests). -/
+/-- **The bound on the key collisions** (paper `errkey`): `C(keys, 2)/2^(8k)`
+(`SPBCS.keyCollision` at `keys` chain inputs and `k`-byte digests). -/
 @[config_template]
 noncomputable abbrev keyCollisionBound (_F : R.GrantedFacts) : ℝ≥0∞ :=
-  SPBCS.keyCollision R.rounds R.k
+  SPBCS.keyCollision R.keys R.k
+
+/-- **The bound on the search failure** of the honest prover: `searchFailure`. -/
+@[config_template]
+noncomputable abbrev searchFailureBound (_F : R.GrantedFacts) : ℝ≥0∞ :=
+  R.searchFailure
 
 /-- **The verifier's queries on accepting runs**: at most `kq`, two per round, one per branch and
 `1 + log₂ (2N)` per queried leaf (`SPBCS.ProofSystemTranscript.length_queries_le`). -/
@@ -527,34 +556,35 @@ section Argument
 variable {ι : Type} {n : ι → ℕ} {P : (j : ι) → ProtocolSpec (n j)}
   [∀ j i, Fintype ((P j).Challenge i)] [∀ j i, DecidableEq ((P j).Challenge i)]
   {Sx : Type} {tm : SPTerm ι} {I : SPIOP P tm Sx} {Mg : Merges tm} {kMin : ℕ}
+  {γ : GrindRoles n} {F₀ : Setting I Mg kMin}
 
 /-- **The knowledge adversaries in the QROM** (paper `def:narg-ks`): the `t`-query adversaries of
 `def:adversary` against the setting `S` that make no proof queries, whose output is a claim (a
 statement and a proof in `Pf`) and an auxiliary output in `Zo`. -/
 @[config_template]
-abbrev KnowledgeAdversaryQROM (S : Setting I Mg kMin) (Pf Zo : Type) (t : ℕ) :=
-  S.QROMAdversary (Claim Sx Pf × Zo) t
+abbrev KnowledgeAdversaryQROM (_S : F₀.model.Grinding γ) (Pf Zo : Type) (t : ℕ) :=
+  F₀.QROMAdversary (Claim Sx Pf × Zo) t
 
 /-- **The soundness adversaries in the QROM** (paper `def:narg-sound`): the `t`-query adversaries
 of `def:adversary` against the setting `S` that make no proof queries, whose output is a claim with
 a proof in `Pf`. -/
 @[config_template]
-abbrev SoundnessAdversaryQROM (S : Setting I Mg kMin) (Pf : Type) (t : ℕ) :=
-  S.QROMAdversary (Claim Sx Pf) t
+abbrev SoundnessAdversaryQROM (_S : F₀.model.Grinding γ) (Pf : Type) (t : ℕ) :=
+  F₀.QROMAdversary (Claim Sx Pf) t
 
 /-- **The knowledge adversaries in the ROM** (paper `def:narg-ks`): the classical `t`-query
 adversaries against the setting `S` that make no proof queries, whose output is a claim with a
 proof in `Pf` and an auxiliary output in `Zo`. -/
 @[config_template]
-abbrev KnowledgeAdversaryROM (S : Setting I Mg kMin) (Pf Zo : Type) (t : ℕ) :=
-  S.ROMAdversary (Claim Sx Pf × Zo) t
+abbrev KnowledgeAdversaryROM (_S : F₀.model.Grinding γ) (Pf Zo : Type) (t : ℕ) :=
+  F₀.ROMAdversary (Claim Sx Pf × Zo) t
 
 /-- **The soundness adversaries in the ROM** (paper `def:narg-sound`): the classical `t`-query
 adversaries against the setting `S` that make no proof queries, whose output is a claim with a
 proof in `Pf`. -/
 @[config_template]
-abbrev SoundnessAdversaryROM (S : Setting I Mg kMin) (Pf : Type) (t : ℕ) :=
-  S.ROMAdversary (Claim Sx Pf) t
+abbrev SoundnessAdversaryROM (_S : F₀.model.Grinding γ) (Pf : Type) (t : ℕ) :=
+  F₀.ROMAdversary (Claim Sx Pf) t
 
 /-- **The online extractor in the QROM**: the database extractor at the causal extractor `E` on
 the bits of the compressed oracle's database (`SPBCS.dbExtractBits`, `NARG.QROM.compressedExt`),
@@ -565,8 +595,8 @@ Running time: one read of the compressed oracle's register slots into a database
 `SPBCS.dbExtractBits` at `E` on it (its Running time paragraph). This running time is
 argued here, not proved in Lean. -/
 @[config_template]
-abbrev extractorQROM [DecidableEq Sx] (S : Setting I Mg kMin) {W : Type}
-    (E : CausalExtractor P tm Sx W) :=
+abbrev extractorQROM [DecidableEq Sx] (S : F₀.model.Grinding γ) {W : Type}
+    (E : CausalExtractor (withGrindingP P γ) tm Sx W) :=
   NARG.QROM.compressedExt ((argument S).dbExtractBits E)
 
 /-- **The online extractor in the ROM**: the database extractor at the causal extractor `E` on the
@@ -575,8 +605,8 @@ table of the lazily sampled oracle (`SPBCS.dbExtract`).
 Running time: one run of `SPBCS.dbExtract` at `E` (its Running time paragraph). This running time
 is argued here, not proved in Lean. -/
 @[config_template]
-abbrev extractorROM [DecidableEq Sx] (S : Setting I Mg kMin) {W : Type}
-    (E : CausalExtractor P tm Sx W) :=
+abbrev extractorROM [DecidableEq Sx] (S : F₀.model.Grinding γ) {W : Type}
+    (E : CausalExtractor (withGrindingP P γ) tm Sx W) :=
   (argument S).dbExtract E
 
 end Argument
@@ -716,12 +746,12 @@ noncomputable abbrev coinLaw (C : R.ProofSystem) {Inp : Type}
   (prover R F C H).uniformLaw
 
 /-- **The simulator of the configuration's argument**: the compiled simulator
-(`ProofSystemTranscript.simulator`, `SPBCS.niSimulator`) of the IOP's simulator at the
+(`ProofSystemTranscript.simulator`, `SPBCS.Grinding.niSimulator`) of the IOP's simulator at the
 configuration's simulator data (`Configuration.sim`), its proofs in the format `proofBound`. It
 reads no honest prover, strategy or witness, and it is the simulator of every zero-knowledge and
 simulation-extractability statement of the configuration, at every strategy.
 
-Running time: that of `SPBCS.niSimulator` at the setting (its Running time paragraph). This running
+Running time: that of `SPBCS.Grinding.niSimulator` at the setting (its Running time paragraph). This running
 time is argued here, not proved in Lean. -/
 @[config_template]
 abbrev simulator (C : R.ProofSystem) :=
@@ -753,17 +783,17 @@ abbrev Rejects (C : R.ProofSystem) (h : Oracle (setting R F C)) (s : R.Stmt)
   ¬ (argument (setting R F C)).Accepts h s π (queries R F C s)
 
 /-- **The completeness error of a strategy at the configuration's figures** (paper
-`errc + errov + errkey`): the strategy's completeness error `err H`, the overrun bound and the
-key-collision bound. -/
+`errc + errov + errkey`, and the search failure): the strategy's completeness error `err H`, the
+overrun bound, the key-collision bound and the search-failure bound. -/
 @[config_template]
 noncomputable abbrev completenessError {Inp : Type} {relH : Set (Valuation R F × Inp)}
     (H : HonestStrategy R F relH) : ℝ≥0∞ :=
-  (R.err H : ℝ≥0∞) + overrunBound R F + keyCollisionBound R F
+  (R.err H : ℝ≥0∞) + overrunBound R F + keyCollisionBound R F + searchFailureBound R F
 
 /-- **The largest round error of the configuration's IOP** (paper `errk`): the largest error of
 its soundness data (`maxError`), at most `errorMax / 2^errorExp` (`GrantedFacts.error_le`). -/
 @[config_template]
-abbrev maxRoundError (_F : R.GrantedFacts) (C : R.ProofSystem) : ℝ≥0 :=
+noncomputable abbrev maxRoundError (_F : R.GrantedFacts) (C : R.ProofSystem) : ℝ≥0 :=
   maxError (R.sound C).error
 
 /-- **The simulator's queries per proof query** (paper `def:bcs-quantities`(1), `q_S`):
@@ -826,28 +856,29 @@ theorem le_simQueriesBoundOf (pos kq : ℕ) (s : RealizedProgram.SealForm) :
   cases s <;> simp only [simQueriesBoundOf] <;> omega
 
 /-- **The bound on the simulator's queries per proof query** (`simQueriesBoundOf` at the
-configuration's seal form). At an unsealed configuration it is `2 pos + kq`, at least `simQueries`
-(`simQueries_le`). At a sealed one it is `2 pos + 2 kq`: the sealed simulator runs the seal program
-after the simulator of the sealed views, which recomputes the verifier's chains (two queries per
-round of the sealed composite and one per site, within `kq`) and queries the seal, so its queries
-can exceed `2 pos + kq`; they are at most `2 pos + 2 kq` (`Sealed.simQueries_le`). -/
+configuration's seal form, and the chain inputs beyond the rounds, `keys − rounds`). At an unsealed
+configuration it is `2 pos + kq + (keys − rounds)`, at least `simQueries` (`simQueries_le`). At a
+sealed one it is `2 pos + 2 kq + (keys − rounds)`: the sealed simulator runs the seal program after
+the simulator of the sealed views, which recomputes the verifier's chains (two queries per round of
+the sealed composite and one per site, within `kq`) and queries the seal, so its queries can exceed
+`2 pos + kq`; they are at most `2 pos + 2 kq + (keys − rounds)` (`Sealed.simQueries_le`). -/
 @[config_template]
 abbrev simQueriesBound (_F : R.GrantedFacts) : ℕ :=
-  simQueriesBoundOf R.pos R.kq R.sealing
+  simQueriesBoundOf R.pos R.kq R.sealing + (R.keys - R.rounds)
 
 /-- **The simulator's queries per proof query are at most `simQueriesBound`**: two per position
-(`card_pos`), one per round (`GrantedFacts.rounds_le`) and one per branch, the rounds and the
-branches within `kq` (`GrantedFacts.kq_ge`), at most `2 pos + kq`. -/
+(`card_pos`), one per chain input (`GrantedFacts.keys_le`) and one per branch, the branches within
+`kq` less two per round (`GrantedFacts.kq_ge`, `GrantedFacts.rounds_le`), at most
+`2 pos + kq + (keys − rounds)`. -/
 @[config_template]
 theorem simQueries_le (C : R.ProofSystem) : simQueries R F C ≤ simQueriesBound R F := by
   have h1 : Fintype.card (argument (setting R F C)).Pos = R.pos := card_pos R F C
-  have h2 := F.rounds_le C
+  have h2 := F.keys_le C
   have h3 := F.kq_ge C
-  refine le_trans ?_ (le_simQueriesBoundOf R.pos R.kq R.sealing)
+  have h4 := le_simQueriesBoundOf R.pos R.kq R.sealing
   show 2 * Fintype.card (argument (setting R F C)).Pos +
-    (R.iop C).shape.term.size (R.iop C).rounds +
-    ∑ d, (R.iop C).shape.nb d ≤ 2 * R.pos + R.kq
-  rw [SPTerm.size_eq_sum]
+    ((R.T C).model R.kS (F.hb C)).keyCount +
+    ∑ d, (R.iop C).shape.nb d ≤ simQueriesBoundOf R.pos R.kq R.sealing + (R.keys - R.rounds)
   omega
 
 /-- **The simulation-extraction error in the QROM at the configuration's figures**: the spBCS
@@ -1043,7 +1074,8 @@ section ArgumentFacts
 variable (R : Configuration) (F : R.GrantedFacts)
   {ι : Type} {n : ι → ℕ} {P : (j : ι) → ProtocolSpec (n j)}
   [∀ j i, Fintype ((P j).Challenge i)] [∀ j i, DecidableEq ((P j).Challenge i)]
-  {tm : SPTerm ι} {I : SPIOP P tm R.Stmt} {Mg : Merges tm} {kMin : ℕ}
+  {γ : GrindRoles n} {tm : SPTerm ι} {I : SPIOP P tm R.Stmt} {Mg : Merges tm}
+  {kMin : ℕ} {F₀ : Setting I Mg kMin}
 
 open Common
 
@@ -1056,23 +1088,23 @@ verifier `V` at the headlines' classical extraction error `errR`; both errors mo
 configuration's own argument proves it (`KnowledgeFacts.published`), and so does its sealed
 argument (`KnowledgeFacts.sealed`). -/
 structure KnowledgeFacts
-    (S : Setting I Mg kMin)
+    (S : F₀.model.Grinding γ)
     (Pf : Type)
     (kq : ℕ)
-    (VQ : NARG.QROM.Verifier (queryBits S.k S.kN S.kS S.L) S.k S.e (Claim R.Stmt Pf) R.Stmt)
-    (V : NARG.ROM.Verifier (Query S.k S.kN S.kS S.L) (Out S.k S.e) (Claim R.Stmt Pf) R.Stmt)
-    (E : CausalExtractor P tm R.Stmt R.Wit)
+    (VQ : NARG.QROM.Verifier (queryBits F₀.k F₀.kN F₀.kS F₀.L) F₀.k F₀.e (Claim R.Stmt Pf) R.Stmt)
+    (V : NARG.ROM.Verifier (Query F₀.k F₀.kN F₀.kS F₀.L) (Out F₀.k F₀.e) (Claim R.Stmt Pf) R.Stmt)
+    (E : CausalExtractor (withGrindingP P γ) tm R.Stmt R.Wit)
     (κ : ℝ≥0)
     (errQ errR : ℕ → ℝ≥0∞) : Prop where
   /-- Knowledge soundness in the QROM: online extractability at the database extractor of `E`,
   at the spBCS knowledge error at the collision coefficient of the flips by entry class. -/
   knowledge : ∀ {Zo : Type} {t : ℕ} (𝒢 : KnowledgeAdversaryQROM S Pf Zo t),
     𝒢.OnlineExtracts VQ NARG.QROM.compressedSim R.rel (extractorQROM S E) 0
-      (knowledgeError S.k S.e kq (t + kq) (Fintype.card (argument S).TreeSig) 0 κ)
+      (knowledgeError F₀.k F₀.e kq (t + kq) (Fintype.card (argument S).TreeSig) 0 κ)
   /-- Soundness in the QROM, at the error of `knowledge`. -/
   soundness : ∀ {t : ℕ} (𝒜 : SoundnessAdversaryQROM S Pf t),
     𝒜.acceptsFalse VQ R.rel ≤
-      knowledgeError S.k S.e kq (t + kq) (Fintype.card (argument S).TreeSig) 0 κ
+      knowledgeError F₀.k F₀.e kq (t + kq) (Fintype.card (argument S).TreeSig) 0 κ
   /-- Knowledge soundness in the ROM: online extractability against the lazily sampled oracle,
   at `errR t` against `t`-query adversaries. -/
   knowledgeROM : ∀ {Zo : Type} {t : ℕ} (𝒢 : KnowledgeAdversaryROM S Pf Zo t),
@@ -1081,7 +1113,7 @@ structure KnowledgeFacts
   soundnessROM : ∀ {t : ℕ} (𝒜 : SoundnessAdversaryROM S Pf t), 𝒜.acceptsFalse V R.rel ≤ errR t
   /-- The quantum knowledge error is at most `errQ`. -/
   knowledgeError_le : ∀ t,
-    knowledgeError S.k S.e kq (t + kq) (Fintype.card (argument S).TreeSig) 0 κ ≤ errQ t
+    knowledgeError F₀.k F₀.e kq (t + kq) (Fintype.card (argument S).TreeSig) 0 κ ≤ errQ t
   /-- `errQ` is monotone in the adversary's queries. -/
   errQ_mono : Monotone errQ
   /-- `errR` is monotone in the adversary's queries. -/
@@ -1092,10 +1124,11 @@ structure KnowledgeFacts
 the QROM against adversaries choosing the statement of the prover `prover` with its coin law
 `coinLaw`, at the verifiers `Vc`, `VQc` and the claim map `claimOf` on the prover's query type
 `Query k' kN' kS' L'`, at the compiled completeness error spelled through the setting's compiler
-data (`argument S`); and the bounds of its overrun and key collisions by the configuration's
-figures. The configuration's own argument proves it (`CompletenessFacts.published`). -/
+data (`argument S`); and the bounds of its overrun, key collisions and search failure by the
+configuration's figures. The configuration's own argument proves it
+(`CompletenessFacts.published`). -/
 structure CompletenessFacts
-    (S : Setting I Mg kMin)
+    (S : F₀.model.Grinding γ)
     {Co : ∀ {Inp : Type} {relH : Set (Valuation R F × Inp)}, HonestStrategy R F relH → Type}
     (rej : Oracle S → R.Stmt → (argument S).NIProof → Prop)
     (honestProof : ∀ {Inp : Type} {relH : Set (Valuation R F × Inp)}
@@ -1121,18 +1154,20 @@ structure CompletenessFacts
   overrun_le : (argument S).overrun ≤ overrunBound R F
   /-- The key collisions are at most the configuration's bound. -/
   keyCollision_le : (argument S).keyCollisionBound ≤ keyCollisionBound R F
+  /-- The search failure is at most the configuration's bound. -/
+  searchFailure_le : (argument S).searchFailure ≤ searchFailureBound R F
   /-- The salt length is the configuration's. -/
-  kS_eq : S.kS = R.kS
+  kS_eq : F₀.kS = R.kS
   /-- Completeness in the ROM against adversaries choosing the statement. -/
   completeROM : ∀ {Inp : Type} {relH : Set (Valuation R F × Inp)} (H : HonestStrategy R F relH),
     NARG.ROM.Complete (prover H) (coinLaw H) Vc claimOf (R.hrel relH) fun t =>
       (R.err H : ℝ≥0∞) + (argument S).overrun + (argument S).keyCollisionBound +
-        t / 2 ^ (8 * S.kS)
+        (argument S).searchFailure + t / 2 ^ (8 * F₀.kS)
   /-- Completeness in the QROM against adversaries choosing the statement. -/
   completeQROM : ∀ {Inp : Type} {relH : Set (Valuation R F × Inp)} (H : HonestStrategy R F relH),
     NARG.QROM.Complete queryEncoding (prover H) (coinLaw H) VQc claimOf (R.hrel relH) fun t =>
       (R.err H : ℝ≥0∞) + (argument S).overrun + (argument S).keyCollisionBound +
-        2 * t / 2 ^ (4 * S.kS)
+        (argument S).searchFailure + 2 * t / 2 ^ (4 * F₀.kS)
 
 open Classical in
 /-- **The privacy facts of an argument**: everlasting and query-counted zero knowledge in the QROM
@@ -1144,7 +1179,7 @@ errors to the configuration's figures (overrun, key collisions, salt and Merkle 
 positions). The
 configuration's own argument proves it (`PrivacyFacts.published`). -/
 structure PrivacyFacts
-    (S : Setting I Mg kMin)
+    (S : F₀.model.Grinding γ)
     {k' kN' kS' L' e' : ℕ}
     {Po SC Pl : Type}
     [Fintype Po]
@@ -1173,7 +1208,7 @@ structure PrivacyFacts
       {U : Type} (D : WitnessSampler U Inp),
       NARG.Prover (Query k' kN' kS' L') (Out k' e') R.Stmt U Po (Cd H D))
     (proofLaw : ∀ {Inp : Type} {relH : Set (Valuation R F × Inp)}, HonestStrategy R F relH →
-      (Query S.k S.kN S.kS S.L → Out S.k S.e) → R.Stmt → Inp → PMF Pl) :
+      (Query F₀.k F₀.kN F₀.kS F₀.L → Out F₀.k F₀.e) → R.Stmt → Inp → PMF Pl) :
     Prop where
   /-- Everlasting zero knowledge in the QROM, for statements and honest inputs read from any
   finite types. -/
@@ -1215,9 +1250,9 @@ structure PrivacyFacts
   /-- The key collisions are at most the configuration's bound. -/
   keyCollision_le : (argument S).keyCollisionBound ≤ keyCollisionBound R F
   /-- The salt length is the configuration's. -/
-  kS_eq : S.kS = R.kS
+  kS_eq : F₀.kS = R.kS
   /-- The Merkle salt length is twice the configuration's digest length. -/
-  kN_eq : S.kN = 2 * R.k
+  kN_eq : F₀.kN = 2 * R.k
   /-- The positions are the configuration's. -/
   card_pos : Fintype.card (argument S).Pos = R.pos
 
@@ -1270,7 +1305,7 @@ extraction error** (`GrantedFacts.error_le`, `GrantedFacts.errorSum_le`, `Grante
 `m` trees by `card_treeSig_eq`). -/
 theorem knowledgeErrorROMTyped_le_extractionErrorROM (R : Configuration.{u}) (F : R.GrantedFacts)
     (C : R.ProofSystem) (t : ℕ) :
-    knowledgeErrorROMTyped (setting R F C).k t R.kq
+    knowledgeErrorROMTyped (baseSetting R F C).k t R.kq
         (Fintype.card (argument (setting R F C)).TreeSig) (maxError (R.sound C).error)
         (∑ c, (R.sound C).error c) ≤ extractionErrorROM R F C t := by
   rw [show Fintype.card (argument (setting R F C)).TreeSig = (R.iop C).m from
@@ -1332,22 +1367,26 @@ theorem CompletenessFacts.published (R : Configuration.{u}) (F : R.GrantedFacts)
     intro Inp relH H r s y hy
     rcases r with ⟨σ, c, ν⟩
     have hp : ∀ h, ((prover R F C H).toFn.prove h s y
-        { salt := σ, coins := { iop := c, merkleSalts := ν } }).val = SPBCS.prove
-          (RealizedProgram.ProofSystem.IOP.honest (honestProver R F C H) y c) s σ
-          (setting R F C).encoder ν h ((setting R F C).queries s) := fun h =>
-      (setting R F C).model.toFn_niProver (setting R F C).layout _ (setting R F C).encoder
-        (setting R F C).viewEncoder (proofFormat R F C) h s y _
+        { salt := σ, coins := { iop := c, merkleSalts := ν } }).val =
+          (setting R F C).prove (RealizedProgram.ProofSystem.IOP.honest (honestProver R F C H) y c) s
+            σ (baseSetting R F C).encoder (ν ∘ Pos.withGrinding (R.iop C).grind (setting R F C)) h
+            ((baseSetting R F C).queries s) := fun h =>
+      (argument (setting R F C)).toFn_niProver (baseSetting R F C).layout _
+        ((R.T C).grindSearch R.kS (F.hb C)) ((R.T C).encoders R.kS (F.hb C))
+        ((R.T C).colsIgnoreNonce R.kS (F.hb C)) ((R.T C).viewEncoder R.kS (F.hb C))
+        ((proofFormat R F C).withGrinding (R.iop C).grind (setting R F C)) h s y _
     refine le_of_eq_of_le (congrArg (probUniform _) (funext fun h => congrArg Not (congrArg
-      (fun π => (setting R F C).model.Accepts h s π ((setting R F C).queries s)) (hp h)))) ?_
+      (fun π => (argument (setting R F C)).Accepts h s π (queries R F C s)) (hp h)))) ?_
     have h := ((F.e2e C H (verifierQueries_le R F C)
       (proofFormat R F C)).completeness c).completeness
-      s y ν σ hy
+      s y (ν ∘ Pos.withGrinding (R.iop C).grind (setting R F C)) σ hy
     rwa [ROM.probUniform_unit_prod] at h
   overrun_le := Common.overrun_le R F C
   keyCollision_le := by
-    show _ ≤ SPBCS.keyCollision R.rounds R.k
-    rw [← F.k_eq C, SPBCS.keyCollisionBound, SPTerm.size_eq_sum]
-    exact SPBCS.keyCollision_mono (F.rounds_le C) _
+    show _ ≤ SPBCS.keyCollision R.keys R.k
+    rw [← F.k_eq C, SPBCS.keyCollisionBound]
+    exact SPBCS.keyCollision_mono (F.keys_le C) _
+  searchFailure_le := F.searchFailure_le C
   kS_eq := rfl
   completeROM H := (F.e2e C H (verifierQueries_le R F C) (proofFormat R F C)).completeROM
   completeQROM H := (F.e2e C H (verifierQueries_le R F C) (proofFormat R F C)).completeQROM
@@ -1394,9 +1433,9 @@ theorem PrivacyFacts.published (R : Configuration.{u}) (F : R.GrantedFacts) (C :
     (F.e2e C H (verifierQueries_le R F C) (proofFormat R F C)).witnessIndist eX eW Q ℓ
   overrun_le := Common.overrun_le R F C
   keyCollision_le := by
-    show _ ≤ SPBCS.keyCollision R.rounds R.k
-    rw [← F.k_eq C, SPBCS.keyCollisionBound, SPTerm.size_eq_sum]
-    exact SPBCS.keyCollision_mono (F.rounds_le C) _
+    show _ ≤ SPBCS.keyCollision R.keys R.k
+    rw [← F.k_eq C, SPBCS.keyCollisionBound]
+    exact SPBCS.keyCollision_mono (F.keys_le C) _
   kS_eq := rfl
   kN_eq := by
     change 2 * (R.T C).k = _
@@ -1475,13 +1514,14 @@ open Common
 variable (R : Configuration)
   {ι : Type} {n : ι → ℕ} {P : (j : ι) → ProtocolSpec (n j)}
   [∀ j i, Fintype ((P j).Challenge i)] [∀ j i, DecidableEq ((P j).Challenge i)]
-  {tm : SPTerm ι} {I : SPIOP P tm R.Stmt} {Mg : Merges tm} {kMin : ℕ}
-  {S : Setting I Mg kMin}
+  {γ : GrindRoles n} {tm : SPTerm ι} {I : SPIOP P tm R.Stmt} {Mg : Merges tm}
+  {kMin : ℕ} {F₀ : Setting I Mg kMin}
+  {S : F₀.model.Grinding γ}
   {Pf : Type}
   {kq : ℕ}
-  {VQ : NARG.QROM.Verifier (queryBits S.k S.kN S.kS S.L) S.k S.e (Claim R.Stmt Pf) R.Stmt}
-  {V : NARG.ROM.Verifier (Query S.k S.kN S.kS S.L) (Out S.k S.e) (Claim R.Stmt Pf) R.Stmt}
-  {E : CausalExtractor P tm R.Stmt R.Wit}
+  {VQ : NARG.QROM.Verifier (queryBits F₀.k F₀.kN F₀.kS F₀.L) F₀.k F₀.e (Claim R.Stmt Pf) R.Stmt}
+  {V : NARG.ROM.Verifier (Query F₀.k F₀.kN F₀.kS F₀.L) (Out F₀.k F₀.e) (Claim R.Stmt Pf) R.Stmt}
+  {E : CausalExtractor (withGrindingP P γ) tm R.Stmt R.Wit}
   {κ : ℝ≥0}
   {errQ errR : ℕ → ℝ≥0∞}
   (knowledgeFacts : KnowledgeFacts R S Pf kq VQ V E κ errQ errR)
@@ -1604,8 +1644,9 @@ open Common
 variable (R : Configuration) (F : R.GrantedFacts)
   {ι : Type} {n : ι → ℕ} {P : (j : ι) → ProtocolSpec (n j)}
   [∀ j i, Fintype ((P j).Challenge i)] [∀ j i, DecidableEq ((P j).Challenge i)]
-  {tm : SPTerm ι} {I : SPIOP P tm R.Stmt} {Mg : Merges tm} {kMin : ℕ}
-  {S : Setting I Mg kMin}
+  {γ : GrindRoles n} {tm : SPTerm ι} {I : SPIOP P tm R.Stmt} {Mg : Merges tm}
+  {kMin : ℕ} {F₀ : Setting I Mg kMin}
+  {S : F₀.model.Grinding γ}
   {Co : ∀ {Inp : Type} {relH : Set (Valuation R F × Inp)}, HonestStrategy R F relH → Type}
   {rej : Oracle S → R.Stmt → (argument S).NIProof → Prop}
   {honestProof : ∀ {Inp : Type} {relH : Set (Valuation R F × Inp)}
@@ -1629,27 +1670,27 @@ namespace Common
 /-! ## Completeness -/
 
 /-- **Completeness of the argument** (paper `thm:e2e`(1) at a fixed statement:
-`CompletenessFacts.complete` with `CompletenessFacts.overrun_le` and
-`CompletenessFacts.keyCollision_le`): on an honest input `y` at the statement `s`, at every value
+`CompletenessFacts.complete` with `CompletenessFacts.overrun_le`,
+`CompletenessFacts.keyCollision_le` and `CompletenessFacts.searchFailure_le`): on an honest input `y` at the statement `s`, at every value
 `r` of the honest prover's coins (`Co`: at the configuration's argument the salt, the IOP prover's
 coins and the Merkle salts), over a uniform oracle the honest proof is rejected (`rej`) with
-probability at most `err H + rounds/2^chernoff + C(rounds, 2)/2^(8k)` (the strategy's completeness
-error, the overrun and the key collisions). -/
+probability at most `err H + rounds/2^chernoff + C(keys, 2)/2^(8k) + searchFailure` (the
+strategy's completeness error, the overrun, the key collisions and the search failure). -/
 @[config_template headline]
 theorem completeness {Inp : Type} {relH : Set (Valuation R F × Inp)} (H : HonestStrategy R F relH)
     (r : Co H) {s : R.Stmt} {y : Inp} (hy : (s, y) ∈ R.hrel relH) :
     Pr[h ← Oracle S : rej h s (honestProof H h s y r)] ≤ completenessError R F H :=
   (completenessFacts.complete H r hy).trans <| by
     rw [SPBCS.completenessError]
-    exact add_le_add (add_le_add le_rfl completenessFacts.overrun_le)
-      completenessFacts.keyCollision_le
+    exact add_le_add (add_le_add (add_le_add le_rfl completenessFacts.overrun_le)
+      completenessFacts.keyCollision_le) completenessFacts.searchFailure_le
 
 /-- **Completeness of the argument at a drawn honest input** (the `completenessOfSampler` form of
 `Common.completeness`, `WitnessSampler.prob_draw_le`): for a witness sampler `D` whose honest input
 on the proof query `u` is outside the honest relation at the statement `s` with probability at most
 `η` (`hD`), at every value `r` of the honest prover's coins, over the sampler's coins and a uniform
 oracle the honest proof at the drawn input is rejected with probability at most
-`err H + rounds/2^chernoff + C(rounds, 2)/2^(8k) + η`. -/
+`err H + rounds/2^chernoff + C(keys, 2)/2^(8k) + searchFailure + η`. -/
 @[config_template]
 theorem completeness_of_sampler {Inp : Type} {relH : Set (Valuation R F × Inp)}
     (H : HonestStrategy R F relH) (r : Co H) {U : Type} (D : WitnessSampler U Inp)
@@ -1662,12 +1703,12 @@ theorem completeness_of_sampler {Inp : Type} {relH : Set (Valuation R F × Inp)}
 /-- **Completeness of the argument on its honest inputs** (`Common.completeness` at the fixed
 honest strategy, whose completeness error is `0`): on a valid honest input `y` at its statement, at
 every value of the honest prover's coins, over a uniform oracle the honest proof is rejected with
-probability at most `rounds/2^chernoff + C(rounds, 2)/2^(8k)`. -/
+probability at most `rounds/2^chernoff + C(keys, 2)/2^(8k) + searchFailure`. -/
 @[config_template headline]
 theorem completeness_honest (r : Co R.strategy) (y : R.HonestIn) :
     Pr[h ← Oracle S : rej h (R.stmtOfHonest y)
         (honestProof R.strategy h (R.stmtOfHonest y) y r)] ≤
-      overrunBound R F + keyCollisionBound R F := by
+      overrunBound R F + keyCollisionBound R F + searchFailureBound R F := by
   have h := completeness R F completenessFacts R.strategy r (F.stmtOfHonest_mem y)
   rwa [completenessError, F.exact, ENNReal.coe_zero, zero_add] at h
 
@@ -1680,19 +1721,19 @@ namespace AdaptiveCompleteness
 honest strategy `H`, the prover `prover`, with its coin law, is complete for the verifier `Vc`:
 every classical `t`-query adversary that outputs a statement and an honest input after its queries
 makes the honest proof of a valid pair rejected with probability at most `err H + rounds/2^chernoff
-+ C(rounds, 2)/2^(8k) + t/2^(8 kS)`. -/
++ C(keys, 2)/2^(8k) + searchFailure + t/2^(8 kS)`. -/
 @[config_template headline]
 theorem completeness_adaptive_rom {Inp : Type} {relH : Set (Valuation R F × Inp)}
     (H : HonestStrategy R F relH) :
     NARG.ROM.Complete (prover H) (coinLaw H) Vc claimOf (R.hrel relH)
       (completenessErrorROM R F H) :=
   fun t 𝒜 => (completenessFacts.completeROM H t 𝒜).trans <| by
-    have hS : (t : ℝ≥0∞) / 2 ^ (8 * S.kS) = t / 2 ^ (8 * R.kS) := by
+    have hS : (t : ℝ≥0∞) / 2 ^ (8 * F₀.kS) = t / 2 ^ (8 * R.kS) := by
       rw [completenessFacts.kS_eq]
     beta_reduce
     rw [hS]
-    exact add_le_add (add_le_add (add_le_add le_rfl completenessFacts.overrun_le)
-      completenessFacts.keyCollision_le) le_rfl
+    exact add_le_add (add_le_add (add_le_add (add_le_add le_rfl completenessFacts.overrun_le)
+      completenessFacts.keyCollision_le) completenessFacts.searchFailure_le) le_rfl
 
 /-- **Completeness of the argument in the QROM** (paper `thm:e2e`(1) in the QROM;
 `def:narg-complete`, `NARG.QROM.Complete`; Unruh 2017 Definition 5, p. 14;
@@ -1700,39 +1741,41 @@ theorem completeness_adaptive_rom {Inp : Type} {relH : Set (Valuation R F × Inp
 `queryEncoding`, with its coin law, is complete for the verifier `VQc`: every `t`-query adversary
 of `def:adversary` that outputs a statement and an honest input after its queries makes the honest
 proof of a valid pair rejected with probability at most
-`err H + rounds/2^chernoff + C(rounds, 2)/2^(8k) + 2 t/2^(4 kS)`. -/
+`err H + rounds/2^chernoff + C(keys, 2)/2^(8k) + searchFailure + 2 t/2^(4 kS)`. -/
 @[config_template headline]
 theorem completeness_adaptive_qrom {Inp : Type} {relH : Set (Valuation R F × Inp)}
     (H : HonestStrategy R F relH) :
     NARG.QROM.Complete queryEncoding (prover H) (coinLaw H) VQc claimOf (R.hrel relH)
       (completenessErrorQROM R F H) :=
   fun t 𝒜 => (completenessFacts.completeQROM H t 𝒜).trans <| by
-    have hS : 2 * (t : ℝ≥0∞) / 2 ^ (4 * S.kS) = 2 * t / 2 ^ (4 * R.kS) := by
+    have hS : 2 * (t : ℝ≥0∞) / 2 ^ (4 * F₀.kS) = 2 * t / 2 ^ (4 * R.kS) := by
       rw [completenessFacts.kS_eq]
     beta_reduce
     rw [hS]
-    exact add_le_add (add_le_add (add_le_add le_rfl completenessFacts.overrun_le)
-      completenessFacts.keyCollision_le) le_rfl
+    exact add_le_add (add_le_add (add_le_add (add_le_add le_rfl completenessFacts.overrun_le)
+      completenessFacts.keyCollision_le) completenessFacts.searchFailure_le) le_rfl
 
 /-- **Completeness of the argument in the ROM on its honest inputs** (`completeness_adaptive_rom`
 at the fixed honest strategy, whose completeness error is `0`): the prover is complete for the
-verifier at error `rounds/2^chernoff + C(rounds, 2)/2^(8k) + t/2^(8 kS)` against classical
-`t`-query adversaries. -/
+verifier at error `rounds/2^chernoff + C(keys, 2)/2^(8k) + searchFailure + t/2^(8 kS)` against
+classical `t`-query adversaries. -/
 @[config_template]
 theorem completeness_adaptive_honest_rom :
     NARG.ROM.Complete (prover R.strategy) (coinLaw R.strategy) Vc claimOf (R.hrel R.relH)
-      fun t => overrunBound R F + keyCollisionBound R F + t / 2 ^ (8 * R.kS) :=
+      fun t => overrunBound R F + keyCollisionBound R F + searchFailureBound R F +
+        t / 2 ^ (8 * R.kS) :=
   fun t 𝒜 => (completeness_adaptive_rom R F completenessFacts R.strategy t 𝒜).trans_eq <| by
     rw [completenessErrorROM, Common.completenessError, F.exact, ENNReal.coe_zero, zero_add]
 
 /-- **Completeness of the argument in the QROM on its honest inputs** (`completeness_adaptive_qrom`
 at the fixed honest strategy, whose completeness error is `0`): the prover is complete for the
-verifier at error `rounds/2^chernoff + C(rounds, 2)/2^(8k) + 2 t/2^(4 kS)` against `t`-query
-adversaries of `def:adversary`. -/
+verifier at error `rounds/2^chernoff + C(keys, 2)/2^(8k) + searchFailure + 2 t/2^(4 kS)` against
+`t`-query adversaries of `def:adversary`. -/
 @[config_template]
 theorem completeness_adaptive_honest_qrom :
     NARG.QROM.Complete queryEncoding (prover R.strategy) (coinLaw R.strategy) VQc claimOf
-      (R.hrel R.relH) fun t => overrunBound R F + keyCollisionBound R F + 2 * t / 2 ^ (4 * R.kS) :=
+      (R.hrel R.relH) fun t => overrunBound R F + keyCollisionBound R F + searchFailureBound R F +
+        2 * t / 2 ^ (4 * R.kS) :=
   fun t 𝒜 => (completeness_adaptive_qrom R F completenessFacts R.strategy t 𝒜).trans_eq <| by
     rw [completenessErrorQROM, Common.completenessError, F.exact, ENNReal.coe_zero, zero_add]
 
@@ -1743,12 +1786,12 @@ namespace PaperRelation
 /-- **Completeness of the argument on the relation's pairs** (`Common.completeness_honest` at the
 honest input `B.honestOf x w hp` of a pair `(x, w)` of `B.rel`, at the statement `x`): at every
 value of the honest prover's coins, over a uniform oracle the honest proof of `p`'s statement is
-rejected with probability at most `rounds/2^chernoff + C(rounds, 2)/2^(8k)`. -/
+rejected with probability at most `rounds/2^chernoff + C(keys, 2)/2^(8k) + searchFailure`. -/
 @[config_template headline]
 theorem completeness_of_rel (B : R.HonestOf) (r : Co R.strategy) {x : R.Stmt} {w : R.Wit}
     (hp : (x, w) ∈ B.rel) :
     Pr[h ← Oracle S : rej h x (honestProof R.strategy h x (B.honestOf x w hp) r)] ≤
-      overrunBound R F + keyCollisionBound R F := by
+      overrunBound R F + keyCollisionBound R F + searchFailureBound R F := by
   have h := completeness_honest R F completenessFacts r (B.honestOf x w hp)
   rwa [B.stmtOfHonest_honestOf x w hp] at h
 
@@ -1765,8 +1808,9 @@ open Common
 variable (R : Configuration) (F : R.GrantedFacts)
   {ι : Type} {n : ι → ℕ} {P : (j : ι) → ProtocolSpec (n j)}
   [∀ j i, Fintype ((P j).Challenge i)] [∀ j i, DecidableEq ((P j).Challenge i)]
-  {tm : SPTerm ι} {I : SPIOP P tm R.Stmt} {Mg : Merges tm} {kMin : ℕ}
-  {S : Setting I Mg kMin}
+  {γ : GrindRoles n} {tm : SPTerm ι} {I : SPIOP P tm R.Stmt} {Mg : Merges tm}
+  {kMin : ℕ} {F₀ : Setting I Mg kMin}
+  {S : F₀.model.Grinding γ}
   {k' kN' kS' L' e' : ℕ}
   {Po SC : Type}
   {_ : Fintype Po}
@@ -1796,7 +1840,7 @@ variable (R : Configuration) (F : R.GrantedFacts)
       NARG.Prover (Query k' kN' kS' L') (Out k' e') R.Stmt U Po (Cd H D)}
   {Pl : Type}
   {proofLaw : ∀ {Inp : Type} {relH : Set (Valuation R F × Inp)}, HonestStrategy R F relH →
-      (Query S.k S.kN S.kS S.L → Out S.k S.e) → R.Stmt → Inp → PMF Pl}
+      (Query F₀.k F₀.kN F₀.kS F₀.L → Out F₀.k F₀.e) → R.Stmt → Inp → PMF Pl}
   (privacyFacts : PrivacyFacts R F S prover coinLaw simulator drawn proofLaw)
 
 include privacyFacts
@@ -1901,7 +1945,7 @@ namespace ZeroKnowledgeROM
 `NARG.ROM.ZeroKnowledge`) of the prover against the simulator: every classical adversary with a
 budget of `t` queries over all its steps, whose output does not read the final oracle, with `Q`
 proof queries answered, has advantage at most
-`Q t/2^(8 kS) + Q (Q - 1)/(2 · 2^(8 kS)) + Q · keyCollision rounds k
+`Q t/2^(8 kS) + Q (Q - 1)/(2 · 2^(8 kS)) + Q · keyCollision keys k
 + Q (4 · pos · t + 4 (pos² Q + pos))/2^(16 k) + Q (rounds/2^chernoff + err H)`, a bound of the
 spBCS error `SPBCS.zkErrorROMQuery (err H)` at the configuration's figures:
 `PrivacyFacts.card_pos` gives `pos` positions, `PrivacyFacts.kN_eq` the Merkle salt length,
@@ -1915,7 +1959,7 @@ theorem zero_knowledge_rom {Inp : Type} {relH : Set (Valuation R F × Inp)}
   unfold NARG.ROM.ZeroKnowledgeOn
   refine GordieHowe.ROM.ZeroKnowledge.mono (privacyFacts.zeroKnowledgeROMQuery H) fun t Q => ?_
   have hkc :
-      (SPBCS.keyCollision (tm.size n) S.k).toReal ≤ (SPBCS.keyCollision R.rounds R.k).toReal :=
+      (argument S).keyCollisionBound.toReal ≤ (SPBCS.keyCollision R.keys R.k).toReal :=
     ENNReal.toReal_mono (SPBCS.keyCollision_ne_top _ _) privacyFacts.keyCollision_le
   have hov : (argument S).overrun.toReal ≤ R.rounds / 2 ^ R.chernoff := by
     have h := ENNReal.toReal_mono (ENNReal.div_lt_top (by simp) (by simp)).ne
@@ -1924,12 +1968,12 @@ theorem zero_knowledge_rom {Inp : Type} {relH : Set (Valuation R F × Inp)}
       ENNReal.toReal_ofNat] at h
   have hU : (Fintype.card (argument S).Pos : ℝ) = R.pos := by
     exact_mod_cast privacyFacts.card_pos
-  have hN : (2 : ℝ) ^ (8 * S.kN) = 2 ^ (16 * R.k) := by
+  have hN : (2 : ℝ) ^ (8 * F₀.kN) = 2 ^ (16 * R.k) := by
     rw [privacyFacts.kN_eq]
     congr 1
     ring
   have hQ : (0 : ℝ) ≤ Q := Nat.cast_nonneg Q
-  have hS : (2 : ℝ) ^ (8 * S.kS) = 2 ^ (8 * R.kS) := by rw [privacyFacts.kS_eq]
+  have hS : (2 : ℝ) ^ (8 * F₀.kS) = 2 ^ (8 * R.kS) := by rw [privacyFacts.kS_eq]
   rw [zkErrorQueryROM, Common.keyCollisionBound, SPBCS.zkErrorROMQuery, hU, hN, hS]
   exact add_le_add (add_le_add (add_le_add (add_le_add le_rfl le_rfl)
     (mul_le_mul_of_nonneg_left hkc hQ)) le_rfl)
@@ -1945,7 +1989,7 @@ every query counted (Unruh 2017 Definition 6, p. 14, over the paper's `(t, Q)`-a
 `def:adversary`, `NARG.QROM.ZeroKnowledge`) of the prover against the simulator, for all finite
 statement and witness types: every adversary making at most `t` queries on every branch, over all
 its query slots and its post phase, with `Q` proof queries answered, has advantage at most
-`4 Q t/2^(4 kS) + Q (Q - 1)/2^(8 kS) + Q · keyCollision rounds k + Q (4 t √pos/2^(8 k)
+`4 Q t/2^(4 kS) + Q (Q - 1)/2^(8 kS) + Q · keyCollision keys k + Q (4 t √pos/2^(8 k)
 + 3 (pos + pos² Q + pos²)/2^(16 k)) + Q (rounds/2^chernoff + err H)`, a bound of the spBCS error
 `SPBCS.zkErrorQuery (err H)` at the configuration's figures: `PrivacyFacts.card_pos` gives `pos`
 positions, `PrivacyFacts.kN_eq` the Merkle salt length, `PrivacyFacts.keyCollision_le` the key
@@ -1959,7 +2003,7 @@ theorem zero_knowledge_qrom {Inp : Type} {relH : Set (Valuation R F × Inp)}
   have hb : ∀ t Q : ℕ, (argument S).zkErrorQuery (R.err H) t Q ≤ zkErrorQueryQROM R F H t Q := by
     intro t Q
     have hkc :
-      (SPBCS.keyCollision (tm.size n) S.k).toReal ≤ (SPBCS.keyCollision R.rounds R.k).toReal :=
+      (argument S).keyCollisionBound.toReal ≤ (SPBCS.keyCollision R.keys R.k).toReal :=
       ENNReal.toReal_mono (SPBCS.keyCollision_ne_top _ _) privacyFacts.keyCollision_le
     have hov : (argument S).overrun.toReal ≤ R.rounds / 2 ^ R.chernoff := by
       have h := ENNReal.toReal_mono (ENNReal.div_lt_top (by simp) (by simp)).ne
@@ -1968,17 +2012,17 @@ theorem zero_knowledge_qrom {Inp : Type} {relH : Set (Valuation R F × Inp)}
         ENNReal.toReal_ofNat] at h
     have hU : (Fintype.card (argument S).Pos : ℝ) = R.pos := by
       exact_mod_cast privacyFacts.card_pos
-    have h4 : (2 : ℝ) ^ (4 * S.kN) = 2 ^ (8 * R.k) := by
+    have h4 : (2 : ℝ) ^ (4 * F₀.kN) = 2 ^ (8 * R.k) := by
       rw [privacyFacts.kN_eq]
       congr 1
       ring
-    have h8 : (2 : ℝ) ^ (8 * S.kN) = 2 ^ (16 * R.k) := by
+    have h8 : (2 : ℝ) ^ (8 * F₀.kN) = 2 ^ (16 * R.k) := by
       rw [privacyFacts.kN_eq]
       congr 1
       ring
     have hQ : (0 : ℝ) ≤ Q := Nat.cast_nonneg Q
-    have hS4 : (2 : ℝ) ^ (4 * S.kS) = 2 ^ (4 * R.kS) := by rw [privacyFacts.kS_eq]
-    have hS8 : (2 : ℝ) ^ (8 * S.kS) = 2 ^ (8 * R.kS) := by rw [privacyFacts.kS_eq]
+    have hS4 : (2 : ℝ) ^ (4 * F₀.kS) = 2 ^ (4 * R.kS) := by rw [privacyFacts.kS_eq]
+    have hS8 : (2 : ℝ) ^ (8 * F₀.kS) = 2 ^ (8 * R.kS) := by rw [privacyFacts.kS_eq]
     rw [zkErrorQueryQROM, Common.keyCollisionBound, SPBCS.zkErrorQuery, hU, h4, h8, hS4, hS8]
     exact add_le_add (add_le_add (add_le_add (add_le_add le_rfl le_rfl)
       (mul_le_mul_of_nonneg_left hkc hQ)) le_rfl)
@@ -1996,7 +2040,8 @@ open Common
 variable (R : Configuration) (F : R.GrantedFacts)
   {ι : Type} {n : ι → ℕ} {P : (j : ι) → ProtocolSpec (n j)}
   [∀ j i, Fintype ((P j).Challenge i)] [∀ j i, DecidableEq ((P j).Challenge i)]
-  {tm : SPTerm ι} {I : SPIOP P tm R.Stmt} {Mg : Merges tm} {kMin : ℕ}
+  {γ : GrindRoles n} {tm : SPTerm ι} {I : SPIOP P tm R.Stmt} {Mg : Merges tm}
+  {kMin : ℕ} {F₀ : Setting I Mg kMin}
   {SEw SEf : (ℕ → ℕ → ℝ≥0∞) → Prop}
   {SEo : (ℕ → ℕ → ℕ → ℝ≥0∞) → Prop}
   {errSE : ℕ → ℕ → ℝ≥0∞}

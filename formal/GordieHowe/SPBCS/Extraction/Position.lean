@@ -12,8 +12,9 @@ public import GordieHowe.Model.IOP.RBR
 
 - `SPBCS.TreeIdx P nTrees`: a tree of a protocol whose prover message `i` carries `nTrees i` trees
   (`msg`, `tree`).
-- `SPBCS.Position P nTrees nLeaves`: a query position, a leaf of one of those trees (`msg`, `tree`,
-  `leaf`); `Position.treeIdx` is its tree.
+- `SPBCS.PositionAt Msg nTrees nLeaves`: a query position at the shapes it reads, a leaf of one of
+  the trees of a message (`msg`, `tree`, `leaf`); `SPBCS.Position P nTrees nLeaves` is it at the
+  prover messages of `P`, and `Position.treeIdx` its tree.
 
 The compiled IOPs (`GordieHowe/Model/IOP/SPIOP.lean`) index their Merkle trees and leaves by these.
 -/
@@ -88,37 +89,43 @@ theorem sum_map_list {M : Type*} [AddCommMonoid M] (f : TreeIdx P nTrees → M) 
 
 end TreeIdx
 
-/-- **A query position** of a protocol `P` whose prover message `i` carries `nTrees i` trees with
-`nLeaves i t` leaves: a prover message, one of its trees, and a leaf of that tree. -/
-structure Position {n : ℕ} (P : ProtocolSpec n) (nTrees : P.MessageIdx → ℕ)
-    (nLeaves : (i : P.MessageIdx) → Fin (nTrees i) → ℕ) where
+/-- **A query position at the shapes it reads**: messages `Msg`, message `i` carrying `nTrees i`
+trees with `nLeaves i t` leaves; a message, one of its trees, and a leaf of that tree. It reads no
+message type, so a protocol with grinding has the positions of the protocol without
+(`IOP.SPIOP.withGrinding`). -/
+structure PositionAt (Msg : Type) (nTrees : Msg → ℕ) (nLeaves : (i : Msg) → Fin (nTrees i) → ℕ) where
   /-- The prover message. -/
-  msg : P.MessageIdx
+  msg : Msg
   /-- The tree of the message. -/
   tree : Fin (nTrees msg)
   /-- The leaf of the tree. -/
   leaf : Fin (nLeaves msg tree)
 
-namespace Position
+/-- **A query position** of a protocol `P` whose prover message `i` carries `nTrees i` trees with
+`nLeaves i t` leaves (`PositionAt` at `P`'s prover messages). -/
+abbrev Position {n : ℕ} (P : ProtocolSpec n) (nTrees : P.MessageIdx → ℕ)
+    (nLeaves : (i : P.MessageIdx) → Fin (nTrees i) → ℕ) : Type :=
+  PositionAt P.MessageIdx nTrees nLeaves
 
-variable {n : ℕ} {P : ProtocolSpec n} {nTrees : P.MessageIdx → ℕ}
-  {nLeaves : (i : P.MessageIdx) → Fin (nTrees i) → ℕ}
+namespace PositionAt
+
+variable {Msg : Type} {nTrees : Msg → ℕ} {nLeaves : (i : Msg) → Fin (nTrees i) → ℕ}
 
 /-- A query position is a nested dependent pair of a message, a tree and a leaf. -/
 def equivSigma :
-    Position P nTrees nLeaves ≃ Σ i : P.MessageIdx, Σ t : Fin (nTrees i), Fin (nLeaves i t) where
+    PositionAt Msg nTrees nLeaves ≃ Σ i : Msg, Σ t : Fin (nTrees i), Fin (nLeaves i t) where
   toFun p := ⟨p.msg, p.tree, p.leaf⟩
   invFun s := ⟨s.1, s.2.1, s.2.2⟩
   left_inv _ := rfl
   right_inv _ := rfl
 
-instance [DecidableEq P.MessageIdx] : DecidableEq (Position P nTrees nLeaves) :=
+instance [DecidableEq Msg] : DecidableEq (PositionAt Msg nTrees nLeaves) :=
   equivSigma.decidableEq
 
-instance [Fintype P.MessageIdx] : Fintype (Position P nTrees nLeaves) :=
+instance [Fintype Msg] : Fintype (PositionAt Msg nTrees nLeaves) :=
   Fintype.ofEquiv _ equivSigma.symm
 
-end Position
+end PositionAt
 
 namespace Position
 

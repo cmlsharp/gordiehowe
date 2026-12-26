@@ -31,6 +31,11 @@
 //     H, Z (or sigma, the rounds and E), salts, opened columns or Merkle
 //     path, and with empty runs
 //     before the opened columns (which the published reader takes).
+// At both V2 parameter sets the ML-DSA-44 emulated proof of possession
+// also compiles at the highest target (every round at most 2 / |K|), its
+// lookup phase ground by 13 bits at V2Params and 14 at V2QParams (the
+// compile report lists each with its expected attempts), and its proof
+// verifies.
 // The tests also check the profile lists: the benches' (AllProfiles) holds
 // both V2 parameters, the typed tests' (PublishedProfiles) neither, and a
 // profile's name, Lean parameter set and ECDSA domain are found by its id.
@@ -40,6 +45,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
@@ -183,9 +189,7 @@ void expect_polynomial_test(const std::string &config, const C &rom,
       EXPECT_EQ(p.target, double(half) / 2);
       EXPECT_FALSE(p.target_fallback);
       EXPECT_GT(p.round_target_num, 0u);
-      static_assert(!V2::kFormat.allow_second_lookup &&
-                    V2::kFormat.min_skip_width == 16);
-      EXPECT_EQ(p.allow_second_lookup, r.allow_second_lookup);
+      static_assert(V2::kFormat.min_skip_width == 16);
       EXPECT_EQ(p.min_skip_width,
                 r.min_skip_width != 0 ? r.min_skip_width : 16u);
       EXPECT_GE(p.reach_half, half);
@@ -198,13 +202,25 @@ void expect_polynomial_test(const std::string &config, const C &rom,
           EXPECT_EQ(b.width, r.min_skip_width) << b.name;
         }
       }
-      size_t lookups = 0;
-      for (const auto &c : p.challenges)
-        if (c.label.rfind("alpha:", 0) == 0) {
-          ++lookups;
-          EXPECT_EQ(c.copies, r.allow_second_lookup ? 2u : 1u) << c.label;
-        }
-      if (r.allow_second_lookup) EXPECT_EQ(lookups, 1u);
+      // Each phase meets the round target at its grind (compiler/
+      // round_target.h): S <= B 2^w, w at most kMaxGrindBits, w the
+      // system's grind of the phase; and some phase of the emulated
+      // applications' odd domain is ground (their lookup's numerator is
+      // above the target's).
+      bool ground = false;
+      for (const auto &x : p.own_rounds) {
+        if (x.name.rfind("phase", 0) != 0) continue;
+        const size_t k = std::stoul(x.name.substr(5));
+        EXPECT_EQ(x.grind, v2.phase_grind(k)) << x.name;
+        EXPECT_LE(x.grind, kMaxGrindBits) << x.name;
+        EXPECT_LE((unsigned __int128)x.num,
+                  (unsigned __int128)p.round_target_num << x.grind)
+            << x.name;
+        ground = ground || x.grind != 0;
+      }
+      if (config != "mdoc" && config != "ml-native" &&
+          p.characteristic != 2)
+        EXPECT_TRUE(ground) << config;
       std::printf("V2_REACH config=%s profile=%s domain=%s target_half=%zu "
                   "reach_half=%zu reach_num=%llu round=%s\n",
                   config.c_str(), V2::kId, v2.domain(d).name.c_str(), half,
@@ -377,7 +393,7 @@ void expect_polynomial_test(const std::string &config, const C &rom,
     // A byte changed in each domain's H, Z, salts, opened columns and
     // Merkle path, and an element removed from H or from Z (the rest of
     // the proof then parses at other offsets).
-    size_t at = pb.seed + pb.late_total();
+    size_t at = pb.seed + pb.grind_total() + pb.late_total();
     for (size_t d = 0; d < pb.domains.size(); ++d) {
       SCOPED_TRACE("domain " + pb.domains[d].name);
       const ZkProofBytes &z = pb.domains[d].zk;
@@ -385,12 +401,14 @@ void expect_polynomial_test(const std::string &config, const C &rom,
       const size_t h = at + pb.domains[d].batch + z.root + z.sumcheck +
                        z.packed_m + z.extension_m;
       const size_t zs = h + z.y_ldt;
-      const size_t salts = zs + z.y_dot + z.y_quad_0 + z.y_quad_2;
+      // The column round's nonce (z.grind bytes) lies before the salts.
+      const size_t nonce = zs + z.y_dot + z.y_quad_0 + z.y_quad_2;
+      const size_t salts = nonce + z.grind;
       const size_t columns = salts + z.nonces;
       const size_t path = columns + z.columns + z.column_runs + z.path_count;
-      for (const size_t off : {h, zs - 1, zs, salts - 1, salts, columns - 1,
-                               path - z.path_count - 1, path,
-                               path + z.path - 1}) {
+      for (const size_t off :
+           {h, zs - 1, zs, nonce, salts - 1, salts, columns - 1,
+            path - z.path_count - 1, path, path + z.path - 1}) {
         bad = b;
         bad[off] ^= 0x01;
         EXPECT_TRUE(rejects(prep_v2, bad)) << "byte " << off - at;
@@ -428,10 +446,10 @@ void expect_polynomial_test(const std::string &config, const C &rom,
       const std::vector<uint8_t> p = v2_side ? prep_v2.prove(w_v2, rng, o2)
                                              : prep_rom.prove(w_rom, rng, o2);
       const ZkProofBytes &z = pb2.domains.at(0).zk;
-      const size_t columns = pb2.seed + pb2.late_total() +
+      const size_t columns = pb2.seed + pb2.grind_total() + pb2.late_total() +
                              pb2.domains[0].batch + z.root + z.sumcheck +
                              z.packed_m + z.extension_m + z.y_ldt + z.y_dot +
-                             z.y_quad_0 + z.y_quad_2 + z.nonces;
+                             z.y_quad_0 + z.y_quad_2 + z.grind + z.nonces;
       std::vector<uint8_t> q(p.begin(), p.begin() + columns);
       q.insert(q.end(), 8, 0);
       q.insert(q.end(), p.begin() + columns, p.end());
@@ -470,6 +488,82 @@ void mldsa44_emulated() {
 }
 TEST(V2Profile, MlDsa44Emulated) { mldsa44_emulated<ROMParams, V2Params>(); }
 TEST(V2QProfile, MlDsa44Emulated) { mldsa44_emulated<QROMParams, V2QParams>(); }
+
+// An environment variable set for a scope.
+struct ScopedEnv {
+  std::string name;
+  ScopedEnv(const char *n, const char *value) : name(n) {
+    ::setenv(n, value, 1);
+  }
+  ~ScopedEnv() { ::unsetenv(name.c_str()); }
+};
+
+// The ML-DSA-44 emulated proof of possession at V2's highest target (every
+// round at most 2 / |K|, the skip opened to width 1), the measurement's
+// highest-target row. Its odd domain's lookup phase (phase 1) needs the
+// largest phase grind of the measured programs, WANT bits (13 at V2Params,
+// 14 at V2QParams). The system compiles with that grind on phase 1, no
+// phase is ground by more, every phase round meets the target at its
+// grind, the compile report lists phase 1 for both domains with WANT bits
+// and 2^WANT expected attempts, and a proof verifies.
+template <class V2>
+void mldsa44_emulated_highest_target(unsigned want) {
+  namespace e = mldsa::emulated;
+  using S = mldsa::MLDSA44;
+  const ScopedEnv target("GH_ROUND_TARGET", "n2");
+  const ScopedEnv width("GH_MIN_SKIP_WIDTH", "1");
+  const auto &ex = mldsa::support::benchmark_example<S>();
+  const mldsa::support::Existing<S> old{ex};
+  const auto sig = old.signature();
+  e::Env<V2> env;
+  e::MLDSAEmulatedSystem<V2, S> sys(env, ex.msg.size(), ex.ctx.size());
+  const auto c = sys.compile();
+  EXPECT_EQ(c->phase_grind(1), want);
+  for (const auto &[k, w] : c->phase_grinds()) EXPECT_LE(w, want) << k;
+  for (size_t d = 0; d < c->num_domains(); ++d) {
+    const DomainPlan p = c->compiled_domain(d).plan();
+    EXPECT_EQ(p.round_target_num, 2u) << c->domain(d).name;
+    for (const auto &x : p.own_rounds) {
+      if (x.name.rfind("phase", 0) != 0) continue;
+      EXPECT_EQ(x.grind, c->phase_grind(std::stoul(x.name.substr(5))))
+          << x.name;
+      EXPECT_LE((unsigned __int128)x.num,
+                (unsigned __int128)p.round_target_num << x.grind)
+          << x.name;
+    }
+  }
+  // The report's line per domain of phase 1.
+  const std::string report = c->report();
+  const std::string ground = "; the phase is ground by " +
+                             std::to_string(want) + " bits, 2^" +
+                             std::to_string(want) + " = " +
+                             std::to_string(uint64_t{1} << want) +
+                             " expected attempts";
+  for (const char *d : {"H", "A"}) {
+    const size_t at =
+        report.find("domain " + std::string(d) + ", phase 1: ");
+    ASSERT_NE(at, std::string::npos) << d << "\n" << report;
+    const std::string line = report.substr(at, report.find('\n', at) - at);
+    EXPECT_NE(line.find(ground), std::string::npos) << line;
+  }
+  EXPECT_NE(report.find("domain A, phase 1: the round target 2/|K|: the "
+                        "challenges' sum " +
+                        std::string(want == 13 ? "15237" : "17409") +
+                        " needs a grind of " + std::to_string(want) +
+                        " bits" + ground),
+            std::string::npos)
+      << report;
+  const auto prep = c->prepare(sys.statement(ex.pkey, ex.ctx));
+  threads_testing::SeededEngine rng(7);
+  const std::vector<uint8_t> proof = prep.prove(sys.witness(ex.msg, sig), rng);
+  EXPECT_TRUE(prep.verify(proof));
+}
+TEST(V2Profile, MlDsa44EmulatedHighestTarget) {
+  mldsa44_emulated_highest_target<V2Params>(13);
+}
+TEST(V2QProfile, MlDsa44EmulatedHighestTarget) {
+  mldsa44_emulated_highest_target<V2QParams>(14);
+}
 
 // The ML-DSA-44 native proof of possession at PUB and at V2.
 template <class PUB, class V2>
@@ -561,29 +655,26 @@ TEST(V2Profile, ProfileLists) {
 // The tracked applications' targets and the V2 sets' policy, pinned: the
 // set's 2^-113.5 and 2^-236 without a fallback; the mDL at 2^-123; the
 // lattice proofs of possession at 2^-123 (ROM-sized) and 2^-251
-// (QROM-sized), the emulated ones with a second lookup draw in the odd
-// domain, ML-DSA native's odd domain QROM-sized with that and a skip of
+// (QROM-sized), ML-DSA native's odd domain QROM-sized with a skip of
 // width 2, Falcon native's odd domain ROM-sized at 2^-108 (Falcon-512) and
 // 2^-107 (Falcon-1024); the native ML-DSA-44 and -65 rings at 2^-123
 // ROM-sized, the native Falcon rings at 2^-107 and 2^-251, the other rings
-// at the set's; the set's policy: no second lookup draw and no narrower
-// skip.
+// at the set's; the set's policy: no narrower skip.
 namespace pins {
 constexpr bool same(const param_sets::DomainRounds &a, uint16_t half,
-                    bool second_lookup = false, unsigned width = 0) {
-  return a.target_half == half && a.allow_second_lookup == second_lookup &&
-         a.min_skip_width == width;
+                    unsigned width = 0) {
+  return a.target_half == half && a.min_skip_width == width;
 }
 constexpr const param_sets::ProofFormat &v2 = V2Params::kFormat;
 constexpr const param_sets::ProofFormat &v2q = V2QParams::kFormat;
 static_assert(same(v2.lattice_emulated.hash, 246) &&
-              same(v2.lattice_emulated.odd, 246, true));
+              same(v2.lattice_emulated.odd, 246));
 static_assert(same(v2q.lattice_emulated.hash, 502) &&
-              same(v2q.lattice_emulated.odd, 502, true));
+              same(v2q.lattice_emulated.odd, 502));
 static_assert(same(v2.mldsa_native.hash, 246) &&
               same(v2.mldsa_native.odd, 246));
 static_assert(same(v2q.mldsa_native.hash, 502) &&
-              same(v2q.mldsa_native.odd, 502, true, 2));
+              same(v2q.mldsa_native.odd, 502, 2));
 static_assert(same(v2.falcon_native[0].hash, 246) &&
               same(v2.falcon_native[0].odd, 216) &&
               same(v2.falcon_native[1].hash, 246) &&
@@ -646,12 +737,18 @@ static_assert(V2Params::kFormat.mdoc_target_half == 246 &&
               V2Params::kFormat.falcon_native_field_target_half == 212 &&
               V2QParams::kFormat.falcon_native_field_target_half == 0);
 static_assert(V2QParams::kFormat.mdoc_target_half == 0);
-static_assert(!V2Params::kFormat.allow_second_lookup &&
-              V2Params::kFormat.min_skip_width == 16 &&
-              !V2QParams::kFormat.allow_second_lookup &&
+static_assert(V2Params::kFormat.min_skip_width == 16 &&
               V2QParams::kFormat.min_skip_width == 16);
-static_assert(ROMParams::kFormat.allow_second_lookup &&
-              ROMParams::kFormat.min_skip_width == 1 &&
+// The column round's grind: one setting for both V2 sets, none in the
+// published ones.
+static_assert(V2Params::kFormat.column_grind_bits ==
+                  param_sets::kV2ColumnGrindBits &&
+              V2QParams::kFormat.column_grind_bits ==
+                  param_sets::kV2ColumnGrindBits &&
+              V2Params::kFormat.column_grind_gain ==
+                  param_sets::kV2ColumnGrindGain &&
+              ROMParams::kFormat.column_grind_bits == 0);
+static_assert(ROMParams::kFormat.min_skip_width == 1 &&
               ROMParams::kFormat.mdoc_target_half == 0 &&
               ROMParams::kFormat.falcon_native_field_target_half == 0);
 

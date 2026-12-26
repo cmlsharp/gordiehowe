@@ -4,7 +4,6 @@
 module
 
 public import GordieHowe.ProofSystem.Program.Definition
-public import GordieHoweNative.Language.RealizedProgram.Redraws
 
 @[expose] public section
 
@@ -18,10 +17,7 @@ The errors of the soundness IOP (`GordieHowe.RealizedProgram.ProofSystem.soundIO
   challenge (`GordieHowe.RealizedProgram.chalError`: `0` at a realization challenge, which is no
   round of `Π_P₀`) and the realization step's error at it (`GordieHowe.RealizedProgram.realError`:
   per group at a table's `α`, LogUp's `(N_g + T − 1)/(|F| − tmax)`; per MAC keyed by the challenge,
-  `chunks/(|F| − tmax)`; each term squared at a challenge drawn twice); the per-phase error is
-  `GordieHowe.RealizedProgram.phaseError`, within the phase's figure
-  `GordieHowe.RealizedProgram.phaseFigure` (no term for a challenge drawn twice or a redraw, one
-  unit `GordieHowe.RealizedProgram.doubledUnits` per field with a doubled challenge), and the
+  `chunks/(|F| − tmax)`); the per-phase error is `GordieHowe.RealizedProgram.phaseError`, and the
   lowering's events have probability at most it
   (`GordieHowe.RealizedProgram.ProofSystem.eventBound_lowering`, through
   `GordieHowe.RealizedProgram.sum_chalPhase_eq`: the challenge rounds of `Π_P₀` of phase `k + 1` are
@@ -50,33 +46,6 @@ variable (ir : RealizedProgram) (I : Interp)
 challenge and the realization step's error at it. -/
 noncomputable def phaseError (ε : (ir.sourceSpec I).ChallengeIdx → ℝ≥0) (k : Fin ir.phases) : ℝ≥0 :=
   ∑ jj : ir.ChalAt k, (ir.chalError I ε jj.1 + ir.realError I jj.1)
-
-/-- **The units of phase `k + 1`**: the sum of `1/|K|` over the fields with a doubled challenge in
-the phase. -/
-noncomputable def doubledUnits (k : ℕ) : ℝ≥0 :=
-  ((FigCheck.doubledFields ir k).map fun f => (1 : ℝ≥0) / Fintype.card (I f).K).sum
-
-/-- **The figure of phase `k + 1`**: the sum over its challenges drawn once of `Π_P₀`'s round
-error and the realization step's error (no term for a doubled challenge or a redraw,
-`FigCheck.inRedrawPairN`), and one unit per field with a doubled challenge in the phase
-(`doubledUnits`). A phase is one verifier move of the model that covers the challenges of every
-field, so the figure sums over fields. Without redraws it is `phaseError` (`phaseFigure_of_nil`). -/
-noncomputable def phaseFigure (ε : (ir.sourceSpec I).ChallengeIdx → ℝ≥0) (k : Fin ir.phases) :
-    ℝ≥0 :=
-  ∑ jj : ir.ChalAt k, (if FigCheck.inRedrawPairN ir jj.1 = true then 0
-    else ir.chalError I ε jj.1 + ir.realError I jj.1) + ir.doubledUnits I k
-
-variable {ir I}
-
-/-- **Without redraws, no phase has a unit.** -/
-theorem doubledUnits_of_nil (h : ir.redraws = []) (k : ℕ) : ir.doubledUnits I k = 0 := by
-  simp [doubledUnits, FigCheck.doubledFields, redrawOf, h]
-
-/-- **Without redraws, the figure of a phase is its error.** -/
-theorem phaseFigure_of_nil (h : ir.redraws = []) (ε : (ir.sourceSpec I).ChallengeIdx → ℝ≥0)
-    (k : Fin ir.phases) : ir.phaseFigure I ε k = ir.phaseError I ε k := by
-  simp [phaseFigure, phaseError, doubledUnits_of_nil h, redrawOf, FigCheck.inRedrawPairN,
-    FigCheck.isRedrawN, h]
 
 end
 

@@ -31,7 +31,8 @@ The setting with merges (`GordieHowe.SPBCS.Setting`) of the sealed composite
   (`RealizedProgram.ProofSystem.IOP.length_sealedLabel_le`) and `max (sup nb) m` hidden branches
   (`sealedNJ_mul_le`).
 - `sealedPreimages`: the preimage samplers of its samplers.
-- `sealedViewEncoder`: the view encoder of the setting at the sealed views.
+- `sealedViewEncoder`, `sealedColsIgnoreNonce`: the view laws of the sealed compiled model and its
+  columns ignoring the nonce, proof devices.
 - `sealedFormatBounds`: the format bounds of its query phases.
 - The named objects the sealed guarantees are stated through, the sealed counterparts of the
   setting's (`ProofSystemTranscript.verifier`, `verifierROM`, `ProofFormat`, `QueryBudget`,
@@ -54,13 +55,14 @@ namespace ProofSystemTranscript
 
 variable {C : RealizedProgram.ProofSystem.IOP Stmt W rel} {T : ProofSystemTranscript C}
 
-/-- **The rounds' writes of the sealed composite fit in `(maxRounds + 1) · 2^20` bytes**: the
-composite's rounds and the seal's one (`size_sealedTerm`). -/
+/-- **The rounds' writes of the sealed composite fit in `(maxRounds + 1) · maxWrite` bytes**:
+the composite's rounds and the seal's one (`size_sealedTerm`). -/
 theorem sealedRounds_mul_le (hb : T.Bounds) :
-    (∑ q : C.sealedTerm.Leaf, sealRounds C.rounds q.label) * max (2 ^ 20) (9 + T.k) ≤
-      (Configurations.maxRounds + 1) * 2 ^ 20 := by
+    (∑ q : C.sealedTerm.Leaf, sealRounds C.rounds q.label) *
+        max Configurations.maxWrite (9 + T.k) ≤
+      (Configurations.maxRounds + 1) * Configurations.maxWrite := by
   have := hb.k_le
-  rw [max_eq_left (by omega), ← SPTerm.size_eq_sum, C.size_sealedTerm, SPTerm.size_eq_sum]
+  rw [max_eq_left (by simp only [Configurations.maxWrite]; omega), ← SPTerm.size_eq_sum, C.size_sealedTerm, SPTerm.size_eq_sum]
   exact Nat.mul_le_mul_right _ (Nat.add_le_add_right hb.n_le 1)
 
 /-- **The final digests of one chain input of the sealed composite have at most `2^18` bytes**:
@@ -71,26 +73,27 @@ theorem sealedNJ_mul_le (hb : T.Bounds) : C.sealedMerges.nJ * T.k ≤ 2 ^ 8 * 2 
 
 variable (T) (kS : ℕ) (hb : T.MergeBounds kS)
 
-/-- **The write of every prover message of the sealed composite**: the composite's setting's at
-the composite's components, the seal message's write (`sealWrite`) at the seal. -/
-def sealedWrite : ∀ j i, WriteCodec (CompWrite C.sealedCausalIOP T.k j i)
+/-- **The write of every prover message of the sealed composite without grinding**: the
+composite's setting's at the composite's components, the seal message's write (`sealWrite`) at the
+seal. -/
+def sealedWrite : ∀ j i, WriteCodec (CompWrite C.baseSealedCausalIOP T.k j i)
   | .inl j, i => (T.setting kS hb).write j i
   | .inr (), _ => sealWrite T.k
 
 /-- **The leaf codec of every tree of the sealed composite**: the composite's setting's at the
 composite's components. The seal message has no tree. -/
 def sealedLeaf :
-    ∀ j i (τ : Fin ((C.sealedCausalIOP.comp j).nTrees i)),
-      Codec ((C.sealedCausalIOP.comp j).Leaf i τ)
+    ∀ j i (τ : Fin ((C.baseSealedCausalIOP.comp j).nTrees i)),
+      Codec ((C.baseSealedCausalIOP.comp j).Leaf i τ)
   | .inl j, i, τ => (T.setting kS hb).leaf j i τ
   | .inr (), _, τ => τ.elim0
 
-/-- **The challenge samplers of the sealed composite**: the composite's setting's at the
-composite's components. The seal has no challenge round. -/
-def sealedSampler : ∀ j (i : (sealP C.P j).ChallengeIdx),
-    Sampler T.k (Configurations.fsExtraBytes + T.maxGrant) ((sealP C.P j).Challenge i)
+/-- **The challenge samplers of the sealed composite without grinding**: the composite's
+setting's at the composite's components. The seal has no challenge round. -/
+def sealedSampler : ∀ j (i : (sealP C.base j).ChallengeIdx),
+    Sampler T.k (Configurations.fsExtraBytes + T.maxGrant) ((sealP C.base j).Challenge i)
   | .inl j, i => (T.setting kS hb).sampler j i
-  | .inr (), i => ((isEmpty_challengeIdx_sealP C.P).false i).elim
+  | .inr (), i => ((isEmpty_challengeIdx_sealP C.base).false i).elim
 
 /-- A serialized leaf of the sealed composite has at most `2^40` bytes. -/
 theorem sealedLeaf_fit :
@@ -98,20 +101,21 @@ theorem sealedLeaf_fit :
   | .inl j, i, τ, c => (T.setting kS hb).leaf_fit j i τ c
   | .inr (), _, τ, _ => τ.elim0
 
-/-- A write of the sealed composite has at most `2^20` bytes. -/
-theorem sealedWrite_B_le : ∀ j i, (T.sealedWrite kS hb j i).B ≤ 2 ^ 20
+/-- A write of the sealed composite has at most `maxWrite` bytes. -/
+theorem sealedWrite_B_le : ∀ j i, (T.sealedWrite kS hb j i).B ≤ Configurations.maxWrite
   | .inl j, i => (T.setting kS hb).write_B_le j i
-  | .inr (), _ => sealWrite_B_le T.k
+  | .inr (), _ => (sealWrite_B_le T.k).trans (by simp only [Configurations.maxWrite]; omega)
 
 /-- A message of the sealed composite carries at most one tree per domain. -/
-theorem sealedNTrees_le_m : ∀ j i, (C.sealedCausalIOP.comp j).nTrees i ≤ C.m
+theorem sealedNTrees_le_m : ∀ j i, (C.baseSealedCausalIOP.comp j).nTrees i ≤ C.m
   | .inl j, i => C.nTrees_le_m j i
   | .inr (), _ => Nat.zero_le _
 
-/-- **The setting with merges of the sealed composite** (module docstring): the parameters of
-the composite's setting (`ProofSystemTranscript.setting`, read off its fields), the sealed site
-layout and the sealed per-component data. -/
-def sealedSetting : Setting C.sealedCausalIOP C.sealedMerges T.k where
+/-- **The setting with merges of the sealed composite** (module docstring), over the sealed
+composite without grinding: the parameters of the composite's setting
+(`ProofSystemTranscript.setting`, read off its fields), the sealed site layout and the sealed
+per-component data. Grinding is added by `sealedGrinding`. -/
+def sealedSetting : Setting C.baseSealedCausalIOP C.sealedMerges T.k where
   k := (T.setting kS hb).k
   kN := (T.setting kS hb).kN
   kS := (T.setting kS hb).kS
@@ -132,64 +136,99 @@ def sealedSetting : Setting C.sealedCausalIOP C.sealedMerges T.k where
   fits x o := by
     have h2 := C.length_sealedLabel_le hb.nb_le o
     have key : ∀ a d g f : ℕ, a ≤ 2 ^ 10 + (9 + kS) + 2 ^ 20 → d ≤ C.m + 2 ^ 8 + 6 →
-        g ≤ (Configurations.maxRounds + 1) * 2 ^ 20 → f ≤ 2 ^ 8 * 2 ^ 10 →
+        g ≤ (Configurations.maxRounds + 1) * Configurations.maxWrite → f ≤ 2 ^ 8 * 2 ^ 10 →
         a + d + g + f ≤ 2 ^ 40 := by
       have := hb.kS_le
       have := hb.m_le
-      simp only [Configurations.maxRounds]
+      simp only [Configurations.maxRounds, Configurations.maxWrite]
       omega
     exact key _ _ _ _ (length_saltedCodec_le hb.toBounds x) h2 (sealedRounds_mul_le hb.toBounds)
       (sealedNJ_mul_le hb.toBounds)
   sampler := T.sealedSampler kS hb
 
-/-- **The preimage samplers of the sealed composite's samplers**: the composite's
-(`RealizedProgram.ProofSystem.IOP.preimagesOf`) at the composite's components. The seal has no
-challenge round. -/
-def sealedPreimage : ∀ j (i : (sealP C.P j).ChallengeIdx), (T.sealedSampler kS hb j i).Preimage
-  | .inl j, i =>
-    C.preimagesOf T.readers T.k (Configurations.fsExtraBytes + T.maxGrant) T.stream j i
-  | .inr (), i => ((isEmpty_challengeIdx_sealP C.P).false i).elim
+/-- **The grinding of the sealed setting** (`Setting.grinding`) at the roles `C.sealedGrind`: at
+the composite's components, the composite's (`grinding`); the seal has no challenge round and
+no grinding (`sealRoles_wf`). -/
+def sealedGrinding : (T.sealedSetting kS hb).model.Grinding C.sealedGrind :=
+  (T.sealedSetting kS hb).grinding (sealRoles_wf fun j => GrindRoles.ofPoints_wf C.base C.points j)
+    (fun j i => match j, i with
+      | .inl j, i => (T.grinding kS hb).split j i
+      | .inr (), i => ((isEmpty_challengeIdx_sealP C.base).false i).elim)
+    fun j i => match j, i with
+      | .inl j, i => C.writeOf_B_le (roots_le hb.toBounds) hb.nonce_le j i
+      | .inr (), i => T.sealedWrite_B_le kS hb (.inr ()) ⟨i.1, i.2⟩
 
-/-- **The preimage samplers of the sealed setting's samplers** (`sealedPreimage`), from which the
-zero-knowledge simulator draws each round's stream at its simulated challenge. -/
-def sealedPreimages : (T.sealedSetting kS hb).model.Preimages := fun c =>
+/-- **The compiled model of the sealed setting**: the model with grinding of the sealed setting
+(`sealedGrinding`). -/
+abbrev sealedModel := (T.sealedGrinding kS hb).model
+
+/-- **The query phases of the sealed setting**: the sealed setting's query phases with grinding
+(`Grinding.queries`). -/
+abbrev sealedQueries := (T.sealedGrinding kS hb).queries (T.sealedSetting kS hb).queries
+
+/-- **The preimage samplers of the sealed compiled model's samplers**: the composite's
+(`preimage`) at the composite's components. The seal has no challenge round. -/
+def sealedPreimage :
+    ∀ j (i : (C.sealedP j).ChallengeIdx), (((T.sealedModel kS hb).comp j).sampler i).Preimage
+  | .inl j, i => T.preimage kS hb j i
+  | .inr (), i => ((isEmpty_challengeIdx_sealP C.base).false i).elim
+
+/-- **The preimage samplers of the sealed compiled model's samplers** (`sealedPreimage`), from
+which the zero-knowledge simulator draws each round's stream at its simulated challenge. -/
+def sealedPreimages : (T.sealedGrinding kS hb).Preimages := fun c =>
   T.sealedPreimage kS hb c.leaf.label c.idx
 
-/-- **The sealed proofs of the sealed setting are inhabited**: a proof of the setting
-(`Setting.nonempty_niProof`) from a full transcript of the sealed composite
+/-- The honest search of the sealed compiled model (`grindSearch`), a proof device. -/
+abbrev sealedGrindSearch :=
+  (T.sealedSetting kS hb).model.grindSearch C.sealedGrind (T.sealedGrinding kS hb)
+
+/-- The encoders of the sealed compiled model (`encodersWithGrinding`). -/
+abbrev sealedEncoders :=
+  (T.sealedSetting kS hb).model.encodersWithGrinding C.sealedGrind (T.sealedGrinding kS hb)
+    (T.sealedSetting kS hb).encoder
+
+/-- **The sealed proofs of the sealed compiled model are inhabited**: a proof
+(`SPBCS.nonempty_niProof`) from a full transcript of the sealed composite
 (`nonempty_fullTr_sealTerm` at the composite's, `SimData.nonempty_fullTr` at the simulator data
 `SD`) and the all-zero seal. No witness is needed. -/
 theorem nonempty_sealedNIProof (SD : C.SimData) [Nonempty Stmt] :
-    Nonempty (T.sealedSetting kS hb).model.SealedProof := by
-  have := SD.nonempty_fullTr
-  have : Nonempty (FullTr (sealP C.P) C.sealedTerm) := nonempty_fullTr_sealTerm C.P
-  obtain ⟨π⟩ := (T.sealedSetting kS hb).nonempty_niProof
+    Nonempty (T.sealedModel kS hb).SealedProof := by
+  obtain ⟨f⟩ := SD.nonempty_fullTr
+  have : Nonempty (FullTr C.base C.term) := ⟨f.dropGrinding⟩
+  obtain ⟨g⟩ : Nonempty (FullTr (sealP C.base) C.sealedTerm) := nonempty_fullTr_sealTerm C.base
+  have : Nonempty (FullTr C.sealedP C.sealedTerm) :=
+    ⟨fun p i => (C.sealedGrind p.label i).lift (g p i)⟩
+  obtain ⟨π⟩ := SPBCS.nonempty_niProof (T.sealedEncoders kS hb)
   exact ⟨⟨π, fun _ => 0⟩⟩
 
-/-- **The view encoder of the sealed setting** (`sealedViewEncoder` at `sealedSetting`): the
-sealed views, and the writes and the opened columns read off them. -/
-abbrev sealedViewEncoder :
-    SPBCS.ViewEncoder (M := (T.sealedSetting kS hb).model) (T.sealedSetting kS hb).encoder
-      (T.sealedSetting kS hb).queries :=
-  C.sealedViewEncoder (T.sealedSetting kS hb)
+/-- The view laws of the sealed compiled model (`ViewEncoder.withGrinding` at the sealed
+setting's, `Setting.viewEncoder`), a proof device. -/
+abbrev sealedViewEncoder :=
+  (T.sealedSetting kS hb).viewEncoder.withGrinding C.sealedGrind (T.sealedGrinding kS hb)
+
+/-- The columns of the sealed compiled model's encoders ignore the nonce
+(`colsIgnoreNonce_withGrinding`), a proof device. -/
+theorem sealedColsIgnoreNonce : ColsIgnoreNonce (T.sealedEncoders kS hb) :=
+  (T.sealedSetting kS hb).model.colsIgnoreNonce_withGrinding C.sealedGrind (T.sealedGrinding kS hb)
+    (T.sealedSetting kS hb).encoder
 
 variable {T kS hb}
 
 /-- **Every tree of the sealed composite has at most `N` leaves** when every domain's tree has. -/
 theorem sealedNLeaves_le {N : ℕ} (hN : ∀ d, (C.oracle d).nLeaves ≤ N) :
-    ∀ j i (τ : Fin ((C.sealedCausalIOP.comp j).nTrees i)),
-      (C.sealedCausalIOP.comp j).nLeaves i τ ≤ N
+    ∀ j i (τ : Fin ((C.baseSealedCausalIOP.comp j).nTrees i)),
+      (C.baseSealedCausalIOP.comp j).nLeaves i τ ≤ N
   | .inl j, i, τ => C.nLeaves_comp_le hN j i τ
   | .inr (), _, τ => τ.elim0
 
 /-- **The format bounds of the query phases of the sealed setting**: at most `nq` queried leaves
 and trees of at most `N` leaves, from the composite's (`formatBounds`): the sealed composite
-queries the composite's positions (`length_pos_sealedCausalIOP`). -/
+queries the composite's positions (`length_pos_baseSealedCausalIOP`). -/
 theorem sealedFormatBounds {N nq : ℕ} (hN : ∀ d, (C.oracle d).nLeaves ≤ N)
     (hq : ∀ ch, (C.queryList ch).length ≤ nq) :
     (T.sealedSetting kS hb).model.FormatBounds (T.sealedSetting kS hb).queries nq N :=
   (T.sealedSetting kS hb).formatBounds
-    (fun ch => (C.length_pos_sealedCausalIOP ch).trans_le (hq _))
+    (fun ch => (C.length_pos_baseSealedCausalIOP ch).trans_le (hq _))
     fun p i τ => sealedNLeaves_le hN p.label i τ
 
 /-! ### The named objects of the sealed setting -/
@@ -205,8 +244,8 @@ abbrev sealedVerifierQ (kq : ℕ) :
       (queryBits (T.sealedSetting kS hb).k (T.sealedSetting kS hb).kN (T.sealedSetting kS hb).kS
         (T.sealedSetting kS hb).L)
       (T.sealedSetting kS hb).k (T.sealedSetting kS hb).e
-      (Claim Stmt (T.sealedSetting kS hb).model.SealedProof) Stmt :=
-  (T.sealedSetting kS hb).model.toQVerifierSealed C.sealLeaf (T.sealedSetting kS hb).queries kq
+      (Claim Stmt (T.sealedModel kS hb).SealedProof) Stmt :=
+  (T.sealedModel kS hb).toQVerifierSealed C.sealLeaf (T.sealedQueries kS hb) kq
 
 /-- **The sealed verifier of the sealed setting in the ROM** with `kq` queries
 (`SPBCS.toRVerifierSealed` at the seal leaf). -/
@@ -215,8 +254,8 @@ abbrev sealedVerifierROM (kq : ℕ) :
       (Query (T.sealedSetting kS hb).k (T.sealedSetting kS hb).kN (T.sealedSetting kS hb).kS
         (T.sealedSetting kS hb).L)
       (Out (T.sealedSetting kS hb).k (T.sealedSetting kS hb).e)
-      (Claim Stmt (T.sealedSetting kS hb).model.SealedProof) Stmt :=
-  (T.sealedSetting kS hb).model.toRVerifierSealed C.sealLeaf (T.sealedSetting kS hb).queries kq
+      (Claim Stmt (T.sealedModel kS hb).SealedProof) Stmt :=
+  (T.sealedModel kS hb).toRVerifierSealed C.sealLeaf (T.sealedQueries kS hb) kq
 
 /-- **The proof format of the zero-knowledge games at the sealed setting** with the proof bound
 `pB` (`FormatBounds` at `pB`, as `ProofFormat`). -/
@@ -226,50 +265,56 @@ abbrev sealedProofFormat (pB : ℕ) : Prop :=
 /-- **A query budget of the sealed setting's verifier**: on every accepting run it makes at most
 `kq` queries (`QueriesAtMost`, the body of `QueryBudget`). -/
 abbrev sealedQueryBudget (kq : ℕ) : Prop :=
-  (T.sealedSetting kS hb).model.QueriesAtMost (T.sealedSetting kS hb).queries kq
+  (T.sealedModel kS hb).QueriesAtMost (T.sealedQueries kS hb) kq
 
-/-- **The sealed honest prover of the sealed setting** at the causal honest prover `honest`: the
-prover of the setting (`SPBCS.niProver`, as `prover`) followed by the seal program `sealProgB`. -/
+/-- **The sealed honest prover of the sealed setting** at the causal honest prover `honest` of
+the sealed composite without grinding: the compiled grinding prover of the sealed setting's
+grinding (`SPBCS.Grinding.niProver` at `sealedGrinding`, as `prover`) followed by the seal program
+`sealProgB`. -/
 abbrev sealedProver {pB : ℕ} (hf : T.sealedProofFormat kS hb pB) {I' R : Type} [Fintype R]
-    [Nonempty R] (honest : I' → R → CausalProver (sealP C.P) C.sealedTerm Stmt) :
+    [Nonempty R] (honest : I' → R → CausalProver (sealP C.base) C.sealedTerm Stmt) :
     NARG.Prover
       (Query (T.sealedSetting kS hb).k (T.sealedSetting kS hb).kN (T.sealedSetting kS hb).kS
         (T.sealedSetting kS hb).L)
       (Out (T.sealedSetting kS hb).k (T.sealedSetting kS hb).e) Stmt I'
-      ((T.sealedSetting kS hb).model.BProof pB × Digest (T.sealedSetting kS hb).k)
+      ((T.sealedModel kS hb).BProof pB × Digest (T.sealedSetting kS hb).k)
       (SaltedCoins (FiatShamirSalt (T.sealedSetting kS hb).kS)
-        ((T.sealedSetting kS hb).model.ProverCoins R)) :=
-  ((T.sealedSetting kS hb).model.niProver (T.sealedSetting kS hb).layout honest
+        ((T.sealedModel kS hb).ProverCoins R)) :=
+  ((T.sealedGrinding kS hb).niProver (T.sealedSetting kS hb).layout honest
       (T.sealedSetting kS hb).encoder hf).post
-    ((T.sealedSetting kS hb).model.sealProgB C.sealLeaf pB)
-    ((T.sealedSetting kS hb).model.sealProgB_queriesLE C.sealLeaf pB)
+    ((T.sealedModel kS hb).sealProgB C.sealLeaf pB)
+    ((T.sealedModel kS hb).sealProgB_queriesLE C.sealLeaf pB)
 
 /-- **The coins of the sealed simulators** at the simulator data `SD`: the Fiat-Shamir salt and
-the coins of the joint simulator of the sealed views (`JointSimCoins` at `sealedSimulator SD`). -/
+the coins of the compiled grinding simulator (`GrindSimCoins` at the sealed compiled model's
+search and `sealedSimulator SD`). -/
 abbrev sealedSimCoins (SD : C.SimData) : Type :=
   SaltedCoins (FiatShamirSalt (T.sealedSetting kS hb).kS)
-    ((T.sealedSetting kS hb).model.JointSimCoins (T.sealedViewEncoder kS hb).toViewRead
-      (RealizedProgram.ProofSystem.IOP.sealedSimulator SD) (T.sealedPreimages kS hb))
+    (GrindSimCoins (T.sealedGrindSearch kS hb) (T.sealedPreimages kS hb)
+      (RealizedProgram.ProofSystem.IOP.sealedSimulator SD))
 
-/-- **The sealed simulator of the sealed setting** at the simulator data `SD`: the simulator of
-the sealed views (`ViewEncoder.niSimulator` at `sealedSimulator SD`, as `simulator`) followed by
+/-- **The sealed simulator of the sealed setting** at the simulator data `SD`: the compiled
+grinding simulator of the sealed setting's grinding (`SPBCS.Grinding.niSimulator` at
+`sealedGrinding` and the simulator `sealedSimulator SD` of the sealed composite without grinding,
+as `simulator`) followed by
 the seal program `sealProgOpt`, run against the oracle in force after the simulator's assignments
 (`NARG.Simulator.post`). It is the simulator of every zero-knowledge and simulation-extraction
 statement of the sealed setting.
 
-Running time: that of `ViewEncoder.niSimulator` at the sealed setting and of the seal program.
+Running time: that of `Grinding.niSimulator` at the sealed setting and of the seal
+program.
 This running time is argued here, not proved in Lean. -/
 abbrev sealedSimulatorProg {pB : ℕ} (hf : T.sealedProofFormat kS hb pB) (SD : C.SimData) :
     NARG.Simulator
       (Query (T.sealedSetting kS hb).k (T.sealedSetting kS hb).kN (T.sealedSetting kS hb).kS
         (T.sealedSetting kS hb).L)
       (Out (T.sealedSetting kS hb).k (T.sealedSetting kS hb).e) Stmt
-      (Option ((T.sealedSetting kS hb).model.BProof pB × Digest (T.sealedSetting kS hb).k))
+      (Option ((T.sealedModel kS hb).BProof pB × Digest (T.sealedSetting kS hb).k))
       (T.sealedSimCoins kS hb SD) :=
-  ((T.sealedViewEncoder kS hb).niSimulator (T.sealedSetting kS hb).layout hf id
-      (RealizedProgram.ProofSystem.IOP.sealedSimulator SD) (T.sealedPreimages kS hb)).post
-    ((T.sealedSetting kS hb).model.sealProgOpt C.sealLeaf pB)
-    ((T.sealedSetting kS hb).model.sealProgOpt_queriesLE C.sealLeaf pB)
+  ((T.sealedGrinding kS hb).niSimulator (T.sealedSetting kS hb).layout
+      (T.sealedSetting kS hb).viewEncoder hf id (RealizedProgram.ProofSystem.IOP.sealedSimulator SD) (T.sealedPreimages kS hb)).post
+    ((T.sealedModel kS hb).sealProgOpt C.sealLeaf pB)
+    ((T.sealedModel kS hb).sealProgOpt_queriesLE C.sealLeaf pB)
 
 /-- **The sealed simulator in the QROM**: `sealedSimulatorProg` run through `queryEncoding`.
 
@@ -281,13 +326,14 @@ abbrev sealedSimulatorQROM {pB : ℕ} (hf : T.sealedProofFormat kS hb pB) (SD : 
       (Bits (queryBits (T.sealedSetting kS hb).k (T.sealedSetting kS hb).kN
         (T.sealedSetting kS hb).kS (T.sealedSetting kS hb).L))
       (XOut (T.sealedSetting kS hb).k (T.sealedSetting kS hb).e) Stmt
-      ((T.sealedSetting kS hb).model.SealedResponse pB) (T.sealedSimCoins kS hb SD) :=
+      ((T.sealedModel kS hb).SealedResponse pB) (T.sealedSimCoins kS hb SD) :=
   (T.sealedSimulatorProg kS hb hf SD).encode queryEncoding
 
-/-- **The queries per proof query of the simulator of the sealed views** (as `simQueries`): two per
-position, one per round of the sealed composite and one per site. -/
+/-- **The queries per proof query of the simulator with grinding of the sealed setting** (as
+`simQueries`): two per position, one per chain input of the sealed setting's honest prover
+(`keyCount`) and one per site. -/
 abbrev sealedSimProgQueries : ℕ :=
-  2 * Fintype.card (T.sealedSetting kS hb).model.Pos + (C.term.size C.rounds + 1) +
+  2 * Fintype.card (T.sealedModel kS hb).Pos + (T.sealedModel kS hb).keyCount +
     (C.m + ∑ d, C.shape.nb d)
 
 end Statements

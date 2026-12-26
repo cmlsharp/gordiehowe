@@ -138,6 +138,7 @@ TEST(GordieHoweProofBytes, ComponentsSumToTheProof) {
     at += n;
   };
   part("seed", pb.seed);
+  part("grind", pb.grind_total());
   part("late", pb.late_total());
 
   ASSERT_EQ(pb.domains.size(), c.num_domains());
@@ -190,6 +191,8 @@ TEST(GordieHoweProofBytes, ComponentsSumToTheProof) {
     part(db.name + ".linear", z.y_dot);
     part(db.name + ".quad0", z.y_quad_0);
     part(db.name + ".quad2", z.y_quad_2);
+    EXPECT_EQ(z.grind, 0u);
+    part(db.name + ".grind", z.grind);
     part(db.name + ".salts", z.nonces);
     // The columns' elements and run lengths interleave: one part.
     part(db.name + ".columns", z.columns + z.column_runs);
@@ -229,7 +232,7 @@ TEST(GordieHoweProofBytes, LineAndDiagnosticSwitch) {
     return (line + " ").find(" " + term + " ") != std::string::npos;
   };
   EXPECT_EQ(line.rfind("GH_PROOF_BYTES bytes=" + std::to_string(proof.size()) +
-                           " seed=32 late=",
+                           " seed=32 grind=0 late=",
                        0),
             0u)
       << line;
@@ -242,7 +245,7 @@ TEST(GordieHoweProofBytes, LineAndDiagnosticSwitch) {
     EXPECT_TRUE(has(d.name + "_path_count=4")) << line;
   }
   // Every term is KEY=NUMBER, and the terms after bytes and other sum to
-  // bytes when the totals (late, <D>_bytes) are left out.
+  // bytes when the totals (grind, late, <D>_bytes) are left out.
   size_t sum = 0, bytes = 0;
   size_t pos = line.find(' ');
   while (pos != std::string::npos) {
@@ -253,7 +256,7 @@ TEST(GordieHoweProofBytes, LineAndDiagnosticSwitch) {
     ASSERT_NE(eq, std::string::npos) << term;
     const std::string key = term.substr(0, eq);
     const size_t v = std::stoull(term.substr(eq + 1));
-    const bool total = key == "late" ||
+    const bool total = key == "late" || key == "grind" ||
                        (key.size() > 6 &&
                         key.compare(key.size() - 6, 6, "_bytes") == 0);
     if (key == "bytes")

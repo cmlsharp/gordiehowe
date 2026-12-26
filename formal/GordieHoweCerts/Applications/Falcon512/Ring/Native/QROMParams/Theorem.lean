@@ -77,7 +77,7 @@ noncomputable def source :=
      proj := Ring.proj,
      eps := Ring.nativeEps (program := program) interp,
      sound := .of_rbr source_rbr_knowledge_soundness (program.roundError_final interp _),
-     eps_le := Configuration.SourceFront.eps_le_of_frac certified rfl nativeEps_le,
+     eps_le := Configuration.SourceFront.eps_le_of_frac certified nativeEps_le,
      oneNodes := Ring.oneNodes } :
     Configuration.SourceFront certified Native.CoreWit _)
 

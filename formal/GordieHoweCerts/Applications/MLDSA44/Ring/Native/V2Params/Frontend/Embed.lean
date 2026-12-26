@@ -64,18 +64,6 @@ theorem hPredCorr : ∀ k, (Generated.MLDSA44.Native.V2Params.Names.names.corePr
   intro k hlo hhi
   exact holds.equals_at rfl rfl rfl (hl k (RealizedProgram.IdRange.mem_toList.2 ⟨hlo, hhi⟩))
 
-/-- **Native predicate `k` of SampleInBall's second draw is ring predicate `heldPred k`**,
-renamed, a source predicate. -/
-theorem copyCorr : ∀ k ∈ Generated.MLDSA44.Native.V2Params.Names.names.secondDrawPreds.map RealizedProgram.Id.val,
-    nat.equalCorrB program σ embedData.V embedData.R (nat.predicate k).body
-      (program.predicate (heldPred k)).body = true ∧
-      heldPred k < program.predicates.length ∧
-      program.inSource (program.predicate (heldPred k)) = true := by
-  have hl : ∀ k ∈ Generated.MLDSA44.Native.V2Params.Names.names.secondDrawPreds.map RealizedProgram.Id.val,
-      (k, heldPred k) ∈ embedData.equals := by
-    decide +kernel
-  exact fun k hk => holds.equals_at rfl rfl rfl (hl k hk)
-
 /-- **Native predicate `k` of domain `A`'s gadget source predicates is ring predicate
 `heldPred k`**, renamed. -/
 theorem aPredCorr : ∀ k ∈ Generated.MLDSA44.Native.V2Params.Names.names.aGadgetSourcePreds,
@@ -112,7 +100,7 @@ theorem chalPhase : ∀ j, (program.challenge (σ.chal j)).phase = (nat.challeng
   · rw [chal2]
     have h2 : nat.challenges.length = names.nativeChallenges.count :=
       holds.chalCount.trans (by rw [chals_eq, List.length_range'])
-    have h1 : program.challenges.length = 8 :=
+    have h1 : program.challenges.length = 6 :=
       Generated.MLDSA44.Ring.Native.V2Params.ShapeFacts.challenges_length
     simp only [RealizedProgram.challenge, List.getD_eq_getElem?_getD]
     rw [List.getElem?_eq_none (by rw [h1]; omega), List.getElem?_eq_none (by rw [h2]; exact hj)]
@@ -120,7 +108,7 @@ theorem chalPhase : ∀ j, (program.challenge (σ.chal j)).phase = (nat.challeng
 /-- **The ring program at the V2 parameters holds the native program's parts.** -/
 instance : MldsaRingEmbed program where
   nat := nat
-  natNames := Generated.MLDSA44.Native.V2Params.Names.names.toMldsaNNames
+  natNames := Generated.MLDSA44.Native.V2Params.Names.names
   natFacts := Generated.MLDSA44.Native.V2Params.Names.facts
   natRoleSlots := Generated.MLDSA44.Native.V2Params.Names.roleSlots
   natRoleSlotsFacts := Generated.MLDSA44.Native.V2Params.Names.roleSlotsFacts
@@ -130,7 +118,6 @@ instance : MldsaRingEmbed program where
   pred := heldPred
   embedding := embedding
   hPredCorr := hPredCorr
-  copyCorr := copyCorr
   aPredCorr := aPredCorr
   aSourceCorr := aSourceCorr
   chalPhase := chalPhase

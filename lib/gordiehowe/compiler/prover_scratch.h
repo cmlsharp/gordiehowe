@@ -176,7 +176,7 @@ struct DomainScratch {
   // vector (LigeroProver::prove).
   parallel::Buffer<Elt> region;
   // The Ligero tableau (LigeroProver), returned when the proof ends.
-  std::vector<Elt> tableau;
+  parallel::Buffer<Elt> tableau;
   // The term lists of the rows a proof built (TreeRows::Row::terms), which
   // the rows return when the proof ends: the next proof's input row and
   // remainder rows take the largest. Empty, with their capacity.

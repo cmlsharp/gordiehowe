@@ -31,9 +31,10 @@ extractability (Unruh 2017 Definition 14, p. 21, eq. (6), `d = 1`, `p = 1`) in t
 residual-state tests that make no oracle queries (with fresh extraction, and with Unruh's
 Extract), and for tests that query the oracle, with the test answered by the simulated oracle at
 the extra error `swapError`. They hold at the verifier's query bound `M.kq NQ N`
-(`def:bcs-quantities`'s `k_q`), with the database extractor `dbExtract` and the simulator `niSimulator` of the zero-knowledge
-argument (`GordieHowe/SPBCS/SimProg.lean`) run through `queryEncoding`, which makes at
-most `q_S = 2 |Pos| + t.size n + |Site|` queries. `knowledgeGuarantees` proves them from causal
+(`def:bcs-quantities`'s `k_q`), with the database extractor `dbExtract` and the simulator with grinding
+`niGrindSimulatorBounded` of the zero-knowledge argument (`GordieHowe/SPBCS/SimProg.lean`) run
+through `queryEncoding`, which makes at most `q_S = 2 |Pos| + keyCount + |Site|` queries, one
+`transcript` query per attempt of the search (`length_trace_grindProg_le`). `knowledgeGuarantees` proves them from causal
 round-by-round knowledge soundness.
 -/
 
@@ -54,10 +55,6 @@ section Knowledge
 
 variable [∀ j i, Nonempty ((P j).Challenge i)] (M : SPBCS Mg P X k kN kS L e)
   [∀ j i, Fintype ((M.comp j).MessageWrite i)] [DecidableEq X]
-
-/-- **The queries of one run of the spBCS simulator**, the paper's `q_S`
-(`def:bcs-quantities`): `2 |Pos| + t.size n + |Site|`. -/
-abbrev simQueries : ℕ := 2 * Fintype.card M.Pos + t.size n + Fintype.card Mg.Site
 
 /-- **The verifier's query bound** `k_q = 2 nmsg + n_B + q_IOP (1 + ⌊log₂ 2N⌋)`
 (`def:bcs-quantities`, `kqOf`) for query phases opening at most `NQ` positions and trees of at most
@@ -91,23 +88,38 @@ adversary queries (`thm:bcs-main`(2), `errks^C(t)`): `knowledgeErrorROM k (t + k
 noncomputable def ksErrorROM (NQ N : ℕ) (ε : ChIdx P t → ℝ≥0) (t' : ℕ) : ℝ≥0∞ :=
   knowledgeErrorROM k (t' + M.kq NQ N) M.senc.digestsPerInput Mg.nJ (maxError ε)
 
+end Knowledge
+
+/-! ### Weak online simulation extractability with grinding -/
+
+section KnowledgeGrind
+
+variable [∀ j i, Nonempty ((P j).Challenge i)] {γ : GrindRoles n}
+  (M : SPBCS Mg (withGrindingP P γ) X k kN kS L e) [∀ j i, Fintype ((M.comp j).MessageWrite i)]
+  [DecidableEq X]
+
+/-- **The queries of one run of the spBCS simulator with grinding**, the paper's `q_S`
+(`def:bcs-quantities`): `2 |Pos| + keyCount + |Site|`, one `transcript` query per attempt of the
+search (`length_trace_grindProg_le`). -/
+abbrev simQueries : ℕ := 2 * Fintype.card M.Pos + M.keyCount + Fintype.card Mg.Site
+
 /-- **The extraction error of weak online simulation extractability in the QROM** at the
 verifier's query bound `M.kq NQ N` and the simulator's `q_S` queries per proof query
 (`thm:bcs-main`(5), `errse(t, Q)`): `simExtractionError kq (maxError ε) q_S`, a function of the
 adversary's queries `t` and proof queries `Q`. -/
-noncomputable def seError (NQ N : ℕ) (ε : ChIdx P t → ℝ≥0) : ℕ → ℕ → ℝ≥0∞ :=
+noncomputable def seError (NQ N : ℕ) (ε : ChIdx (withGrindingP P γ) t → ℝ≥0) : ℕ → ℕ → ℝ≥0∞ :=
   M.simExtractionError (M.kq NQ N) (maxError ε) M.simQueries
 
 /-- **The extraction error of weak online simulation extractability in the ROM** at the
 verifier's query bound `M.kq NQ N` (`thm:bcs-main`(5), `errse^C(t, Q)`):
 `simExtractionErrorROM kq (maxError ε) q_S`. -/
-noncomputable def seErrorROM (NQ N : ℕ) (ε : ChIdx P t → ℝ≥0) : ℕ → ℕ → ℝ≥0∞ :=
+noncomputable def seErrorROM (NQ N : ℕ) (ε : ChIdx (withGrindingP P γ) t → ℝ≥0) : ℕ → ℕ → ℝ≥0∞ :=
   M.simExtractionErrorROM (M.kq NQ N) (maxError ε) M.simQueries
 
 /-- **The error of simulation-sound extractability for tests that query the oracle** at a test
 with `tTest` queries answered by the simulated oracle: the extraction error `seError` at the
 adversary's and the test's queries together, plus the swap term `swapError tTest`. -/
-noncomputable def seErrorSimOracle (NQ N : ℕ) (ε : ChIdx P t → ℝ≥0) (tq tTest Q : ℕ) : ℝ≥0∞ :=
+noncomputable def seErrorSimOracle (NQ N : ℕ) (ε : ChIdx (withGrindingP P γ) t → ℝ≥0) (tq tTest Q : ℕ) : ℝ≥0∞ :=
   M.seError NQ N ε (tq + tTest) Q + M.swapError tTest
 
 /-- **Knowledge soundness and weak online simulation extractability of the spBCS compiler**
@@ -115,8 +127,10 @@ noncomputable def seErrorSimOracle (NQ N : ℕ) (ε : ChIdx P t → ℝ≥0) (tq
 bounds `hb` (every query phase opens at most `NQ` positions and every tree has at most `N` leaves,
 so the verifier makes at most `M.kq NQ N` queries), the site layout `Λ`, the joint simulator `Sim`
 on public statements `pub x`, the preimage samplers `T`, and the causal extractor `Ext` with
-challenge errors `ε`. The simulator `VE.niSimulator` gives proofs in the format `B` of the
-format bounds `hB` (`knowledgeGuarantees_max` takes `B = max NQ N`, `FormatBounds.max`). Every
+challenge errors `ε`. The simulator `Internal.niSimulatorOf VE` (at the honest search `G`, the
+joint simulator `Sim` of the base views `MV₀`) gives proofs in the
+format `B` of the
+format bounds `hB` (`Internal.knowledgeGuarantees_max` takes `B = max NQ N`, `FormatBounds.max`). Every
 adversary class is the paper's `def:adversary`:
 `Quantum.QueryBoundedAdversary` in the QROM and `ROM.QueryBoundedAdversary` in the ROM, without
 proof queries for knowledge soundness and soundness.
@@ -132,7 +146,7 @@ proof queries for knowledge soundness and soundness.
   extractability against the lazily sampled oracle and soundness against classical adversaries, at
   `ksErrorROM`;
 * `weak_online_simulation_extractability_qrom` (`thm:bcs-se`(1), joint form): weak online simulation
-  extractability in the QROM against query-bounded adversaries, with the simulator `niSimulator`
+  extractability in the QROM against query-bounded adversaries, with the simulator `niGrindSimulatorBounded`
   run through `queryEncoding` and the database extractor `dbExtract`: the extraction run leaves the
   adversary's output, the challenger's registers, the verdict and the adversary's unmeasured
   (quantum) workspace in the model's simulated run's state, and wins without
@@ -154,15 +168,17 @@ proof queries for knowledge soundness and soundness.
   `seErrorSimOracle`;
 * `simExtractabilityROM` (`thm:bcs-se`(2)): weak online simulation extractability in the ROM
   (`def:bcs-se`, `WeakOnlineSimulationExtractableROM`) against query-bounded classical
-  adversaries with an auxiliary output, with the program of the simulator `niSimulator` on
+  adversaries with an auxiliary output, with the program of the simulator `niGrindSimulatorBounded` on
   uniform coins and the database extractor `dbExtract` on the table of the lazily sampled
   execution: oracle simulation error `0`, and extraction error `seErrorROM`, which is
-  `errks^C(t + Q q_S)`. -/
-structure KnowledgeGuarantees (E₀ : (j : ι) → (M.comp j).Encoder) {V : X → FullTr P t → Bool}
-    (Qs : ∀ x, M.IOPQueries V x) (VE : M.ViewEncoder E₀ Qs) {B : ℕ} (hB : M.FormatBounds Qs B B)
-    {NQ N : ℕ} (hb : M.FormatBounds Qs NQ N) (Λ : SiteLayout Mg) {Pub : Type} (pub : X → Pub)
-    (Sim : CausalJointSimulator VE.MV Pub) (T : M.Preimages) {Wit : Type} (rel : Set (X × Wit))
-    (Ext : CausalExtractor P t X Wit) (ε : ChIdx P t → ℝ≥0) : Prop where
+  `errks^C(t + Q q_S)`.
+
+The proof device that `KnowledgeGuarantees` at a grinding instantiates. -/
+structure Internal.KnowledgeGuarantees (E₀ : (j : ι) → (M.comp j).Encoder) {V : X → FullTr (withGrindingP P γ) t → Bool}
+    (Qs : ∀ x, M.IOPQueries V x) {MV₀ : CausalViews P t} (VE : M.ViewEncoder E₀ Qs (MV₀.withGrinding γ)) {B : ℕ} (hB : M.FormatBounds Qs B B)
+    {NQ N : ℕ} (hb : M.FormatBounds Qs NQ N) (Λ : SiteLayout Mg) (G : Internal.GrindSearch M) {Pub : Type}
+    (pub : X → Pub) (Sim : CausalJointSimulator MV₀ Pub) (T : M.Preimages) {Wit : Type} (rel : Set (X × Wit))
+    (Ext : CausalExtractor (withGrindingP P γ) t X Wit) (ε : ChIdx (withGrindingP P γ) t → ℝ≥0) : Prop where
   /-- Knowledge soundness in the QROM: online extractability. -/
   knowledge : ∀ (Z : Type) (t' : ℕ) (𝒢 : NARG.QROM.Adversary (queryBits k kN kS L) k e (Claim X M.NIProof × Z) t'),
     𝒢.OnlineExtracts (M.qVerifier Qs NQ N) NARG.QROM.compressedSim rel
@@ -184,51 +200,55 @@ structure KnowledgeGuarantees (E₀ : (j : ι) → (M.comp j).Encoder) {V : X �
     𝒜.acceptsFalse (M.rVerifier Qs NQ N) rel ≤ M.ksErrorROM NQ N ε t'
   /-- Weak online simulation extractability in the QROM: the joint form. -/
   weak_online_simulation_extractability_qrom : M.WeakOnlineSimulationExtractable B Qs rel
-    Ext (M.kq NQ N) ((VE.niSimulator Λ hB pub Sim T).encode queryEncoding) (M.seError NQ N ε)
+    Ext (M.kq NQ N) ((Internal.niSimulatorOf VE Λ hB G pub Sim T).encode queryEncoding) (M.seError NQ N ε)
   /-- Simulation-sound extractability in the QROM. -/
   simExtractability : M.SimulationSoundExtractableFresh B Qs rel Ext (M.kq NQ N)
-    ((VE.niSimulator Λ hB pub Sim T).encode queryEncoding) (M.seError NQ N ε)
+    ((Internal.niSimulatorOf VE Λ hB G pub Sim T).encode queryEncoding) (M.seError NQ N ε)
   /-- Simulation-sound extractability in the QROM for query-free tests, with Unruh's Prove. -/
   simExtractabilityQueryFree : M.SimulationSoundExtractableQueryFree B Qs rel Ext
-    (M.kq NQ N) ((VE.niSimulator Λ hB pub Sim T).encode queryEncoding) (M.seError NQ N ε)
+    (M.kq NQ N) ((Internal.niSimulatorOf VE Λ hB G pub Sim T).encode queryEncoding) (M.seError NQ N ε)
   /-- Simulation-sound extractability in the QROM for query-free tests, in Unruh's form. -/
   simExtractabilityUnruh : M.SimulationSoundExtractableQueryFreeUnruh B Qs rel Ext
-    (M.kq NQ N) ((VE.niSimulator Λ hB pub Sim T).encode queryEncoding) (M.seError NQ N ε)
+    (M.kq NQ N) ((Internal.niSimulatorOf VE Λ hB G pub Sim T).encode queryEncoding) (M.seError NQ N ε)
   /-- Simulation-sound extractability in the QROM for tests that query the oracle, with the test
   answered by the simulated oracle after extraction. -/
   simExtractabilitySimOracle : M.SimulationSoundExtractableSimOracle B Qs rel Ext
-    (M.kq NQ N) ((VE.niSimulator Λ hB pub Sim T).encode queryEncoding)
+    (M.kq NQ N) ((Internal.niSimulatorOf VE Λ hB G pub Sim T).encode queryEncoding)
     (M.seErrorSimOracle NQ N ε)
   /-- Weak online simulation extractability in the ROM. -/
   simExtractabilityROM : M.WeakOnlineSimulationExtractableROM B Qs rel Ext (M.kq NQ N)
-    (VE.niSimulator Λ hB pub Sim T).prog M.simQueries (M.seErrorROM NQ N ε)
+    (Internal.niSimulatorOf VE Λ hB G pub Sim T).prog M.simQueries (M.seErrorROM NQ N ε)
 
 variable {M}
 
 omit [DecidableEq X] in
-/-- **The counted spBCS simulator assigns only at the keys of its chain inputs.** -/
-theorem simAssignsAtKeys_niJointSimulatorProg (hk : 0 < k) (Λ : SiteLayout Mg)
-    {E₀ : (j : ι) → (M.comp j).Encoder} {V : X → FullTr P t → Bool} {Qs : ∀ x, M.IOPQueries V x}
-    (VE : M.ViewEncoder E₀ Qs) (B : ℕ) {Pub : Type} (pub : X → Pub)
-    (Sim : CausalJointSimulator VE.MV Pub) (T : M.Preimages) :
-    M.SimAssignsAtKeys B (M.niJointSimulatorProg Λ VE.toViewRead B pub Sim T) id :=
-  simAssignsAtKeys_of_mapQuery (M.niSimulatorTotal Λ VE.toViewRead B pub Sim T).prog (fun _ _ => rfl)
-    fun _ _ => M.assignsAtKeys_jointProg Λ VE.toViewRead B hk _ _ _ _ _ _ _
+/-- **The counted spBCS simulator with grinding assigns only at the keys of its chain inputs**
+(`assignsAtKeys_niGrindSimulatorTotal`). -/
+theorem simAssignsAtKeys_niGrindSimulatorProg (hk : 0 < k) (Λ : SiteLayout Mg)
+    {E₀ : (j : ι) → (M.comp j).Encoder} {V : X → FullTr (withGrindingP P γ) t → Bool}
+    {Qs : ∀ x, M.IOPQueries V x} {MV₀ : CausalViews P t} (VE : M.ViewEncoder E₀ Qs (MV₀.withGrinding γ)) (B : ℕ) (G : Internal.GrindSearch M)
+    {Pub : Type} (pub : X → Pub) (Sim : CausalJointSimulator MV₀ Pub) (T : M.Preimages) :
+    M.SimAssignsAtKeys B (M.niGrindSimulatorProg Λ VE.toViewRead B G pub Sim T) id :=
+  simAssignsAtKeys_of_mapQuery (M.niGrindSimulatorTotal Λ VE.toViewRead B G pub Sim T).prog
+    (fun _ _ => rfl) fun x a =>
+      M.assignsAtKeys_niGrindSimulatorTotal Λ VE.toViewRead B G pub Sim T hk x a
 
 /-- **Knowledge soundness and weak online simulation extractability of the spBCS compiler**
 (`KnowledgeGuarantees`) when the composite is causally round-by-round knowledge sound at the
 causal extractor `Ext` with errors `ε` (`hrbr`, at some state function `St`), digests have at
 least one byte (`hk`), and the query phases open at most `NQ` positions and the trees have at
 most `N` leaves (`hb`), which bound the verifier's queries by `M.kq NQ N`, and `B` bounds both the
-opened positions and the leaves per tree (`hB`), the proof format of the simulator. -/
-@[headline]
-theorem knowledgeGuarantees (hk : 0 < k) {E₀ : (j : ι) → (M.comp j).Encoder}
-    {V : X → FullTr P t → Bool} {Qs : ∀ x, M.IOPQueries V x} (VE : M.ViewEncoder E₀ Qs) {B : ℕ}
-    (hB : M.FormatBounds Qs B B) {NQ N : ℕ} (hb : M.FormatBounds Qs NQ N) (Λ : SiteLayout Mg)
-    {Pub : Type} (pub : X → Pub) (Sim : CausalJointSimulator VE.MV Pub) (T : M.Preimages)
-    {Wit : Type} {rel : Set (X × Wit)} {Ext : CausalExtractor P t X Wit} {St : CausalStateFn P t X}
-    {ε : ChIdx P t → ℝ≥0} (hrbr : CausalRBRKnowledgeSound rel V Ext St ε) :
-    M.KnowledgeGuarantees E₀ Qs VE hB hb Λ pub Sim T rel Ext ε where
+opened positions and the leaves per tree (`hB`), the proof format of the simulator.
+
+The proof device that the headline `knowledgeGuarantees` at a grinding instantiates. -/
+theorem Internal.knowledgeGuarantees (hk : 0 < k) {E₀ : (j : ι) → (M.comp j).Encoder}
+    {V : X → FullTr (withGrindingP P γ) t → Bool} {Qs : ∀ x, M.IOPQueries V x}
+    {MV₀ : CausalViews P t} (VE : M.ViewEncoder E₀ Qs (MV₀.withGrinding γ)) {B : ℕ} (hB : M.FormatBounds Qs B B) {NQ N : ℕ}
+    (hb : M.FormatBounds Qs NQ N) (Λ : SiteLayout Mg) (G : Internal.GrindSearch M) {Pub : Type}
+    (pub : X → Pub) (Sim : CausalJointSimulator MV₀ Pub) (T : M.Preimages) {Wit : Type} {rel : Set (X × Wit)}
+    {Ext : CausalExtractor (withGrindingP P γ) t X Wit} {St : CausalStateFn (withGrindingP P γ) t X}
+    {ε : ChIdx (withGrindingP P γ) t → ℝ≥0} (hrbr : CausalRBRKnowledgeSound rel V Ext St ε) :
+    Internal.KnowledgeGuarantees M E₀ Qs VE hB hb Λ G pub Sim T rel Ext ε where
   knowledge _ _ 𝒢 := onlineExtracts_qrom hrbr hb 𝒢
   state_clause_qrom _ _ 𝒢 a vo := (QROM.extractionOutputState_eq _ Prod.fst (𝒢.run a) _ vo).trans
     (𝒢.realOutputState_eq_model _ a vo)
@@ -236,49 +256,188 @@ theorem knowledgeGuarantees (hk : 0 < k) {E₀ : (j : ι) → (M.comp j).Encoder
   knowledgeROM _ _ 𝒢 := onlineExtracts_rom hrbr hb 𝒢
   soundnessROM _ 𝒜 := soundness_rom hrbr hb 𝒜
   weak_online_simulation_extractability_qrom := by
-    rw [M.encode_niSimulator Λ E₀ VE hB]
+    rw [M.encode_niGrindSimulatorBounded Λ E₀ VE hB G pub Sim T]
     exact weak_online_simulation_extractability_qrom (B := B) Qs hb.queriesAtMost hrbr
-      (M.niJointSimulatorProg Λ VE.toViewRead B pub Sim T)
-      (simAssignsAtKeys_niJointSimulatorProg hk Λ VE B pub Sim T)
+      (M.niGrindSimulatorProg Λ VE.toViewRead B G pub Sim T)
+      (simAssignsAtKeys_niGrindSimulatorProg hk Λ VE B G pub Sim T)
   simExtractability := by
-    rw [M.encode_niSimulator Λ E₀ VE hB]
+    rw [M.encode_niGrindSimulatorBounded Λ E₀ VE hB G pub Sim T]
     exact simulation_sound_extractability (B := B) Qs hb.queriesAtMost hrbr
-      (M.niJointSimulatorProg Λ VE.toViewRead B pub Sim T)
-      (simAssignsAtKeys_niJointSimulatorProg hk Λ VE B pub Sim T)
+      (M.niGrindSimulatorProg Λ VE.toViewRead B G pub Sim T)
+      (simAssignsAtKeys_niGrindSimulatorProg hk Λ VE B G pub Sim T)
   simExtractabilityQueryFree := by
-    rw [M.encode_niSimulator Λ E₀ VE hB]
+    rw [M.encode_niGrindSimulatorBounded Λ E₀ VE hB G pub Sim T]
     exact simulation_sound_extractability_query_free (B := B) Qs hb.queriesAtMost hrbr
-      (M.niJointSimulatorProg Λ VE.toViewRead B pub Sim T)
-      (simAssignsAtKeys_niJointSimulatorProg hk Λ VE B pub Sim T)
+      (M.niGrindSimulatorProg Λ VE.toViewRead B G pub Sim T)
+      (simAssignsAtKeys_niGrindSimulatorProg hk Λ VE B G pub Sim T)
   simExtractabilityUnruh := by
-    rw [M.encode_niSimulator Λ E₀ VE hB]
+    rw [M.encode_niGrindSimulatorBounded Λ E₀ VE hB G pub Sim T]
     exact simulation_sound_extractability_query_free_unruh (B := B) Qs hb.queriesAtMost hrbr
-      (M.niJointSimulatorProg Λ VE.toViewRead B pub Sim T)
-      (simAssignsAtKeys_niJointSimulatorProg hk Λ VE B pub Sim T)
+      (M.niGrindSimulatorProg Λ VE.toViewRead B G pub Sim T)
+      (simAssignsAtKeys_niGrindSimulatorProg hk Λ VE B G pub Sim T)
   simExtractabilitySimOracle := by
-    rw [M.encode_niSimulator Λ E₀ VE hB]
+    rw [M.encode_niGrindSimulatorBounded Λ E₀ VE hB G pub Sim T]
     exact simulation_sound_extractability_sim_oracle (B := B) Qs hb.queriesAtMost hrbr
-      (M.niJointSimulatorProg Λ VE.toViewRead B pub Sim T)
-      (simAssignsAtKeys_niJointSimulatorProg hk Λ VE B pub Sim T)
+      (M.niGrindSimulatorProg Λ VE.toViewRead B G pub Sim T)
+      (simAssignsAtKeys_niGrindSimulatorProg hk Λ VE B G pub Sim T)
   simExtractabilityROM := by
-    rw [ViewEncoder.niSimulator, M.niSimulator_eq]
+    rw [Internal.niSimulatorOf, M.niGrindSimulatorBounded_eq]
     exact weak_online_simulation_extractability_rom (B := B) (Qs := Qs)
-      (fun _ _ => M.assignsAtKeys_jointProg Λ VE.toViewRead B hk _ _ _ _ _ _ _)
-      (fun _ _ G => M.length_trace_jointProg_le (h := G) Λ VE.toViewRead B _ _ _ _ _ _ _)
+      (fun x a => M.assignsAtKeys_niGrindSimulatorTotal Λ VE.toViewRead B G pub Sim T hk x a)
+      (fun _ _ H => M.length_trace_grindProg_le Λ VE.toViewRead B H _ _ _ _ _ _ _ _ _)
       hrbr hb.queriesAtMost
 
 /-- **`knowledgeGuarantees` with one format bound**: the simulator's proof format is
 `max NQ N`, whose format bounds follow from `hb` (`FormatBounds.max`). -/
-theorem knowledgeGuarantees_max (hk : 0 < k) {E₀ : (j : ι) → (M.comp j).Encoder}
-    {V : X → FullTr P t → Bool} {Qs : ∀ x, M.IOPQueries V x} (VE : M.ViewEncoder E₀ Qs) {NQ N : ℕ}
-    (hb : M.FormatBounds Qs NQ N) (Λ : SiteLayout Mg)
-    {Pub : Type} (pub : X → Pub) (Sim : CausalJointSimulator VE.MV Pub) (T : M.Preimages)
-    {Wit : Type} {rel : Set (X × Wit)} {Ext : CausalExtractor P t X Wit} {St : CausalStateFn P t X}
-    {ε : ChIdx P t → ℝ≥0} (hrbr : CausalRBRKnowledgeSound rel V Ext St ε) :
-    M.KnowledgeGuarantees E₀ Qs VE hb.max hb Λ pub Sim T rel Ext ε :=
-  knowledgeGuarantees hk VE hb.max hb Λ pub Sim T hrbr
+theorem Internal.knowledgeGuarantees_max (hk : 0 < k) {E₀ : (j : ι) → (M.comp j).Encoder}
+    {V : X → FullTr (withGrindingP P γ) t → Bool} {Qs : ∀ x, M.IOPQueries V x}
+    {MV₀ : CausalViews P t} (VE : M.ViewEncoder E₀ Qs (MV₀.withGrinding γ)) {NQ N : ℕ} (hb : M.FormatBounds Qs NQ N) (Λ : SiteLayout Mg)
+    (G : Internal.GrindSearch M) {Pub : Type} (pub : X → Pub) (Sim : CausalJointSimulator MV₀ Pub) (T : M.Preimages) {Wit : Type}
+    {rel : Set (X × Wit)} {Ext : CausalExtractor (withGrindingP P γ) t X Wit}
+    {St : CausalStateFn (withGrindingP P γ) t X} {ε : ChIdx (withGrindingP P γ) t → ℝ≥0}
+    (hrbr : CausalRBRKnowledgeSound rel V Ext St ε) :
+    Internal.KnowledgeGuarantees M E₀ Qs VE hb.max hb Λ G pub Sim T rel Ext ε :=
+  Internal.knowledgeGuarantees hk VE hb.max hb Λ G pub Sim T hrbr
 
-end Knowledge
+end KnowledgeGrind
+
+
+section Grinding
+
+variable [∀ j i, Nonempty ((P j).Challenge i)] {ρ : GrindRoles n} {M : SPBCS Mg P X k kN kS L e}
+  [∀ j i, Fintype ((M.comp j).MessageWrite i)] [DecidableEq X]
+
+/-- **Knowledge soundness and weak online simulation extractability of the spBCS compiler at a
+grinding** (module docstring) at the encoders `E`, the view laws `VE` of the query phases `Qs`,
+the format bounds `hb` (every query phase opens at most `NQ` positions and every tree has at most
+`N` leaves, so the verifier makes at most `kq NQ N` queries), the site layout `Λ`, the joint
+simulator `Sim` of the base views `MV` on public statements `pub x`, the preimage samplers `T`,
+and the causal extractor `Ext` of the IOP with grinding with challenge errors `ε`. The verifier is
+that of the compiled model `S.model = M.withGrinding ρ S` (ethSTARK v1.2 §6.3; ArkLib PR #1807,
+`withGrinding`) at the query phases with grinding `S.queries Qs`, and the simulator is
+`S.niSimulator`, the compiled grinding simulator, with proofs in the format `B` of the format
+bounds `hB`. Every adversary class is the paper's `def:adversary`: `Quantum.QueryBoundedAdversary`
+in the QROM and `ROM.QueryBoundedAdversary` in the ROM, without proof queries for knowledge
+soundness and soundness. The clauses are those of `Internal.KnowledgeGuarantees`:
+
+* `knowledge` (`thm:bcs-ks`(1), `def:narg-ks`): online extractability with the database extractor
+  `dbExtractBits`, at `ksError`;
+* `state_clause_qrom`: the clause on the joint state: at every auxiliary input and every value
+  of the output and the verdict, the state of the adversary's register after measuring only its
+  output in the extraction run is its state in the model's run;
+* `soundness` (`thm:bcs-main`(2), the QROM): a statement without a witness with an accepted proof,
+  at the same error;
+* `knowledgeROM`, `soundnessROM` (`thm:bcs-ks`(2), `thm:bcs-main`(2) in the ROM), at
+  `ksErrorROM`;
+* `weak_online_simulation_extractability_qrom` (`thm:bcs-se`(1), joint form), at `seError`;
+* `simExtractability`, `simExtractabilityQueryFree`, `simExtractabilityUnruh` (`thm:bcs-se`(1)
+  and its implications), at `seError`;
+* `simExtractabilitySimOracle`, at `seErrorSimOracle`;
+* `simExtractabilityROM` (`thm:bcs-se`(2)), at `seErrorROM`. -/
+structure KnowledgeGuarantees (S : M.Grinding ρ) (E : (j : ι) → (M.comp j).Encoder)
+    {V : X → FullTr P t → Bool} (Qs : ∀ x, M.IOPQueries V x) {MV : CausalViews P t}
+    (VE : M.ViewEncoder E Qs MV) {B : ℕ} (hB : M.FormatBounds Qs B B) {NQ N : ℕ}
+    (hb : M.FormatBounds Qs NQ N) (Λ : SiteLayout Mg) {Pub : Type} (pub : X → Pub)
+    (Sim : CausalJointSimulator MV Pub) (T : S.Preimages) {Wit : Type} (rel : Set (X × Wit))
+    (Ext : CausalExtractor (withGrindingP P ρ) t X Wit) (ε : ChIdx (withGrindingP P ρ) t → ℝ≥0) :
+    Prop where
+  /-- Knowledge soundness in the QROM: online extractability. -/
+  knowledge : ∀ (Z : Type) (t' : ℕ)
+    (𝒢 : NARG.QROM.Adversary (queryBits k kN kS L) k e (Claim X S.model.NIProof × Z) t'),
+    𝒢.OnlineExtracts (S.model.qVerifier (S.queries Qs) NQ N) NARG.QROM.compressedSim rel
+      (NARG.QROM.compressedExt (S.model.dbExtractBits Ext)) 0 (S.model.ksError NQ N ε t')
+  /-- The state clause of knowledge soundness in the QROM against the model's run. -/
+  state_clause_qrom : ∀ (Z : Type) (t' : ℕ)
+    (𝒢 : NARG.QROM.Adversary (queryBits k kN kS L) k e (Claim X S.model.NIProof × Z) t')
+    (a : 𝒢.Aux) (vo : NARG.VerifiedOutput (Claim X S.model.NIProof × Z)),
+    (S.model.qVerifier (S.queries Qs) NQ N).extractionOutputState Prod.fst
+        NARG.QROM.compressedSim (𝒢.run a) (𝒢.run a).defaultOut vo =
+      (S.model.qVerifier (S.queries Qs) NQ N).realOutputState Prod.fst (𝒢.modelRun a) vo
+  /-- Soundness in the QROM. -/
+  soundness : ∀ (t' : ℕ)
+    (𝒜 : NARG.QROM.Adversary (queryBits k kN kS L) k e (Claim X S.model.NIProof) t'),
+    𝒜.acceptsFalse (S.model.qVerifier (S.queries Qs) NQ N) rel ≤ S.model.ksError NQ N ε t'
+  /-- Knowledge soundness in the ROM: online extractability against the lazily sampled oracle. -/
+  knowledgeROM : ∀ (Z : Type) (t' : ℕ)
+    (𝒢 : NARG.ROM.Adversary (Query k kN kS L) (Out k e) (Claim X S.model.NIProof × Z) t'),
+    𝒢.OnlineExtracts (S.model.rVerifier (S.queries Qs) NQ N) NARG.ROM.OracleSampler.lazy.law
+      rel (S.model.dbExtract Ext) 0 (S.model.ksErrorROM NQ N ε t')
+  /-- Soundness in the ROM. -/
+  soundnessROM : ∀ (t' : ℕ)
+    (𝒜 : NARG.ROM.Adversary (Query k kN kS L) (Out k e) (Claim X S.model.NIProof) t'),
+    𝒜.acceptsFalse (S.model.rVerifier (S.queries Qs) NQ N) rel ≤ S.model.ksErrorROM NQ N ε t'
+  /-- Weak online simulation extractability in the QROM: the joint form. -/
+  weak_online_simulation_extractability_qrom : S.model.WeakOnlineSimulationExtractable B
+    (S.queries Qs) rel Ext (S.model.kq NQ N)
+    ((S.niSimulator Λ VE hB pub Sim T).encode queryEncoding) (S.model.seError NQ N ε)
+  /-- Simulation-sound extractability in the QROM. -/
+  simExtractability : S.model.SimulationSoundExtractableFresh B (S.queries Qs) rel Ext
+    (S.model.kq NQ N) ((S.niSimulator Λ VE hB pub Sim T).encode queryEncoding)
+    (S.model.seError NQ N ε)
+  /-- Simulation-sound extractability in the QROM for query-free tests, with Unruh's Prove. -/
+  simExtractabilityQueryFree : S.model.SimulationSoundExtractableQueryFree B (S.queries Qs) rel
+    Ext (S.model.kq NQ N) ((S.niSimulator Λ VE hB pub Sim T).encode queryEncoding)
+    (S.model.seError NQ N ε)
+  /-- Simulation-sound extractability in the QROM for query-free tests, in Unruh's form. -/
+  simExtractabilityUnruh : S.model.SimulationSoundExtractableQueryFreeUnruh B (S.queries Qs) rel
+    Ext (S.model.kq NQ N) ((S.niSimulator Λ VE hB pub Sim T).encode queryEncoding)
+    (S.model.seError NQ N ε)
+  /-- Simulation-sound extractability in the QROM for tests that query the oracle, with the test
+  answered by the simulated oracle after extraction. -/
+  simExtractabilitySimOracle : S.model.SimulationSoundExtractableSimOracle B (S.queries Qs) rel
+    Ext (S.model.kq NQ N) ((S.niSimulator Λ VE hB pub Sim T).encode queryEncoding)
+    (S.model.seErrorSimOracle NQ N ε)
+  /-- Weak online simulation extractability in the ROM. -/
+  simExtractabilityROM : S.model.WeakOnlineSimulationExtractableROM B (S.queries Qs) rel Ext
+    (S.model.kq NQ N) (S.niSimulator Λ VE hB pub Sim T).prog S.model.simQueries
+    (S.model.seErrorROM NQ N ε)
+
+/-- **Knowledge soundness and weak online simulation extractability of the spBCS compiler at a
+grinding** (`KnowledgeGuarantees`) when the IOP with grinding is causally round-by-round
+knowledge sound at the causal extractor `Ext` with errors `ε` (`hrbr`, at some state function
+`St`), digests have at least one byte (`hk`), and the query phases open at most `NQ` positions
+and the trees have at most `N` leaves (`hb`), which bound the verifier's queries by `kq NQ N`,
+and `B` bounds both the opened positions and the leaves per tree (`hB`), the proof format of the
+simulator. The verifier and the simulator are those of the compiled model
+`S.model = M.withGrinding ρ S` (ethSTARK v1.2 §6.3; ArkLib PR #1807, `withGrinding`). -/
+@[headline]
+theorem knowledgeGuarantees (hk : 0 < k) (S : M.Grinding ρ) {E : (j : ι) → (M.comp j).Encoder}
+    {V : X → FullTr P t → Bool} {Qs : ∀ x, M.IOPQueries V x} {MV : CausalViews P t}
+    (VE : M.ViewEncoder E Qs MV) {B : ℕ} (hB : M.FormatBounds Qs B B) {NQ N : ℕ}
+    (hb : M.FormatBounds Qs NQ N) (Λ : SiteLayout Mg) {Pub : Type} (pub : X → Pub)
+    (Sim : CausalJointSimulator MV Pub) (T : S.Preimages) {Wit : Type} {rel : Set (X × Wit)}
+    {Ext : CausalExtractor (withGrindingP P ρ) t X Wit} {St : CausalStateFn (withGrindingP P ρ) t X}
+    {ε : ChIdx (withGrindingP P ρ) t → ℝ≥0}
+    (hrbr : CausalRBRKnowledgeSound rel (withGrindingV V ρ) Ext St ε) :
+    KnowledgeGuarantees S E Qs VE hB hb Λ pub Sim T rel Ext ε :=
+  have h := Internal.knowledgeGuarantees hk (VE.withGrinding ρ S) (hB.withGrinding ρ S)
+    (hb.withGrinding ρ S) Λ (M.grindSearch ρ S) pub Sim T hrbr
+  { knowledge := h.knowledge
+    state_clause_qrom := h.state_clause_qrom
+    soundness := h.soundness
+    knowledgeROM := h.knowledgeROM
+    soundnessROM := h.soundnessROM
+    weak_online_simulation_extractability_qrom := h.weak_online_simulation_extractability_qrom
+    simExtractability := h.simExtractability
+    simExtractabilityQueryFree := h.simExtractabilityQueryFree
+    simExtractabilityUnruh := h.simExtractabilityUnruh
+    simExtractabilitySimOracle := h.simExtractabilitySimOracle
+    simExtractabilityROM := h.simExtractabilityROM }
+
+/-- **`knowledgeGuarantees` with one format bound**: the simulator's proof format is
+`max NQ N`, whose format bounds follow from `hb` (`FormatBounds.max`). -/
+theorem knowledgeGuarantees_max (hk : 0 < k) (S : M.Grinding ρ)
+    {E : (j : ι) → (M.comp j).Encoder} {V : X → FullTr P t → Bool} {Qs : ∀ x, M.IOPQueries V x}
+    {MV : CausalViews P t} (VE : M.ViewEncoder E Qs MV) {NQ N : ℕ} (hb : M.FormatBounds Qs NQ N)
+    (Λ : SiteLayout Mg) {Pub : Type} (pub : X → Pub) (Sim : CausalJointSimulator MV Pub)
+    (T : S.Preimages) {Wit : Type} {rel : Set (X × Wit)}
+    {Ext : CausalExtractor (withGrindingP P ρ) t X Wit} {St : CausalStateFn (withGrindingP P ρ) t X}
+    {ε : ChIdx (withGrindingP P ρ) t → ℝ≥0}
+    (hrbr : CausalRBRKnowledgeSound rel (withGrindingV V ρ) Ext St ε) :
+    KnowledgeGuarantees S E Qs VE hb.max hb Λ pub Sim T rel Ext ε :=
+  knowledgeGuarantees hk S VE hb.max hb Λ pub Sim T hrbr
+
+end Grinding
 
 end
 

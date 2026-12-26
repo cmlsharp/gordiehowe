@@ -87,11 +87,20 @@ theorem rowsHold_of_formSystem [Fintype ι] [Fintype Q] {Lin : Type} [Fintype Li
   exact h
 
 /-- **The column error of the polynomial opening test** at block length `N`, dimension `k`, batching
-degree `s`, cutoff `a`, `t` queried columns and `np` prefix cells: `(a − 1)_t` accepted queries when
-fewer than `a` columns pass every check, and, when the prefix is nonempty, `(k − 1 + s)_t` when a
-prefix row is outside the subfield, over the `(N)_t` queries. -/
-noncomputable def columnErrorOf (N k s a t np : ℕ) : ℝ≥0 :=
+degree `s`, cutoff `a`, `t` queried columns, `w` grind bits of the column point and `np` prefix
+cells: `(a − 1)_t` accepted queries when fewer than `a` columns pass every check, and, when the
+prefix is nonempty, `(k − 1 + s)_t` when a prefix row is outside the subfield, over the `(N)_t`
+queries, times the `2^-w` fraction of test bytes that pass the column point's grind test
+(`IOP.card_grindOk_and_le`; the C++ column point is ground at `LigeroMode::grind_bits`,
+`lib/ligero/ligero_verifier.h:521-524`). -/
+noncomputable def columnErrorOf (N k s a t w np : ℕ) : ℝ≥0 :=
   ((a - 1).descFactorial t + (if np = 0 then 0 else (k - 1 + s).descFactorial t) : ℝ≥0) /
-    N.descFactorial t
+    (N.descFactorial t * 2 ^ w)
+
+/-- **Grinding divides the column error by `2^w`**: the column error at `w` grind bits is the
+error without grinding over `2^w`. -/
+theorem columnErrorOf_eq_div (N k s a t w np : ℕ) :
+    columnErrorOf N k s a t w np = columnErrorOf N k s a t 0 np / 2 ^ w := by
+  rw [columnErrorOf, columnErrorOf, pow_zero, mul_one, div_div]
 
 end GordieHowe.PolyTest

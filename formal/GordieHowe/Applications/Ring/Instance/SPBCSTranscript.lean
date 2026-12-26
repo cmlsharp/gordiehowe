@@ -61,10 +61,11 @@ variable {k kN kS L e N : ℕ} {T : Signature.SchemeTypes} {RMsg : Type}
   {ι : Type} {τ : SPTerm ι} {Mg : Merges τ} {nr : ι → ℕ}
   {P : (j : ι) → ProtocolSpec (nr j)} [∀ j i, Fintype ((P j).Challenge i)]
   [∀ j i, DecidableEq ((P j).Challenge i)] [∀ j i, Nonempty ((P j).Challenge i)] {X₀ Wit₀ : Type}
-  (M : SPBCS Mg P X₀ k kN kS L e) (Λ : SiteLayout Mg) {b : ℕ}
-  [∀ j i, Fintype ((M.comp j).MessageWrite i)] (E : (j : ι) → (M.comp j).Encoder)
-  {Vr : X₀ → FullTr P τ → Bool} {Qs : ∀ x, M.IOPQueries Vr x}
-  (hb : M.FormatBounds Qs b b) {R : Type} [Fintype R] [DecidableEq R] [Nonempty R]
+  {γ : GrindRoles nr} (M : SPBCS Mg (withGrindingP P γ) X₀ k kN kS L e) (Λ : SiteLayout Mg)
+  {b : ℕ} [∀ j i, Fintype ((M.comp j).MessageWrite i)] (E : (j : ι) → (M.comp j).Encoder)
+  {Vr : X₀ → FullTr P τ → Bool} {Qs : ∀ x, M.IOPQueries (withGrindingV Vr γ) x}
+  (hb : M.FormatBounds Qs b b) (G : Internal.GrindSearch M) {R : Type} [Fintype R] [DecidableEq R]
+  [Nonempty R]
   (honest : Wit₀ → R → CausalProver P τ X₀) (stmt : RingSignature.RingStmt B → X₀)
   (check : RingSignature.RingStmt B → Bool)
   (input : RingSignature.RingStmt B → RingSignature.RingWit B → Option Wit₀)
@@ -74,9 +75,9 @@ statements** (`NARG.Verifier.comap` of `M.qVerifier Qs b b`): `Argument.compiled
 at the spBCS argument with `kqOf Mg nr b b` verifier queries and the decision `decAcceptedQ`, with
 the claims `(x, c)` for `c` the claim of `x` and the proof. -/
 def compiledBy_spbcsComapProofSystem :
-    ((M.toArgument Λ E hb honest (kqOf Mg nr b b)).ringProofSystem (fun h => M.decAcceptedQ hb h)
+    ((M.toArgument Λ E hb G honest (kqOf Mg nr b b)).ringProofSystem (fun h => M.decAcceptedQ hb h)
       stmt check input).CompiledBy (NARG.Verifier.comap (M.qVerifier Qs b b) stmt check) :=
-  (M.toArgument Λ E hb honest (kqOf Mg nr b b)).compiledBy_ringProofSystem
+  (M.toArgument Λ E hb G honest (kqOf Mg nr b b)).compiledBy_ringProofSystem
     (fun h => M.decAcceptedQ hb h) stmt check input
 
 end CompiledBy
@@ -107,7 +108,8 @@ abbrev proofSystem :
       (RingSignature.RingStmt B) (RingSignature.RingWit B)
       (transcriptPST TD kS hb pB Hc.Coins) :=
   (TD.toArgument kS hb hf Hc (kqOf C.merges C.rounds pB pB)).ringProofSystem
-    (fun h => (TD.setting kS hb).model.decAcceptedQ hf h) V.stmt V.check V.input
+    (fun h => (TD.model kS hb).decAcceptedQ (hf.withGrinding C.grind (TD.grinding kS hb)) h)
+    V.stmt V.check V.input
 
 variable [DecidablePred adm]
 
@@ -125,7 +127,7 @@ omit [DecidableEq T.PK] [Fintype T.KeyCoins] [Nonempty T.KeyCoins] [Fintype T.Co
 /-- **The compiled verifier of the proof system, read at ring statements** (`NARG.Verifier.comap`
 of spBCS's verifier at the setting with merges of `TD`, proofs in the format `pB`). -/
 abbrev verifier :=
-  NARG.Verifier.comap ((TD.setting kS hb).model.qVerifier (TD.setting kS hb).queries pB pB)
+  NARG.Verifier.comap ((TD.model kS hb).qVerifier (TD.queries kS hb) pB pB)
     V₀.stmt V₀.check
 
 omit [DecidableEq T.PK] [Fintype T.KeyCoins] [Nonempty T.KeyCoins] [Fintype T.Coins]
@@ -140,7 +142,7 @@ abbrev extractor (x : RingSignature.RingStmt B)
     (D : DB (Bits (queryBits TD.k (2 * TD.k) kS (2 ^ 40)))
       (Out TD.k (Configurations.fsExtraBytes + TD.maxGrant))) :
     Multiset (RingSignature.RingWit B) :=
-  ((TD.setting kS hb).model.dbExtractBits C.extractor (V₀.stmt x) D).map (V₀.wit x)
+  ((TD.model kS hb).dbExtractBits C.extractor (V₀.stmt x) D).map (V₀.wit x)
 
 omit [DecidableEq T.PK] [Fintype T.KeyCoins] [Nonempty T.KeyCoins] [Fintype T.Coins]
   [Nonempty T.Coins] in
@@ -153,7 +155,7 @@ abbrev extractorList (x : RingSignature.RingStmt B)
     (D : DB (Bits (queryBits TD.k (2 * TD.k) kS (2 ^ 40)))
       (Out TD.k (Configurations.fsExtraBytes + TD.maxGrant))) :
     List (RingSignature.RingWit B) :=
-  ((TD.setting kS hb).model.dbExtractBitsList C.extractor (V₀.stmt x) D).map (V₀.wit x)
+  ((TD.model kS hb).dbExtractBitsList C.extractor (V₀.stmt x) D).map (V₀.wit x)
 
 omit [DecidablePred adm] [DecidableEq T.PK] [Fintype T.KeyCoins] [Nonempty T.KeyCoins]
   [Fintype T.Coins] [Nonempty T.Coins] [Fintype T.PK] [Fintype RMsg] [DecidableEq RMsg]
@@ -177,11 +179,12 @@ statements (`KnowledgeBound.comap`) through the soundness map of `V₀`, at the 
 `dbBoundSlot` of the largest round error. -/
 noncomputable def knowledgeBound (Sd : C.Sound) :
     NARG.QROM.Verifier.KnowledgeBound (verifier hb (pB := pB) V₀) (ringRelAll B adm)
-      (extractor hb V₀) ((TD.setting kS hb).model.dbBoundSlot Sd.error) :=
+      (extractor hb V₀) ((TD.model kS hb).dbBoundSlot Sd.error) :=
   (knowledgeBound_toArgument_slot (Λ := (TD.setting kS hb).layout)
-    (E := (TD.setting kS hb).encoder) (hb := hf)
-    (honest := RealizedProgram.ProofSystem.IOP.honest Hc) Sd.causal_rbr
-    hf.queriesAtMost).comap V₀.stmt V₀.check (ringRelAll B adm) V₀.wit V₀.mem_ringRelAll
+    (E := TD.encoders kS hb) (hb := hf.withGrinding C.grind (TD.grinding kS hb))
+    (G := TD.grindSearch kS hb) (honest := RealizedProgram.ProofSystem.IOP.honest Hc) Sd.causal_rbr
+    (hf.withGrinding C.grind (TD.grinding kS hb)).queriesAtMost).comap V₀.stmt V₀.check
+    (ringRelAll B adm) V₀.wit V₀.mem_ringRelAll
 
 end StmtVerifiesRing
 
@@ -209,15 +212,16 @@ extractor read at ring statements (`extractorList`) with the knowledge bound of 
 `Sd` at the slot constant (`knowledgeBound`) for the ring relation at every oracle, and the
 fallbacks `c₀`, `f₀`. -/
 noncomputable def ringExtractor (Sd : C.Sound)
-    (c₀ : RingSignature.RingStmt B × Claim X₀ (TD.setting kS hb).model.NIProof)
+    (c₀ : RingSignature.RingStmt B × Claim X₀ (TD.model kS hb).NIProof)
     (f₀ : B.MUForgery) :
     (V₀.proofSystem Hc hb hf).RingExtractor (verifier hb (pB := pB) V₀) adm where
   rel := ringRelAll B adm
   ext := extractorList hb V₀
-  β := (TD.setting kS hb).model.dbBoundSlot Sd.error
+  β := (TD.model kS hb).dbBoundSlot Sd.error
   claim₀ := c₀
   forgery₀ := f₀
-  compiled := compiledBy_spbcsComapProofSystem _ _ _ hf _ V₀.stmt V₀.check V₀.input
+  compiled := compiledBy_spbcsComapProofSystem _ _ _ (hf.withGrinding C.grind (TD.grinding kS hb))
+    _ _ V₀.stmt V₀.check V₀.input
   bound := by
     have K := knowledgeBound Hc hb hf V₀ Sd
     rw [← coe_comp_extractorList] at K
@@ -259,7 +263,7 @@ include SD V in
 are inhabited by the statement `V.stmt` of the empty ring with some message and public value. -/
 theorem nonempty_niProof [Nonempty B₁.Msg] [Nonempty B₁.Pub] :
     Nonempty (SPBCS.NIProof (k := TD.k) (kN := 2 * TD.k) (kS := kS) (L := 2 ^ 40)
-      (e := Configurations.fsExtraBytes + TD.maxGrant) (TD.setting kS hb).model) :=
+      (e := Configurations.fsExtraBytes + TD.maxGrant) (TD.model kS hb)) :=
   haveI : Nonempty X₁ :=
     ⟨V.stmt ⟨⟨[], Nat.zero_le _⟩, Classical.arbitrary _, Classical.arbitrary _⟩⟩
   TD.nonempty_niProof SD kS hb
@@ -272,16 +276,18 @@ def _root_.GordieHowe.RealizedProgram.ProofSystem.IOP.Sound.rbrExtractor
   ⟨_, _, _, S.causal_rbr⟩
 
 /-- **The zero-knowledge route's argument of a compiled IOP over its own statements**: the IOP's
-simulator `IOP.simulator SD` with the setting's view encoder and the preimages `T`
-(zero knowledge by `IOP.hvzk_of_errorBound`), the IOP's extractor with the soundness data `Sd`
+simulator `IOP.simulator SD` on the views without grinding, with the compiled model's encoders
+(`colsIgnoreNonce`) and view encoder and the preimages `T` (zero knowledge by
+`IOP.hvzk_of_errorBound`), the IOP's extractor with the soundness data `Sd`
 (`IOP.Sound.causal_rbr`), the statement-side test of the empty ring of `zkf`, and the fallback
 forgery `f₀`. -/
 def ringArgument {errc : ℝ≥0} (hE : Hc.app.ErrorBound fun _ => errc) (Sd : C.Sound)
-    (zkf : V.ZKFacts) (T : (TD.setting kS hb).model.Preimages) (f₀ : B₁.MUForgery) :
-    RingSignature.Insider.RingArgument (TD.setting kS hb).model (TD.setting kS hb).encoder
-      (TD.setting kS hb).queries (RealizedProgram.ProofSystem.IOP.honest Hc) V.stmt relI rel₀ id
+    (zkf : V.ZKFacts) (T : (TD.model kS hb).Preimages) (f₀ : B₁.MUForgery) :
+    RingSignature.Insider.RingArgument (TD.model kS hb) (TD.encoders kS hb)
+      (TD.queries kS hb) (RealizedProgram.ProofSystem.IOP.honest Hc) V.stmt relI rel₀ id
       errc :=
-  ⟨⟨(TD.setting kS hb).viewEncoder, RealizedProgram.ProofSystem.IOP.simulator SD, T,
+  ⟨⟨TD.colsIgnoreNonce kS hb, _, TD.viewEncoder kS hb,
+    RealizedProgram.ProofSystem.IOP.simulator SD, T,
     RealizedProgram.ProofSystem.IOP.hvzk_of_errorBound Hc hE⟩, Sd.rbrExtractor,
     zkf.emptyTest, f₀⟩
 
@@ -293,28 +299,35 @@ omit [Fintype Inp] [DecidableEq Inp] [DecidablePred adm₁] [Fintype T₁.PK] [D
 its own statements** (`SPBCS.ringArgumentFacts_toArgument_slot` at the setting with merges of
 `TD`, `kqOf C.merges C.rounds pB pB` verifier queries): for an honest prover with completeness
 error `errc` (`hE`; zero knowledge by `IOP.hvzk_of_errorBound`), the soundness data `Sd` of `C`
-and the preimage table `T`, `RingArgumentFacts` at the joint simulator of the IOP's simulator
-aborting with no proof on `zkf`'s test of the empty ring, at the database extractor of the IOP's
+and the preimage table `T`, `RingArgumentFacts` at the simulator with grinding of the IOP's
+simulator (`niGrindSimulatorProg` at the honest search `grindSearch`) aborting with no proof on
+`zkf`'s test of the empty ring, at the database extractor of the IOP's
 extractor, with completeness at `ringCompletenessError errc`, zero knowledge at `zkError errc`,
 simulation-sound extractability at `simExtractionErrorSlot`, the knowledge bound at
 `dbBoundSlot` of the largest round error, and witness indistinguishability at `wiError errc`. -/
 theorem ringArgumentFacts {errc : ℝ≥0} (hE : Hc.app.ErrorBound fun _ => errc) (Sd : C.Sound)
-    (zkf : V.ZKFacts) (T : (TD.setting kS hb).model.Preimages) :
+    (zkf : V.ZKFacts) (T : (TD.model kS hb).Preimages) :
     NARG.QROM.RingArgumentFacts (TD.toArgument kS hb hf Hc (kqOf C.merges C.rounds pB pB)) rel₀
-      relI ((TD.setting kS hb).model.niJointSimulatorProg (TD.setting kS hb).layout
-        (TD.setting kS hb).viewEncoder.toViewRead pB id
+      relI ((TD.model kS hb).niGrindSimulatorProg (TD.setting kS hb).layout
+        (TD.viewEncoder kS hb).toViewRead pB (TD.grindSearch kS hb) id
         (RealizedProgram.ProofSystem.IOP.simulator SD) T)
-      zkf.emptyTest.isNil none ((TD.setting kS hb).model.dbExtractBits C.extractor)
-      ((TD.setting kS hb).model.ringCompletenessError errc)
-      ((TD.setting kS hb).model.zkError errc)
-      ((TD.setting kS hb).model.simExtractionErrorSlot (kqOf C.merges C.rounds pB pB)
+      zkf.emptyTest.isNil none ((TD.model kS hb).dbExtractBits C.extractor)
+      ((TD.model kS hb).ringCompletenessError errc)
+      ((TD.model kS hb).zkError errc)
+      ((TD.model kS hb).simExtractionErrorSlot (kqOf C.merges C.rounds pB pB)
         (maxError Sd.error)
-        ((TD.setting kS hb).model.niJointSimulatorProg (TD.setting kS hb).layout
-          (TD.setting kS hb).viewEncoder.toViewRead pB id
+        ((TD.model kS hb).niGrindSimulatorProg (TD.setting kS hb).layout
+          (TD.viewEncoder kS hb).toViewRead pB (TD.grindSearch kS hb) id
           (RealizedProgram.ProofSystem.IOP.simulator SD) T).q)
-      ((TD.setting kS hb).model.dbBoundSlot Sd.error) ((TD.setting kS hb).model.wiError errc) :=
-  SPBCS.ringArgumentFacts_toArgument_slot (TD.setting kS hb).viewEncoder hb.k_pos hf.queriesAtMost
-    T (RealizedProgram.ProofSystem.IOP.hvzk_of_errorBound Hc hE)
+      ((TD.model kS hb).dbBoundSlot Sd.error) ((TD.model kS hb).wiError errc) :=
+  SPBCS.ringArgumentFacts_toArgument_slot (M := (TD.model kS hb))
+    (Λ := (TD.setting kS hb).layout) (E := TD.encoders kS hb)
+    (hb := hf.withGrinding C.grind (TD.grinding kS hb))
+    (G := TD.grindSearch kS hb) (honest := RealizedProgram.ProofSystem.IOP.honest Hc)
+    (TD.colsIgnoreNonce kS hb) (TD.viewEncoder kS hb) hb.k_pos
+    (hf.withGrinding C.grind (TD.grinding kS hb)).queriesAtMost
+    T
+    (RealizedProgram.ProofSystem.IOP.hvzk_of_errorBound Hc hE)
     (fun x y hy => ROM.probUniform_prod_le fun c =>
       RealizedProgram.ProofSystem.IOP.completeness_of_errorBound Hc hE c x y hy)
     Sd.causal_rbr zkf.emptyTest.isNil none

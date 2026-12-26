@@ -57,10 +57,6 @@ instance : MLDSA44.MldsaHHonest (Emulated.MldsaEmbed.nat Pg) :=
 instance : MLDSA44.MldsaHSelHonest (Emulated.MldsaEmbed.nat Pg) :=
   inferInstanceAs (MLDSA44.MldsaHSelHonest Generated.MLDSA44.Native.V2Params.Program.program)
 
-/-- The native program's second-draw bodies at the emulated program's native program. -/
-instance : MLDSA44.MldsaHCopies (Emulated.MldsaEmbed.nat Pg) :=
-  inferInstanceAs (MLDSA44.MldsaHCopies Generated.MLDSA44.Native.V2Params.Program.program)
-
 /-! ## The program's instance of the honest strategy's class -/
 
 /-- Each digit of the layout is a committed cell with the witness's size and field. -/
@@ -159,8 +155,7 @@ noncomputable instance honest :
   realPreds := Emulated.realPreds_of fun _ hq =>
     (Generated.MLDSA44.Emulated.V2Params.NameFacts.realizationPreds_mem_iff.1 hq).2
   coverage := Emulated.coverage_of
-    -- Every held pair's native predicate is domain `H`'s or the second draw's, decided once as a
-    -- list.
+    -- Every held pair's native predicate is domain `H`'s, decided once as a list.
     (by decide +kernel)
     -- Every predicate is a held pair's target or one of the program's own, decided per predicate.
     (by
@@ -183,8 +178,5 @@ noncomputable instance honest :
       Generated.MLDSA44.Emulated.V2Params.ShapeFacts.value_signature_2ew_kind
       Generated.MLDSA44.Emulated.V2Params.ShapeFacts.value_hint_2eoffset_kind
       Generated.MLDSA44.Emulated.V2Params.ShapeFacts.value_hint_2eslack_kind)
-  secondDrawCorr p hp h := by
-    rw [← Emulated.MldsaEmbed.pred_held p hp]
-    exact (Emulated.MldsaERedraw.secondDrawCorr (program := Pg) p.1 h).1
 
 end GordieHowe.MLDSA44.Emulated.V2Params

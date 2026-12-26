@@ -16,16 +16,21 @@
 #ifndef PRIVACY_PROOFS_ZK_LIB_RANDOM_TRANSCRIPT_H_
 #define PRIVACY_PROOFS_ZK_LIB_RANDOM_TRANSCRIPT_H_
 
+#include <algorithm>
+#include <atomic>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <memory>
+#include <optional>
 #include <type_traits>
 #include <vector>
 
 #include "random/random.h"
 #include "util/crypto.h"
 #include "util/panic.h"
+#include "util/parallel.h"
 #include "util/readbuffer.h"
 #include "util/serialization.h"
 #include "util/sha256_zero_run.h"
@@ -76,16 +81,33 @@ class FSXOF {
  public:
   static constexpr size_t kMaxHead = kMaxProtocolDigestSize;
 
+  // cSHAKE256 with N = "" and S = kFSXOFCustomization before any input:
+  // the state after the customization block, the same for every stream,
+  // computed once per process. Every FSXOF starts from a copy of it.
+  static const cSHAKE_Instance &customized() {
+    static const cSHAKE_Instance s = [] {
+      cSHAKE_Instance x;
+      const int ret = cSHAKE256_Initialize(
+          &x, 0, nullptr, 0,
+          reinterpret_cast<const BitSequence *>(kFSXOFCustomization),
+          8 * (sizeof(kFSXOFCustomization) - 1));
+      check(ret == 0, "cSHAKE256_Initialize failed");
+      return x;
+    }();
+    return s;
+  }
+
   FSXOF(const uint8_t key[/*n*/], size_t n, const uint8_t seed[/*m*/],
         size_t m, size_t k = 0)
-      : k_(k), read_(0) {
+      : FSXOF(customized(), key, n, seed, m, k) {}
+
+  // The stream from the saved customization state CUSTOMIZED (customized()):
+  // the same stream as the constructor above.
+  FSXOF(const cSHAKE_Instance &customized, const uint8_t key[/*n*/],
+        size_t n, const uint8_t seed[/*m*/], size_t m, size_t k = 0)
+      : xof_(customized), k_(k), read_(0) {
     check(k <= kMaxHead, "FSXOF: head longer than kMaxHead");
-    int ret = cSHAKE256_Initialize(
-        &xof_, 0, nullptr, 0,
-        reinterpret_cast<const BitSequence *>(kFSXOFCustomization),
-        8 * (sizeof(kFSXOFCustomization) - 1));
-    check(ret == 0, "cSHAKE256_Initialize failed");
-    ret = cSHAKE256_Update(&xof_, key, 8 * n);
+    int ret = cSHAKE256_Update(&xof_, key, 8 * n);
     check(ret == 0, "cSHAKE256_Update failed");
     ret = cSHAKE256_Update(&xof_, seed, 8 * m);
     check(ret == 0, "cSHAKE256_Update failed");
@@ -132,6 +154,67 @@ class FSXOF {
   size_t k_;
   size_t read_;
 };
+
+// Grinding (proof of work) at a challenge point, for any number of bits w in
+// [0, kMaxGrindBits]; w = 0 is no grind. A ground point is a challenge
+// point whose stream answers both the test and the challenges:
+//   1. the prover writes a nonce, the byte string of nb =
+//      grind_nonce_bytes(w, k) bytes (the counter j, little-endian), as an
+//      ordinary write TAG_BSTR || u64le(nb) || nonce;
+//   2. the point that opens after it reads its first grind_test_bytes(w) =
+//      ceil(w / 8) stream bytes g, and the test passes iff the first w bits
+//      of g are zero (grind_ok: the most significant bit of g[0] first; the
+//      last 8 ceil(w / 8) - w bits of g are read and unused);
+//   3. the point's challenges are read from the stream bytes after g, as
+//      at any point. The point is granted the ceil(w / 8) bytes of g beyond
+//      its budget (extend_point_budget), so its challenges may read as much
+//      as at a point without a grind.
+// The verifier writes the proof's nonce, reads g and rejects when the test
+// fails. The honest prover searches j = 0, 1, ..., 2^(8 nb) - 1 and takes
+// the least j that passes (BasicTranscript::grind), the same at one thread
+// and at many; when none passes it fails, with probability exactly
+// (1 - 2^-w)^(2^(8 nb)) per ground point (grind_failure_log2).
+constexpr unsigned kMaxGrindBits = 16;
+
+// The stream bytes the test reads: ceil(W / 8).
+constexpr size_t grind_test_bytes(unsigned w) { return (size_t(w) + 7) / 8; }
+
+// Whether the first W bits of G are zero, the most significant bit of G[0]
+// first. G holds grind_test_bytes(W) bytes.
+inline bool grind_ok(const uint8_t g[/*grind_test_bytes(w)*/], unsigned w) {
+  for (unsigned i = 0; i < w / 8; ++i)
+    if (g[i] != 0) return false;
+  const unsigned r = w % 8;
+  return r == 0 || (g[w / 8] >> (8 - r)) == 0;
+}
+
+// log2 of the probability (1 - 2^-W)^(2^(8 NB)) that the honest search
+// over NB nonce bytes fails (exact up to the rounding of log2; exact for
+// W = 1, where it is -2^(8 NB)).
+inline double grind_failure_log2_at(unsigned w, size_t nb) {
+  return std::ldexp(1.0, int(8 * nb)) * std::log2(1 - std::ldexp(1.0, -int(w)));
+}
+
+// The nonce width in bytes at W bits for a transcript whose digest is K
+// bytes (the completeness rule): the least NB such that a search over all
+// 2^(8 NB) nonces fails with probability (1 - 2^-W)^(2^(8 NB)) at most
+// 2^-(8 K). 0 at W = 0 (no nonce). At K = 32: 1 byte at W = 1, 2 bytes
+// for W = 2..8, 3 for W = 9..16; at K = 48: 2 bytes for W = 1..7, 3 for
+// W = 8..15, 4 at W = 16.
+inline size_t grind_nonce_bytes(unsigned w, size_t k) {
+  if (w == 0) return 0;
+  size_t nb = 1;
+  while (grind_failure_log2_at(w, nb) > -8.0 * double(k)) ++nb;
+  return nb;
+}
+
+// log2 of the probability that the honest search fails at a ground point
+// of W bits, NB = grind_nonce_bytes(W, K). W = 0 has no search and never
+// fails; it returns 0 there (read: no term).
+inline double grind_failure_log2(unsigned w, size_t k) {
+  if (w == 0) return 0;
+  return grind_failure_log2_at(w, grind_nonce_bytes(w, k));
+}
 
 // The per-proof seed sigma: k = Hash::kDigestSize bytes the prover draws
 // from its RNG for each proof (once per transcript, so once for the two
@@ -309,6 +392,105 @@ public:
 
   // A test seam: the stream budget of challenge points opened from now on.
   void set_stream_budget(size_t budget) { budget_ = budget; }
+
+  // The ground point of W bits (kMaxGrindBits above): writes NONCE, the
+  // proof's grind_nonce_bytes(W, k) bytes, opens the next challenge point,
+  // grants it the test bytes and reads them. Whether the test passes; the
+  // point's challenges follow on the same stream. Nothing at W = 0.
+  bool ground(const uint8_t nonce[/*grind_nonce_bytes(w, k)*/], unsigned w) {
+    check(w <= kMaxGrindBits, "ground: w above kMaxGrindBits");
+    if (w == 0) return true;
+    write(nonce, grind_nonce_bytes(w, kDigestSize));
+    const size_t gb = grind_test_bytes(w);
+    extend_point_budget(gb);
+    uint8_t g[grind_test_bytes(kMaxGrindBits)];
+    bytes(g, gb);
+    return grind_ok(g, w);
+  }
+
+  // The honest search for the ground point of W bits on this transcript:
+  // the least counter j in [0, 2^(8 nb)), nb = grind_nonce_bytes(W, k),
+  // whose nonce (j in nb bytes, little-endian) passes ground(), as those nb
+  // bytes; none when no counter passes. It changes nothing in the
+  // transcript but closing an open point (whose write-back the nonce's
+  // write absorbs first). The running hash with the nonce write's tag and
+  // length, and the stream's customization state (FSXOF::customized), are
+  // saved once; an attempt absorbs the nonce, finalizes the key and runs
+  // the stream on key || seed for the test bytes (one Keccak-f). With a
+  // runner on the calling thread (util/parallel.h: the prover's pool) the
+  // attempts run in blocks of fixed chunks; the result is the least passing
+  // j either way. The search reads only the transcript's public data.
+  std::optional<std::vector<uint8_t>> grind(unsigned w) {
+    check(w <= kMaxGrindBits, "grind: w above kMaxGrindBits");
+    if (w == 0) return std::vector<uint8_t>{};
+    close_point();
+    const size_t nb = grind_nonce_bytes(w, kDigestSize);
+    check(nb <= 8, "grind: a nonce wider than the counter");
+    const size_t gb = grind_test_bytes(w);
+    Hash mid;
+    mid.CopyState(sha_);
+    {
+      uint8_t hdr[9];
+      hdr[0] = static_cast<uint8_t>(TAG_BSTR);
+      u64_to_le(hdr + 1, nb);
+      mid.Update(hdr, sizeof(hdr));
+    }
+    const cSHAKE_Instance &cust = FSXOF::customized();
+    const uint8_t *seed = seed_.bytes;
+    auto nonce_of = [nb](uint64_t j, uint8_t *out) {
+      for (size_t i = 0; i < nb; ++i) out[i] = static_cast<uint8_t>(j >> (8 * i));
+    };
+    auto attempt = [&](uint64_t j) {
+      uint8_t nonce[8];
+      nonce_of(j, nonce);
+      Hash h;
+      h.CopyState(mid);
+      h.Update(nonce, nb);
+      uint8_t key[kDigestSize];
+      h.DigestData(key);
+      FSXOF x(cust, key, kDigestSize, seed, Seed::kLength);
+      uint8_t g[grind_test_bytes(kMaxGrindBits)];
+      x.bytes(g, gb);
+      return grind_ok(g, w);
+    };
+    const uint64_t count = nb >= 8 ? UINT64_MAX : (uint64_t{1} << (8 * nb));
+    std::optional<uint64_t> found;
+    if (parallel::current == nullptr) {
+      for (uint64_t j = 0; j < count; ++j)
+        if (attempt(j)) {
+          found = j;
+          break;
+        }
+    } else {
+      // Blocks of kChunks chunks of GRAIN counters, in order. In a block
+      // every chunk scans its counters up to the least pass found so far,
+      // so the block's result is its least passing counter.
+      const uint64_t grain =
+          std::max<uint64_t>(16, (uint64_t{1} << w) / parallel::kChunks);
+      const uint64_t block = grain * parallel::kChunks;
+      for (uint64_t base = 0; base < count && !found; base += block) {
+        const uint64_t n = std::min(block, count - base);
+        std::atomic<uint64_t> best{UINT64_MAX};
+        parallel::for_chunks(size_t(n), size_t(grain), [&](size_t b, size_t e) {
+          for (uint64_t j = base + b; j < base + e; ++j) {
+            if (j > best.load(std::memory_order_relaxed)) return;
+            if (!attempt(j)) continue;
+            uint64_t cur = best.load(std::memory_order_relaxed);
+            while (j < cur && !best.compare_exchange_weak(
+                                  cur, j, std::memory_order_relaxed)) {
+            }
+            return;
+          }
+        });
+        if (best.load() != UINT64_MAX) found = best.load();
+        if (count - base <= block) break;
+      }
+    }
+    if (!found) return std::nullopt;
+    std::vector<uint8_t> out(nb);
+    nonce_of(*found, out.data());
+    return out;
+  }
 
   // Snapshot the hash of the transcript so far. While a challenge point is
   // open this is the point's key: the write-back is absorbed only when the

@@ -87,11 +87,11 @@ abbrev ringIop : RealizedProgram.ProofSystem.IOP (Ring.RStmt G)
     (program.Valuation interp → CoreWit) (Ring.ringStmtRelOf G program interp) :=
   C.fieldIopWith ready (forkLowering C) Ring.stmtOf Ring.ringOk
 
-/-- The soundness data of `ringIop` (`forkIopSound` at every message length). -/
+/-- The soundness data of `ringIop` (`forkIopSound` at every message length;
+`RealizedProgram.ProofSystem.fieldIopSoundWith`). -/
 noncomputable abbrev ringIopSound : (ringIop G C).Sound :=
-  ((C.fieldBranches ready).soundIOPSound
-    (C.fieldBranchesSound ready) (.of_rbr source_rbr_knowledge_soundness
-    (program.roundError_final interp _))).comapWith Ring.stmtOf Ring.ringOk
+  C.fieldIopSoundWith ready Ring.stmtOf Ring.ringOk (.of_rbr source_rbr_knowledge_soundness
+    (program.roundError_final interp _))
 
 /-- **The configuration's transcript at the ring statements of `G`** (`forkTranscript` at every
 message length): the label, `figures.k`-byte digests, the ring statement's writes
@@ -255,11 +255,11 @@ abbrev bindingBase (G : Signer ringMsgLen) [Fintype G.KeyCoins]
     [Nonempty G.SignCoins] :=
   baseSigner G C encodeRingMsg
 
-/-- **The setting of `convertedScheme`**: the configuration's setting with merges
-(`ProofSystemTranscript.setting`) at `32`-byte Fiat–Shamir salts, for messages of at most `2^19`
-bytes (`hmsg`). -/
+/-- **The setting of `convertedScheme`**: the grinding of the configuration's setting with merges at
+the IOP's grinding points (`ProofSystemTranscript.grinding`), at `32`-byte Fiat–Shamir salts, for
+messages of at most `2^19` bytes (`hmsg`). -/
 abbrev convertedSetting (hmsg : msgLen ≤ 2 ^ 19) :=
-  (ringTranscript G C).setting 32 (ringMergeBounds C hmsg)
+  (ringTranscript G C).grinding 32 (ringMergeBounds C hmsg)
 
 /-- **The non-interactive proofs of `convertedSetting`** (`SPBCS.NIProof` of its model, at the
 transcript's digest length `k`, Merkle salts of `2k` bytes, `32`-byte Fiat–Shamir salts, `2^40`-byte
@@ -271,15 +271,16 @@ noncomputable abbrev convertedNIProof (hmsg : msgLen ≤ 2 ^ 19) : Type :=
 /-- **The canonical preimage table of `convertedSetting`** (`ProofSystemTranscript.preimages`):
 the preimage samplers of the setting's challenge samplers, from which the zero-knowledge simulator
 draws each round's stream at its simulated challenge. -/
-abbrev convertedPreimages (hmsg : msgLen ≤ 2 ^ 19) : (convertedSetting G C hmsg).model.Preimages :=
+abbrev convertedPreimages (hmsg : msgLen ≤ 2 ^ 19) : (convertedSetting G C hmsg).Preimages :=
   (ringTranscript G C).preimages 32 (ringMergeBounds C hmsg)
 
-/-- **The setting of `bindingScheme`**: the configuration's setting with merges at `32`-byte
-Fiat–Shamir salts, for the ring-binding messages of `ringMsgLen` bytes. -/
+/-- **The setting of `bindingScheme`**: the grinding of the configuration's setting with merges
+(`ProofSystemTranscript.grinding`) at `32`-byte Fiat–Shamir salts, for the ring-binding messages of
+`ringMsgLen` bytes. -/
 abbrev bindingSetting (G : Signer ringMsgLen) [Fintype G.KeyCoins]
     [DecidableEq G.KeyCoins] [Nonempty G.KeyCoins] [Fintype G.SignCoins] [DecidableEq G.SignCoins]
     [Nonempty G.SignCoins] :=
-  (ringTranscript G C).setting 32 (ringMergeBounds C ringMsgLen_le)
+  (ringTranscript G C).grinding 32 (ringMergeBounds C ringMsgLen_le)
 
 /-! ## The headlines -/
 
@@ -338,13 +339,15 @@ theorem bindingScheme.insiderForgeProb_le_extractionSuccess (G : Signer ringMsgL
     (A : InsiderAdversary (bindingScheme C G) n (OracleView.queriesOnly _ _) t) (Q : ℕ) :
     insiderForgeProb A Q ≤
       extractionSuccess (insiderRelay (bindingBase C G) _ _) A Q
-          (compiledBy_spbcsComapProofSystem _ _ _ (ringProofFormat C ringMsgLen_le) _ _ _ _)
+          (compiledBy_spbcsComapProofSystem (bindingSetting C G).model _ _
+            ((bindingSetting C G).bounds (ringProofFormat C ringMsgLen_le)) _ _ _ _ _)
           (StmtVerifiesRing.extractor (ringMergeBounds C ringMsgLen_le)
             (Falcon512.Ring.ringVerifies G encodeRingMsg _ _ program interp)) +
         (bindingSetting C G).model.ksErrorSlot (max 1506 89) (max 1506 89) (ringIopSound G C).error
           (t + Q * (bindingScheme C G).q) :=
   insiderForgeProb_le_of_knowledgeBound (bindsRing_encodeRingMsg G)
-    (compiledBy_spbcsComapProofSystem _ _ _ (ringProofFormat C ringMsgLen_le) _ _ _ _)
+    (compiledBy_spbcsComapProofSystem (bindingSetting C G).model _ _
+      ((bindingSetting C G).bounds (ringProofFormat C ringMsgLen_le)) _ _ _ _ _)
     (StmtVerifiesRing.knowledgeBound (ringHonest G C) (ringMergeBounds C ringMsgLen_le)
       (ringProofFormat C ringMsgLen_le) _ (ringIopSound G C)) (fun _ _ h => h) A Q
 
@@ -361,13 +364,15 @@ theorem bindingScheme.jointForgeProb_le_extractionSuccess (G : Signer ringMsgLen
       Falcon512.Ring.adm64 n (OracleView.queriesOnly _ _) t) (Q : ℕ) :
     jointForgeProb A Q ≤
       extractionSuccess (jointRelay (bindingBase C G) _ _) A Q
-          (compiledBy_spbcsComapProofSystem _ _ _ (ringProofFormat C ringMsgLen_le) _ _ _ _)
+          (compiledBy_spbcsComapProofSystem (bindingSetting C G).model _ _
+            ((bindingSetting C G).bounds (ringProofFormat C ringMsgLen_le)) _ _ _ _ _)
           (StmtVerifiesRing.extractor (ringMergeBounds C ringMsgLen_le)
             (Falcon512.Ring.ringVerifies G encodeRingMsg _ _ program interp)) +
         (bindingSetting C G).model.ksErrorSlot (max 1506 89) (max 1506 89) (ringIopSound G C).error
           (t + Q * (bindingScheme C G).q) :=
   jointForgeProb_le_of_knowledgeBound (bindsRing_encodeRingMsg G)
-    (compiledBy_spbcsComapProofSystem _ _ _ (ringProofFormat C ringMsgLen_le) _ _ _ _)
+    (compiledBy_spbcsComapProofSystem (bindingSetting C G).model _ _
+      ((bindingSetting C G).bounds (ringProofFormat C ringMsgLen_le)) _ _ _ _ _)
     (StmtVerifiesRing.knowledgeBound (ringHonest G C) (ringMergeBounds C ringMsgLen_le)
       (ringProofFormat C ringMsgLen_le) _ (ringIopSound G C)) (fun _ _ h => h) A Q
 
@@ -483,7 +488,7 @@ theorem convertedScheme.insiderForgeProb_le_zkForgerTerm
       RingSignature.Insider.zkRouteTerm (ert := Falcon512.Ring.ringVerifies_emptyRingTest ..) A
           (Falcon512.Ring.ringVerifies G (fun _ m => m) _ _ program interp).wit
           (fun _ _ _ _ => False) Prod.fst
-          (convertedSetting G C hmsg).viewEncoder id
+          ((ringTranscript G C).viewEncoder 32 (ringMergeBounds C hmsg)) id
           (RealizedProgram.ProofSystem.IOP.simulator
             (C.fieldIopWithSimData (forkLowering C) (Ring.stmtOf (G := G))
               (Ring.ringOk (G := G))))
@@ -493,10 +498,10 @@ theorem convertedScheme.insiderForgeProb_le_zkForgerTerm
         (convertedSetting G C hmsg).model.simExtractionErrorSlot
           (kqOf (ringIop G C).merges (ringIop G C).rounds (max 1506 89) (max 1506 89))
           (maxError (ringIopSound G C).error)
-          ((convertedSetting G C hmsg).model.niJointSimulatorProg
-            (convertedSetting G C hmsg).layout
-            (convertedSetting G C hmsg).viewEncoder.toViewRead
-            (max 1506 89) id
+          ((convertedSetting G C hmsg).model.niGrindSimulatorProg
+            ((ringTranscript G C).setting 32 (ringMergeBounds C hmsg)).layout
+            ((ringTranscript G C).viewEncoder 32 (ringMergeBounds C hmsg)).toViewRead
+            (max 1506 89) ((ringTranscript G C).grindSearch 32 (ringMergeBounds C hmsg)) id
             (RealizedProgram.ProofSystem.IOP.simulator
               (C.fieldIopWithSimData (forkLowering C) (Ring.stmtOf (G := G))
                 (Ring.ringOk (G := G)))) T).q t Q +

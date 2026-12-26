@@ -272,7 +272,7 @@ structure AgreesBelow (ir₁ ir₂ : RealizedProgram) (K : ℕ) : Prop where
 def replica (es : List Expr) : RealizedProgram :=
   { phases := 0, statement := { checks := [] }, fields := [], domains := [], values := [],
     exprs := es, predicates := [], tables := [], challenges := [], messages := [], batches := [],
-    circuits := [], realizationCircuits := [], convs := [], rangeMessages := [], redraws := [],
+    circuits := [], realizationCircuits := [], convs := [], rangeMessages := [],
     sealing := .unsealed }
 
 /-- A program whose first shared expressions are a checked table agrees with the table's replica,

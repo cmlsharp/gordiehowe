@@ -30,7 +30,6 @@ open GordieHowe GordieHowe.RealizedProgram
   realizationCircuits := []
   convs := []
   rangeMessages := []
-  redraws := []
   sealing := .unsealed
 
 example : program.shapesB [.kindConstant 0 [38, 0, 38, 1]] = true := by decide +kernel

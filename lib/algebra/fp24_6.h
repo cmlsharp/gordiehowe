@@ -11,13 +11,14 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-// Modified 2026 by Chad Sharp and Paul Grubbs: compile-time beta = 7, kDegree, protocol field id, max_rs_domain, and an AVX-512 lane multiplication with a Barrett reduction in lanes
+// Modified 2026 by Chad Sharp and Paul Grubbs: compile-time beta = 7, kDegree, protocol field id, max_rs_domain, an AVX-512 lane multiplication with a Barrett reduction in lanes, and batches of eight products in lanes (mul_batch)
 
 #ifndef PRIVACY_PROOFS_ZK_LIB_ALGEBRA_FP24_6_H_
 #define PRIVACY_PROOFS_ZK_LIB_ALGEBRA_FP24_6_H_
 
 #include <stddef.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <functional>
@@ -118,6 +119,41 @@ class Fp24_6 {
     a = fold(m);
 #endif
   }
+#if defined(__AVX512F__) && defined(__AVX512IFMA__)
+  // Products in batches of kMulBatch, one product per 64-bit lane
+  // (algebra/mul_batch.h): a[i] *= y[i], or a[i] *= y, for i < n. A and Y
+  // may be the same array.
+  static constexpr size_t kMulBatch = 8;
+  // The circuit evaluation keeps one product at a time (measured: staging
+  // its scattered operands costs more than the batch saves over mul's
+  // lanes).
+  static constexpr bool kBatchEvaluation = false;
+  void mul_batch(Elt* a, const Elt* y, size_t n) const {
+    size_t i = 0;
+    for (; i + kMulBatch <= n; i += kMulBatch) {
+      __m512i x[6], z[6];
+      load_batch(x, a + i);
+      load_batch(z, y + i);
+      product_batch(x, z);
+      store_batch(a + i, x);
+    }
+    for (; i < n; ++i) mul_lanes(a[i], y[i]);
+  }
+  void mul_batch(Elt* a, const Elt& y, size_t n) const {
+    __m512i z[6];
+    for (size_t j = 0; j < 6; ++j) {
+      z[j] = _mm512_set1_epi64(static_cast<int64_t>(y.e[j].n));
+    }
+    size_t i = 0;
+    for (; i + kMulBatch <= n; i += kMulBatch) {
+      __m512i x[6];
+      load_batch(x, a + i);
+      product_batch(x, z);
+      store_batch(a + i, x);
+    }
+    for (; i < n; ++i) mul_lanes(a[i], y);
+  }
+#endif
   void mul(Elt& a, const Scalar& y) const {
     for (size_t i = 0; i < 6; ++i) {
       f_.mul(a.e[i], y);
@@ -190,6 +226,40 @@ class Fp24_6 {
     convolve(a.m, x, y);
     ++a.n;
   }
+#if defined(__AVX512F__) && defined(__AVX512IFMA__)
+  // Whole batches go in segments of at most kLazy products, each summed
+  // in lanes (a lane gathers at most kLazy / 8 convolutions, below 2^58)
+  // and then across lanes into A, which keeps Accum's bound: at most
+  // kLazy products since the last reduction. The rest goes by mac.
+  void mac_batch(Accum& a, const Elt* x, const Elt* y, size_t n) const {
+    size_t i = 0;
+    while (n - i >= kMulBatch) {
+      const size_t seg =
+          std::min<size_t>(n - i, kLazy) / kMulBatch * kMulBatch;
+      if (a.n + seg > kLazy) {
+        for (auto& c : a.m) c %= BaseField::m_;
+        a.n = 0;
+      }
+      __m512i t[11];
+      for (size_t k = 0; k < 11; ++k) t[k] = _mm512_setzero_si512();
+      for (const size_t e = i + seg; i < e; i += kMulBatch) {
+        __m512i u[6], v[6];
+        load_batch(u, x + i);
+        load_batch(v, y + i);
+        for (size_t r = 0; r < 6; ++r) {
+          for (size_t s = 0; s < 6; ++s) {
+            t[r + s] = _mm512_add_epi64(t[r + s], _mm512_mul_epu32(u[r], v[s]));
+          }
+        }
+      }
+      for (size_t k = 0; k < 11; ++k) {
+        a.m[k] += static_cast<uint64_t>(_mm512_reduce_add_epi64(t[k]));
+      }
+      a.n += uint32_t(seg);
+    }
+    for (; i < n; ++i) mac(a, x[i], y[i]);
+  }
+#endif
 
   bool fits(uint64_t a) const { return f_.fits(a); }
 
@@ -341,6 +411,93 @@ class Fp24_6 {
                      _mm256_castsi256_si128(r));
     _mm_storel_epi64(reinterpret_cast<__m128i*>(a.e.data() + 4),
                      _mm256_extracti128_si256(r, 1));
+  }
+
+  // A batch of eight elements, coefficient j of element k in lane k of
+  // vector j: the 48 coefficients are three 64-byte loads, and the 32-bit
+  // lanes 6k + j, k < 8, of a coefficient come from the first two by a
+  // two-source permute and, where 6k + j >= 32, from the third by a
+  // masked permute (which reads the index mod 16).
+  static_assert(sizeof(Elt) == 6 * sizeof(uint32_t),
+                "an Elt is six 32-bit coefficients");
+  struct BatchIndex {
+    uint32_t idx[6][16];
+    uint16_t high[6];
+  };
+  static constexpr BatchIndex load_index() {
+    BatchIndex b{};
+    for (size_t j = 0; j < 6; ++j) {
+      for (size_t k = 0; k < 8; ++k) {
+        b.idx[j][k] = uint32_t(6 * k + j);
+        if (6 * k + j >= 32) b.high[j] = uint16_t(b.high[j] | (1u << k));
+      }
+    }
+    return b;
+  }
+  // Store: 32-bit lane 16 o + l of the output is coefficient j = (16 o +
+  // l) mod 6 of element k = (16 o + l) / 6; the narrowed coefficients sit
+  // in three vectors, coefficients 2s and 2s + 1 in vector s (lanes 0-7
+  // and 8-15), so the source lane is 16 (j / 2) + 8 (j mod 2) + k.
+  static constexpr BatchIndex store_index() {
+    BatchIndex b{};
+    for (size_t o = 0; o < 3; ++o) {
+      for (size_t l = 0; l < 16; ++l) {
+        const size_t w = 16 * o + l, j = w % 6, k = w / 6;
+        const size_t src = 16 * (j / 2) + 8 * (j % 2) + k;
+        b.idx[o][l] = uint32_t(src);
+        if (src >= 32) b.high[o] = uint16_t(b.high[o] | (1u << l));
+      }
+    }
+    return b;
+  }
+  static void load_batch(__m512i x[6], const Elt* p) {
+    static constexpr BatchIndex kIx = load_index();
+    const uint32_t* d = &p[0].e[0].n;
+    const __m512i v0 = _mm512_loadu_si512(d);
+    const __m512i v1 = _mm512_loadu_si512(d + 16);
+    const __m512i v2 = _mm512_loadu_si512(d + 32);
+    for (size_t j = 0; j < 6; ++j) {
+      const __m512i ix = _mm512_loadu_si512(kIx.idx[j]);
+      __m512i c = _mm512_permutex2var_epi32(v0, ix, v1);
+      c = _mm512_mask_permutexvar_epi32(c, kIx.high[j], ix, v2);
+      x[j] = _mm512_cvtepu32_epi64(_mm512_castsi512_si256(c));
+    }
+  }
+  static void store_batch(Elt* p, const __m512i x[6]) {
+    static constexpr BatchIndex kIx = store_index();
+    __m512i pk[3];
+    for (size_t s = 0; s < 3; ++s) {
+      pk[s] = _mm512_inserti64x4(
+          _mm512_castsi256_si512(_mm512_cvtepi64_epi32(x[2 * s])),
+          _mm512_cvtepi64_epi32(x[2 * s + 1]), 1);
+    }
+    uint32_t* d = &p[0].e[0].n;
+    for (size_t o = 0; o < 3; ++o) {
+      const __m512i ix = _mm512_loadu_si512(kIx.idx[o]);
+      __m512i r = _mm512_permutex2var_epi32(pk[0], ix, pk[1]);
+      r = _mm512_mask_permutexvar_epi32(r, kIx.high[o], ix, pk[2]);
+      _mm512_storeu_si512(d + 16 * o, r);
+    }
+  }
+  // X <- X Z lane by lane: the convolution's 11 coefficients, the top
+  // five folded into the bottom five (beta = 7 as 8 c - c), then
+  // reduce_lanes. Coefficient k < 6 sums at most k + 1 products and
+  // beta times 5 - k, so it stays below 6 beta (m - 1)^2, the bound
+  // reduce_lanes requires.
+  static_assert(beta_ == 7, "the fold multiplies by 7 as a shift and a subtraction");
+  static void product_batch(__m512i x[6], const __m512i z[6]) {
+    __m512i t[11];
+    for (size_t k = 0; k < 11; ++k) t[k] = _mm512_setzero_si512();
+    for (size_t i = 0; i < 6; ++i) {
+      for (size_t j = 0; j < 6; ++j) {
+        t[i + j] = _mm512_add_epi64(t[i + j], _mm512_mul_epu32(x[i], z[j]));
+      }
+    }
+    for (size_t k = 0; k < 5; ++k) {
+      t[k] = _mm512_add_epi64(
+          t[k], _mm512_sub_epi64(_mm512_slli_epi64(t[k + 6], 3), t[k + 6]));
+    }
+    for (size_t k = 0; k < 6; ++k) x[k] = reduce_lanes(t[k]);
   }
 
   // Every 64-bit lane x < 2^52 mod m, by Barrett reduction on the 52-bit

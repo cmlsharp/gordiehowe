@@ -159,10 +159,11 @@ TEST(ExponentLinkMdoc, HonestAndShape) {
     EXPECT_EQ(pb.domains.at(1).link, AF::kBytes + 3u);
     EXPECT_GT(pb.domains.at(0).link_gkr, 0u);
     auto bad = proof;
-    bad[pb.seed + pb.domains.at(0).total() + pb.domains.at(1).batch + 5] ^= 4;
+    const size_t h0 = pb.seed + pb.grind_total();
+    bad[h0 + pb.domains.at(0).total() + pb.domains.at(1).batch + 5] ^= 4;
     EXPECT_FALSE(prep.verify(bad));
     bad = proof;
-    bad[pb.seed + pb.domains.at(0).batch + 9] ^= 4;
+    bad[h0 + pb.domains.at(0).batch + 9] ^= 4;
     EXPECT_FALSE(prep.verify(bad));
   }
   // One seed, one proof, on this thread and on the pool.

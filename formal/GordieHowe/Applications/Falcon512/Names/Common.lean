@@ -63,8 +63,6 @@ structure FalconProgramNames where
   realizationPreds : List PredId
   /-- Domain `A`'s source predicates. -/
   aSourcePreds : List PredId
-  /-- The predicates of a second draw (`h2p.select#2.route`), if any. -/
-  secondDrawPreds : List PredId
 
 /-- **The names of the hash `h2p.shake`**: its inputs, state and views, its buffer's shared
 expressions, the round families and the views' index maps; the Keccak table and the padding gadget

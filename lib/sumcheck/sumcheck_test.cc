@@ -11,19 +11,25 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-// Modified 2026 by Chad Sharp and Paul Grubbs: tests for constant coefficients and full-field binary evaluation; transcripts take an explicit seed
+// Modified 2026 by Chad Sharp and Paul Grubbs: tests for constant coefficients and full-field binary evaluation; transcripts take an explicit seed; the evaluation against its definition over fields that batch
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstdlib>
 #include <functional>
 #include <memory>
+#include <random>
 #include <thread>
 #include <utility>
 #include <vector>
 
 #include "algebra/bogorng.h"
 #include "algebra/fp.h"
+#include "algebra/fp14.h"
+#include "algebra/fp24.h"
+#include "algebra/fp24_6.h"
+#include "algebra/fp_native_wide.h"
 #include "arrays/affine.h"
 #include "arrays/dense.h"
 #include "gf2k/gf2_128.h"
@@ -597,6 +603,106 @@ TEST(Sumcheck, ParallelProverPrime) { check_parallel_prover(F, 20000, 15); }
 TEST(Sumcheck, ParallelProverBinary) {
   const GF2_128<> field;
   check_parallel_prover(field, 40000, 16);
+}
+
+// The circuit evaluation against its definition, V[g, c] = sum over the
+// terms of g of v W[r, c] W[l, c], over fields that batch
+// (algebra/mul_batch.h; the NativeWide fields stage the evaluation's
+// products, Fp24_6 does not) and a prime field: unit, scaled and
+// assertion terms, one and three copies, serially and (at more terms
+// than ProverLayers' parallel threshold) under a runner, with and without
+// the unit shortcut; a failing assertion makes the evaluation fail.
+template <class FF, class Sample>
+void check_evaluation_definition(const FF& field, Sample sample, size_t copies,
+                                 size_t terms) {
+  using EC = typename EQuad<FF>::ecorner;
+  using Q = typename Quad<FF>::quad_corner_t;
+  constexpr size_t wires = 37, outputs = 29;
+  // Wire ZERO is zero in every copy, so an assertion on it holds.
+  constexpr size_t zero = 36;
+  std::mt19937_64 g(41);
+  EQuad<FF> expanded(terms);
+  for (size_t i = 0; i < terms; ++i) {
+    const size_t kind = i % 4;
+    const Q h0 = Q(g() % wires), h1 = Q(kind == 3 ? zero : g() % wires);
+    expanded.ec_[i] = EC{.g = Q(g() % outputs), .h = {h0, h1},
+                         .v = kind == 0   ? field.one()
+                              : kind == 3 ? field.zero()
+                                          : sample(g)};
+  }
+  Circuit<FF> circuit{};
+  circuit.nl = 1;
+  circuit.nc = copies;
+  circuit.logc = copies == 1 ? 0 : 2;
+  circuit.nv = outputs;
+  circuit.logv = 5;
+  circuit.ninputs = wires;
+  circuit.l.push_back(Layer<FF>{.nw = wires, .logw = 6,
+      .quad = QuadBuilder<FF>::compress(&expanded, field)});
+  auto witness = std::make_unique<Dense<FF>>(copies, wires);
+  for (auto& value : witness->v_) value = sample(g);
+  for (size_t c = 0; c < copies; ++c) witness->v_[copies * zero + c] = field.zero();
+  std::vector<typename FF::Elt> expected(copies * outputs, field.zero());
+  for (const auto& ec : expanded.ec_) {
+    if (ec.v == field.zero()) continue;
+    for (size_t c = 0; c < copies; ++c)
+      field.add(expected[copies * ec.g + c],
+                field.mulf(ec.v, field.mulf(witness->v_[copies * ec.h[0] + c],
+                                            witness->v_[copies * ec.h[1] + c])));
+  }
+  Prover<FF> prover(field);
+  ThreadRunner runner;
+  for (bool pooled : {false, true}) {
+    parallel::Scope scope(pooled ? &runner : nullptr);
+    for (auto options : {OptimizationOptions::baseline(),
+                         OptimizationOptions::optimized()}) {
+      circuit.set_optimizations(options);
+      typename Prover<FF>::inputs inputs;
+      auto result =
+          prover.eval_circuit(&inputs, &circuit, witness->clone(), field);
+      ASSERT_NE(result, nullptr);
+      EXPECT_EQ(result->v_, expected);
+      // Nonzero values on the zero wire break the assertions (every
+      // fourth term is one).
+      if (terms < 4) continue;
+      auto bad = witness->clone();
+      for (size_t c = 0; c < copies; ++c) bad->v_[copies * zero + c] = sample(g);
+      typename Prover<FF>::inputs in2;
+      EXPECT_EQ(prover.eval_circuit(&in2, &circuit, std::move(bad), field),
+                nullptr);
+    }
+  }
+}
+
+template <class FF>
+void check_evaluation_definitions(const FF& field) {
+  const auto sample = [&field](std::mt19937_64& g) {
+    std::array<uint64_t, FF::kDegree> a;
+    for (auto& c : a) c = g() % FF::BaseField::m_;
+    return field.of_scalar_field(a);
+  };
+  for (size_t copies : {1, 3})
+    for (size_t terms : {1, 7, 9, 64, 65, 300, 5000})
+      check_evaluation_definition(field, sample, copies, terms);
+}
+
+TEST(Sumcheck, EvaluationMatchesDefinitionFp24_6) {
+  const Fp24 base(8380417);
+  check_evaluation_definitions(Fp24_6(base, 7));
+}
+
+TEST(Sumcheck, EvaluationMatchesDefinitionNativeWide) {
+  const Fp24 b24(8380417);
+  check_evaluation_definitions(MlDsaField11(b24));
+  const Fp14 b14(12289);
+  check_evaluation_definitions(FalconField20(b14));
+}
+
+TEST(Sumcheck, EvaluationMatchesDefinitionPrime) {
+  const auto sample = [](std::mt19937_64& g) { return F.of_scalar(g() >> 1); };
+  for (size_t copies : {1, 3})
+    for (size_t terms : {1, 9, 65, 5000})
+      check_evaluation_definition(F, sample, copies, terms);
 }
 
 }  // namespace

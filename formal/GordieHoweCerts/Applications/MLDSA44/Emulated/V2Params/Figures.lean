@@ -27,8 +27,8 @@ the configuration's bound `domains = 2`), so it has the same figure.
 
 | figure | `λ` |
 |---|---|
-| knowledge soundness and soundness in the ROM (`soundness_bits_rom`) | `123.09` |
-| simulation extraction in the ROM at the figures (`simExtraction_bits_rom`) | `123.09` |
+| knowledge soundness and soundness in the ROM (`soundness_bits_rom`) | `123.05` |
+| simulation extraction in the ROM at the figures (`simExtraction_bits_rom`) | `123.05` |
 
 `λ` is rounded down to two decimals. The budget
 (`GordieHowe.Configuration.sealedKnowledgeBudgetROM`) is bounded at the figures
@@ -41,48 +41,48 @@ namespace GordieHowe.MLDSA44.Emulated.V2Params
 open GordieHowe.Configuration
 
 /-- **The sealed classical knowledge budget of `MLDSA44.Emulated.V2Params` below `35 · 2^118`
-queries** is at most `2^-123.09`: at most `481/2^132` (`sealedKnowledgeBudgetROM_le_two_rpow` at the
+queries** is at most `2^-123.05`: at most `989/2^133` (`sealedKnowledgeBudgetROM_le_two_rpow` at the
 generated figures; the evaluation of `2^(8k + 1)` exceeds the default exponentiation threshold). -/
 theorem sealedKnowledgeBudgetROM_le :
     configuration.sealedKnowledgeBudgetROM (35 * 2 ^ 118) 2 configuration.kq ≤
-      (2 : ℝ) ^ (-123.09 : ℝ) :=
+      (2 : ℝ) ^ (-123.05 : ℝ) :=
   sealedKnowledgeBudgetROM_le_two_rpow (j := 0)
     (ofCertified_readsFigures Generated.MLDSA44.Emulated.V2Params.figures_eq)
-    (M := 481) (E := 132) (e := 12309) (by norm_num)
+    (M := 989) (E := 133) (e := 12305) (by norm_num)
     (by set_option exponentiation.threshold 512 in norm_num) (by decide +kernel)
 
 /-- **The bit security of knowledge soundness of the emulated ML-DSA-44 proof of possession at the
 V2 parameters**: for every `t ≥ 1` hash queries, the sealed extraction error
 `sealedExtractionErrorROM` of `knowledge_soundness_rom_at` and `soundness_rom_at` against
-`t`-query adversaries satisfies `min(1, err) ≤ t · 2^-123.09`. -/
+`t`-query adversaries satisfies `min(1, err) ≤ t · 2^-123.05`. -/
 @[headline]
 theorem soundness_bits_rom :
-    BitSecurityAtLeast (sealedExtractionErrorROM proofSystem) 123.09 :=
+    BitSecurityAtLeast (sealedExtractionErrorROM proofSystem) 123.05 :=
   SoundnessBits.sealedExtractionErrorROM_le_bits configuration proofSystem
-    (m := 2) domains_length.le (e := 12309) (by norm_num) (by decide +kernel)
+    (m := 2) domains_length.le (e := 12305) (by norm_num) (by decide +kernel)
     sealedKnowledgeBudgetROM_le
 
 /-- **The sealed classical knowledge budget of `MLDSA44.Emulated.V2Params` below `35 · 2^118`
-queries at `kq + 1` verifier queries** is at most `2^-123.09`: at most `481/2^132`
+queries at `kq + 1` verifier queries** is at most `2^-123.05`: at most `989/2^133`
 (`sealedKnowledgeBudgetROM_le_two_rpow` at the generated figures). -/
 theorem sealedSimKnowledgeBudgetROM_le :
     configuration.sealedKnowledgeBudgetROM (35 * 2 ^ 118) 2 (configuration.kq + 1) ≤
-      (2 : ℝ) ^ (-123.09 : ℝ) :=
+      (2 : ℝ) ^ (-123.05 : ℝ) :=
   sealedKnowledgeBudgetROM_le_two_rpow (j := 1)
     (ofCertified_readsFigures Generated.MLDSA44.Emulated.V2Params.figures_eq)
-    (M := 481) (E := 132) (e := 12309) (by norm_num)
+    (M := 989) (E := 133) (e := 12305) (by norm_num)
     (by set_option exponentiation.threshold 512 in norm_num) (by decide +kernel)
 
 /-- **The bit security of weak online simulation extractability of the emulated ML-DSA-44 proof of
 possession at the V2 parameters at the configuration's figures**: for every `t ≥ 1` hash
 queries, `t = tq + Q q̄` with `q̄ = simQueriesBound` simulator queries per proof query, the error
 `sealedSimExtractionErrorROMAtFigures` of `weak_online_simulation_extractability_rom_at_figures`
-satisfies `min(1, err) ≤ t · 2^-123.09`, with the configuration's `domains = 2`. -/
+satisfies `min(1, err) ≤ t · 2^-123.05`, with the configuration's `domains = 2`. -/
 @[headline]
 theorem simExtraction_bits_rom :
-    BitSecurityAtLeast (fun t => sealedSimExtractionErrorROMAtFigures t 0) 123.09 :=
+    BitSecurityAtLeast (fun t => sealedSimExtractionErrorROMAtFigures t 0) 123.05 :=
   SoundnessBits.sealedSimExtractionErrorROMAtFigures_le_bits configuration configurationFacts
-    (m := 2) domains_length.le (e := 12309) (by norm_num) (by decide +kernel)
+    (m := 2) domains_length.le (e := 12305) (by norm_num) (by decide +kernel)
     sealedSimKnowledgeBudgetROM_le
 
 end GordieHowe.MLDSA44.Emulated.V2Params

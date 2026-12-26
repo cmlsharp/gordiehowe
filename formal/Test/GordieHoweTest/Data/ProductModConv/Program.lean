@@ -5,7 +5,7 @@ module
 
 public import GordieHowe.Language.RealizedProgram.Encoding
 
-gh_format 7
+gh_format 8
 
 @[expose] public section
 
@@ -114,7 +114,7 @@ def «p.product» : Predicate :=
 
 /-- A GKR circuit of the program. -/
 def «c.A» : Circuit :=
-  { name := "A", domain := 0, predicates := [2], entries := [.pred 2, .realization (.logup 0 0 none), .realization (.logup 1 0 none)], inputs := [.pub 19 1 1, .realizationPub (.weights 0 none) 2 32, .realizationPub (.weights 1 none) 34 111, .committed 5 145 31, .committed 6 176 16, .committed 7 192 16, .committed 8 208 16, .committed 9 224 16, .committed 10 240 31, .committed 11 271 31, .committed 12 302 31, .committed 13 333 31, .committed 15 364 31, .committed 16 395 31, .committed 17 426 32, .committed 18 458 111], publicInputs := 145, inputCount := 569, layers := 10, wires := 1598 }
+  { name := "A", domain := 0, predicates := [2], entries := [.pred 2, .realization (.logup 0 0), .realization (.logup 1 0)], inputs := [.pub 19 1 1, .realizationPub (.weights 0) 2 32, .realizationPub (.weights 1) 34 111, .committed 5 145 31, .committed 6 176 16, .committed 7 192 16, .committed 8 208 16, .committed 9 224 16, .committed 10 240 31, .committed 11 271 31, .committed 12 302 31, .committed 13 333 31, .committed 15 364 31, .committed 16 395 31, .committed 17 426 32, .committed 18 458 111], publicInputs := 145, inputCount := 569, layers := 10, wires := 1598 }
 
 /-- The realized program of `product-mod-conv-wide`. Sealed: importers see the name, not the body; only the modules that check the program import it with `import all`. -/
 @[no_expose, irreducible] def program : RealizedProgram :=
@@ -163,10 +163,9 @@ def «c.A» : Circuit :=
     batches := [],
     circuits := [
       «c.A»],
-    realizationCircuits := [((.logup 0 0 none), 0), ((.logup 1 0 none), 0)],
+    realizationCircuits := [((.logup 0 0), 0), ((.logup 1 0), 0)],
     convs := [{ source := 0, read := 1, products := 2, blocks := 1, left := 16, right := 16, length := 0, root := 0, direct := true, squares := [false] }],
     rangeMessages := [],
-    redraws := [],
     sealing := .unsealed }
 
 end GordieHowe.Generated.ProductModConv.QROMParams.Program

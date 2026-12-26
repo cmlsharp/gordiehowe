@@ -138,6 +138,11 @@ theorem see_of_mem (O : MessageView M Ch ι A) {ch : Ch} {j : ι} (h : j ∈ O.q
     O.see ch m j = some (O.read m j) := by
   simp only [see, h, ↓reduceIte]
 
+/-- At a position not queried the verifier sees nothing. -/
+theorem see_of_not_mem (O : MessageView M Ch ι A) {ch : Ch} {j : ι} (h : j ∉ O.queries ch)
+    (m : M) : O.see ch m j = none := by
+  simp only [see, h, ↓reduceIte]
+
 /-- A message read in full is determined by its view. -/
 theorem seeInjective_plain : (plain M Ch).SeeInjective := fun _ _ _ h => eq_of_see_plain h
 

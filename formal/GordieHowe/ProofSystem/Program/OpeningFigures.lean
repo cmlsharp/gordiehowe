@@ -21,7 +21,7 @@ The figures read a domain's opening test through its numbers (`FigCheck.OpeningF
   (`OpeningNumbers.sound` at `FieldReady.numbers`, on any products and rows: the tree domain's and
   the Frobenius domain's) has commit charge the value of the commit fraction
   (`FieldReady.commitCharges_numbers`) and proof-phase charges the values of the proof phase's
-  fractions (`FieldReady.charges_numbers`; Ligero at the mask test, `OpeningFig.split`), on a
+  fractions (`FieldReady.groundCharges_numbers`; Ligero at the mask test, `OpeningFig.split`), on a
   field of `q` elements. Each is one statement for both tests, proved per test from the numbers'
   equations (`FieldReady.numbers_ligero`, `FieldReady.numbers_eval`);
 * the opening test's transcript numbers are the numbers' (`OpeningFig.nProof`, `leaves`,
@@ -67,22 +67,22 @@ theorem val_commitFrac_eval (q : ℕ) (n : EvalNums) :
     (commitFrac q (.eval n)).val = (n.N.choose n.a : ℝ≥0) / (q : ℝ≥0) ^ (n.s + 1) := by
   simp only [commitFrac, Frac.val, chooseN_eq, Nat.cast_pow]
 
-/-- **The evaluation test's column fraction has the column error as value**
+/-- **The evaluation test's column fraction has the column error at its grind bits as value**
 (`PolyTest.columnErrorOf`). -/
 theorem val_evalColumn (n : EvalNums) (np : ℕ) :
-    (evalColumn n np).val = PolyTest.columnErrorOf n.N n.k n.s n.a n.t np := by
+    (evalColumn n np).val = PolyTest.columnErrorOf n.N n.k n.s n.a n.t n.w np := by
   unfold Frac.val evalColumn PolyTest.columnErrorOf
   simp only [descFac_eq]
   split_ifs <;> simp
 
-/-- **The evaluation test's proof-phase fractions have its charges as values**
-(`PolyTest.Eval.proofCharges`), on a field of `q` elements with `firstCard q n.first` first-round
-challenges. -/
+/-- **The evaluation test's proof-phase fractions have its charges at its grind bits as values**
+(`PolyTest.Eval.proofCharges` with the column error at `n.w` grind bits), on a field of `q`
+elements with `firstCard q n.first` first-round challenges. -/
 theorem map_proofFracs_eval (K Ch₁ : Type) [Fintype K] [Fintype Ch₁] {q : ℕ}
     (hq : Fintype.card K = q) (n : EvalNums) (h₁ : Fintype.card Ch₁ = firstCard q n.first)
     (np : ℕ) :
     (proofFracs q np (.eval n)).map Frac.val =
-      PolyTest.Eval.proofCharges K Ch₁ n.nu (PolyTest.columnErrorOf n.N n.k n.s n.a n.t np) := by
+      PolyTest.Eval.proofCharges K Ch₁ n.nu (PolyTest.columnErrorOf n.N n.k n.s n.a n.t n.w np) := by
   show (PolyTest.Eval.proofFracs q (firstCard q n.first) n.nu (evalColumn n np)).map Frac.val = _
   rw [PolyTest.Eval.map_proofFracs K Ch₁ hq h₁, val_evalColumn]
 
@@ -131,6 +131,10 @@ theorem loadElems_mono (f : OpeningFig) {nW nW' nP nP' nQ nQ' : ℕ} (hW : nW �
   | eval n =>
     exact Nat.add_le_add (Nat.mul_le_mul_right _ (Nat.add_le_add_right hW 2)) (Nat.add_le_add hW hP)
 
+/-- **The proof phase has a round.** -/
+theorem nProof_pos (f : OpeningFig) : 0 < f.nProof := by
+  cases f <;> simp [nProof, PolyTest.Eval.proofRounds]
+
 /-- **The load of the first round's reader** at the field reader's load `L`, as a load
 (`firstLoad` at `L`'s draws and bytes). -/
 @[expose] def firstLoadAt (L : SPBCS.Load) (f : OpeningFig) : SPBCS.Load :=
@@ -148,6 +152,23 @@ theorem le_firstLoadAt_eval (n : EvalNums) (L : SPBCS.Load) :
   cases f
   · exact le_rfl
   · exact ⟨Nat.le_succ _, Nat.le_succ _⟩
+
+/-- **The column point's load** (`FigCheck.columnLoadN`): Ligero's queried leaves' draws of the
+leaves' bytes; at the evaluation test, one draw of the column point's test bytes
+(`EvalNums.testBytes`, `⌈w/8⌉`) and then the opened columns' draws. The C++ grinds the evaluation
+test's column point (`lib/ligero/ligero_prover.h:587-598`): the point reads its test bytes first,
+then the column indices (`lib/random/transcript.h:157-184`, `:400-408`). At `w = 0` the test reads
+no bytes and the figure counts one draw more than the reader makes. -/
+@[expose] def columnLoad : OpeningFig → SPBCS.Load
+  | .ligero t => ⟨(OpeningFig.ligero t).queries, SPBCS.Rejection.byteLen (OpeningFig.ligero t).leaves⟩
+  | .eval n => ⟨1 + n.t, max n.testBytes (SPBCS.Rejection.byteLen n.N)⟩
+
+/-- **The column query's draws are within the column point's load.** -/
+theorem le_columnLoad (f : OpeningFig) :
+    (⟨f.queries, SPBCS.Rejection.byteLen f.leaves⟩ : SPBCS.Load) ≤ f.columnLoad := by
+  cases f
+  · exact le_rfl
+  · exact ⟨Nat.le_add_left _ _, le_max_right _ _⟩
 
 end OpeningFig
 
@@ -207,13 +228,13 @@ theorem commitCharges_numbers {q : ℕ} (hq : Fintype.card (I (ir.domainField d)
     rw [OpeningFig.val_commitFrac_eval]
     rfl
 
-/-- **The proof phase's charges of domain `d`'s opening test are its proof-phase fractions'
-values** (`OpeningFig.proofFracs` at the certificate's numbers, Ligero's at the mask test), on a
-field of `q` elements. -/
-theorem charges_numbers {q : ℕ} (hq : Fintype.card (I (ir.domainField d)).K = q)
-    (hs : R.cert.fig.split = true) :
-    (R.numbers.sound np nw Full products Lin rows hQ).charges =
-      (R.cert.fig.proofFracs q np).map Frac.val := by
+/-- **The proof phase's charges with grinding of domain `d`'s opening test are its proof-phase
+fractions' values** (`OpeningNumbers.groundCharges`; `OpeningFig.proofFracs` at the certificate's
+numbers, the evaluation test's column error over `2^w`, Ligero's at the mask test), on a field of
+`q` elements. -/
+theorem groundCharges_numbers {q : ℕ} (hq : Fintype.card (I (ir.domainField d)).K = q)
+    (hs : R.cert.fig.split = true) (np : ℕ) :
+    R.numbers.groundCharges np = (R.cert.fig.proofFracs q np).map Frac.val := by
   rcases hc : R.cert with l | n
   · rw [hc] at hs
     have hm : l.masking = .split := by
@@ -221,8 +242,9 @@ theorem charges_numbers {q : ℕ} (hq : Fintype.card (I (ir.domainField d)).K = 
       revert this
       generalize l.masking = m
       cases m <;> simp [LigeroCert.Masking.isSplit]
-    rw [OpeningNumbers.charges_sound_published (R.numbers_ligero hc),
-      FieldInterp.Packing.numbers_bounds, hq]
+    rw [R.numbers_ligero hc]
+    show PartCharges.diag [_, _] = _
+    rw [FieldInterp.Packing.numbers_bounds, hq]
     show _ = (PartCharges.diag [⟨1, q⟩, OpeningFig.ligeroColumn l.nums np]).map Frac.val
     rw [map_diag]
     simp only [List.map_cons, List.map_nil, Frac.val, OpeningFig.ligeroColumn,
@@ -237,7 +259,7 @@ theorem charges_numbers {q : ℕ} (hq : Fintype.card (I (ir.domainField d)).K = 
     · simp only [hSh]
       rw [← add_div, ← Nat.cast_add]
       rfl
-  · rw [OpeningNumbers.charges_sound_eval (R.numbers_eval hc)]
+  · rw [R.numbers_eval hc]
     exact (OpeningFig.map_proofFracs_eval _ _ hq n (card_firstChallenge hq n) np).symm
 
 /-! ### The transcript numbers of a domain's opening test -/
@@ -432,14 +454,32 @@ theorem sumBatch_of_readsNonzeroB (h : R.readsNonzeroB = false) {sb : ir.SCBatch
 @[expose] def nonzeroFacet : SPBCS.Load :=
   bif R.readsNonzeroB then R.cod.readers.nonzero.load else ⟨0, 0⟩
 
-/-- **The domain's load figure at `L` reads**: `L` elements at the field reader, the queried leaves'
-draws of the leaves' bytes (`OpeningFig.queries`, `OpeningFig.leaves`), the first round's reader
-(`OpeningFig.firstLoadAt`, none at Ligero), and the nonzero reader's where some reader reads it
-(`nonzeroFacet`: the linear terminal and the single-hand GKR). -/
+/-- **At a ground column point, the column query's draws after one draw of the test bytes are the
+column point's load.** -/
+theorem add_le_columnLoad {n : EvalNums} (h : R.cert.columnGrind = some n) :
+    SPBCS.Load.add ⟨1, IOP.grindTestBytes n.w⟩
+        ⟨R.cert.fig.queries, SPBCS.Rejection.byteLen R.cert.fig.leaves⟩ ≤ R.cert.fig.columnLoad := by
+  rcases hc : R.cert with l | n'
+  · simp [hc, OpeningCert.columnGrind] at h
+  · have hn : n' = n := by
+      simp only [hc, OpeningCert.columnGrind] at h
+      split_ifs at h
+      exact Option.some_inj.1 h
+    subst hn
+    exact le_rfl
+
+/-- **The domain's load figure at `L` reads**: `L` elements at the field reader, the column point's
+load (`OpeningFig.columnLoad`), the first round's reader (`OpeningFig.firstLoadAt`, none at Ligero), and the
+nonzero reader's where some reader reads it (`nonzeroFacet`: the linear terminal and the
+single-hand GKR). -/
 @[expose] def loadFig (L : ℕ) : SPBCS.Load :=
-  (((R.cod.rd.load.nsmul L).max
-      ⟨R.cert.fig.queries, SPBCS.Rejection.byteLen R.cert.fig.leaves⟩).max
+  (((R.cod.rd.load.nsmul L).max R.cert.fig.columnLoad).max
     (R.cert.fig.firstLoadAt R.cod.rd.load)).max R.nonzeroFacet
+
+/-- **The column point's load is within the load figure.** -/
+theorem columnLoad_le_loadFig (L : ℕ) : R.cert.fig.columnLoad ≤ R.loadFig L :=
+  ((SPBCS.Load.le_max_right _ _).trans (SPBCS.Load.le_max_left _ _)).trans
+    (SPBCS.Load.le_max_left _ _)
 
 /-- **The load figure grows with the reads.** -/
 theorem loadFig_mono {L L' : ℕ} (h : L ≤ L') : R.loadFig L ≤ R.loadFig L' :=
@@ -457,6 +497,9 @@ theorem loadBound_numbers_le :
   rcases hc : R.cert with l | n
   · rw [OpeningNumbers.loadBound_data_published (R.numbers_ligero hc) hQ,
       R.queries_numbers hQ, R.leaves_numbers hQ]
+    refine le_trans (b := (R.cod.rd.load.nsmul _).max R.cert.fig.columnLoad)
+      ⟨max_le_max le_rfl R.cert.fig.le_columnLoad.draws,
+        max_le_max le_rfl R.cert.fig.le_columnLoad.bytes⟩ ?_
     unfold loadFig
     exact (SPBCS.Load.le_max_left _ _).trans (SPBCS.Load.le_max_left _ _)
   · have h1 := FigCheck.OpeningFig.le_firstLoadAt_eval n R.cod.rd.load
@@ -464,8 +507,8 @@ theorem loadBound_numbers_le :
     rw [OpeningNumbers.loadBound_data_eval (R.numbers_eval hc) hQ, hc, FieldCodec.firstRound_load]
     have hn : (R.Pk.evalNumbers n (R.fits_of_cert hc)).n = n := rfl
     simp only [hn, SPBCS.Load.max, SPBCS.Load.le_iff] at h1 ⊢
-    exact ⟨by simp only [OpeningCert.fig, FigCheck.OpeningFig.queries]; omega,
-      by simp only [OpeningCert.fig, FigCheck.OpeningFig.leaves]; omega⟩
+    exact ⟨by simp only [OpeningCert.fig, OpeningFig.columnLoad]; omega,
+      by simp only [OpeningCert.fig, OpeningFig.columnLoad]; omega⟩
 
 /-- **At most `L` draws of the field reader are within the load figure at `L`.** -/
 theorem nsmul_le_loadFig {m L : ℕ} (h : m ≤ L) : R.cod.rd.load.nsmul m ≤ R.loadFig L :=

@@ -571,9 +571,8 @@ class CompiledDomain final : public CompiledDomainBase<S> {
       }
       // The strengthening policy, where it departs from the default that
       // allows everything.
-      if (!d_.p_.allow_second_lookup || d_.p_.min_skip_width > 1) {
+      if (d_.p_.min_skip_width > 1) {
         put_str(out, "round-target.policy");
-        put_u64(out, d_.p_.allow_second_lookup ? 1 : 0);
         put_u64(out, d_.p_.min_skip_width);
       }
       put_u64(out, block_enc_);
@@ -588,8 +587,12 @@ class CompiledDomain final : public CompiledDomainBase<S> {
         put_u64(out, lig_->A);
         put_u64(out, lig_->l);
         put_u64(out, lig_->reps);
-        // The evaluation test.
+        // The evaluation test, and its column round's grind.
         if (lig_->evaluation) put_str(out, "ligero.evaluation_test");
+        if (lig_->grind_bits != 0) {
+          put_str(out, "ligero.column_grind");
+          put_u64(out, lig_->grind_bits);
+        }
         // Its leaves, when the search ranged over the inverse rates
         // (block_enc - k: the profile's rate no longer fixes them).
         if (d_.p_.rate_max > d_.p_.rate) {
@@ -796,12 +799,12 @@ class CompiledDomain final : public CompiledDomainBase<S> {
                       "evaluation test s=%zu cutoff=%zu rounds -log2: "
                       "batching %.3f gamma and constraint %.3f rho %.3f "
                       "sumcheck %.3f x %zu (cube %zu, first challenge %s) "
-                      "column %.3f\n",
+                      "column %.3f (grind %u)\n",
                       planned_bits(), lig_->s, lig_->A, lig_->commit,
                       lig_->test, lig_->test + 1, lig_->test,
                       lig_->eval_rounds, lig_->k - lig_->t,
                       lig_->eval_first_restricted ? "in K without 1" : "in K",
-                      lig_->column);
+                      lig_->column, lig_->grind_bits);
       else if (lig_->masking == LigeroMasking::kPolynomial)
         std::snprintf(buf, sizeof(buf),
                       "  ligero choice: target 2^-%g polynomial test s=%zu "
@@ -887,8 +890,9 @@ class CompiledDomain final : public CompiledDomainBase<S> {
             << ";";
         for (const auto &c : plan_.charges)
           if (c.field == d_.field_id && c.fobj == d_.fobj)
-            o << " " << c.label << " " << bound_str(c.exact) << " x"
-              << c.copies << ";";
+            o << " " << c.label << " " << bound_str(c.exact) << ";";
+        for (const auto &[ph, w] : plan_.phase_grind)
+          o << " phase " << ph << " ground " << w << " bits;";
         for (const auto &mk : plan_.mac_keys)
           if (mk.domain == d_.name)
             o << " MAC " << mk.name << " "
@@ -1058,6 +1062,7 @@ class CompiledDomain final : public CompiledDomainBase<S> {
         p.evaluation = lig_->evaluation;
         p.eval_rounds = lig_->eval_rounds;
         p.eval_first_restricted = lig_->eval_first_restricted;
+        p.column_grind_bits = lig_->grind_bits;
       }
     }
     p.nw = prm.nw;
@@ -1104,8 +1109,7 @@ class CompiledDomain final : public CompiledDomainBase<S> {
       p.own_rounds.push_back(DomainPlan::OwnRound{
           x.name, x.count,
           x.num > Bound(UINT64_MAX) ? UINT64_MAX : uint64_t(x.num),
-          x.nonzero});
-    p.allow_second_lookup = d_.p_.allow_second_lookup;
+          x.nonzero, x.grind});
     p.min_skip_width = d_.p_.min_skip_width;
     if (d_.p_.target && (d_.p_.single_hand || d_.p_.product_free)) {
       const Reach r = reach();
@@ -1161,8 +1165,7 @@ class CompiledDomain final : public CompiledDomainBase<S> {
         p.challenges.push_back(DomainPlan::Challenge{
             c.label, c.phase,
             c.exact > Bound(UINT64_MAX) ? UINT64_MAX : uint64_t(c.exact),
-            c.excluded > Bound(UINT64_MAX) ? UINT64_MAX : uint64_t(c.excluded),
-            c.copies});
+            c.excluded > Bound(UINT64_MAX) ? UINT64_MAX : uint64_t(c.excluded)});
     for (const auto &mk : plan_.mac_keys)
       if (mk.domain == d_.name)
         p.mac_keys.push_back(
@@ -2558,18 +2561,18 @@ class CompiledDomain final : public CompiledDomainBase<S> {
   }
   // The policy as the failures and the report name it.
   std::string policy_str() const {
-    return std::string("allow_second_lookup = ") +
-           (d_.p_.allow_second_lookup ? "true" : "false") +
-           ", min_skip_width = " + std::to_string(min_skip_width());
+    return "min_skip_width = " + std::to_string(min_skip_width()) +
+           ", phase grinds up to " + std::to_string(kMaxGrindBits) +
+           " bits";
   }
   // Report only: the highest per-round target the domain reaches under its
   // strengthening policy, in half bits, with the numerator over |K| of the
   // round that binds it: the largest of the batches' rounds at the
   // narrowest width the policy allows (a halved width adds a multilinear
   // round; the point by coordinates where the policy has it), the domain's
-  // other own rounds, the evaluation test's, and its field's phases with
-  // every strengthening the policy allows (CompilePlan::reach). No choice
-  // reads it; it is in no key and no digest.
+  // other own rounds, the evaluation test's, and its field's phases at
+  // the most grind bits (kMaxGrindBits). No choice reads
+  // it; it is in no key and no digest.
   struct Reach {
     uint64_t num = 0;
     std::string round;
@@ -2620,18 +2623,21 @@ class CompiledDomain final : public CompiledDomainBase<S> {
       if (bp.kernel->linear_terminal())
         take_nz(deg, "batch.terminal of " + bp.name);
     }
-    for (const auto &x : own_rounds().rounds())
-      if (x.name.rfind("batch", 0) != 0 && x.name.rfind("phase", 0) != 0)
-        take_round(x);
+    for (const auto &x : own_rounds().rounds()) {
+      if (x.name.rfind("batch", 0) == 0) continue;
+      if (x.name.rfind("phase", 0) == 0) {
+        // ceil(S / 2^w) at the most bits w.
+        typename OwnRounds::Round at_most = x;
+        at_most.grind = kMaxGrindBits;
+        take(at_most.bound(), x.name + " at " +
+                                  std::to_string(at_most.grind) +
+                                  " grind bits");
+        continue;
+      }
+      take_round(x);
+    }
     if (lig_)
       for (const auto &x : opening_rounds(*lig_)) take_round(x);
-    for (const auto &pr : plan_.reach)
-      if (pr.field == d_.field_id && pr.fobj == d_.fobj) {
-        if (d_.p_.allow_second_lookup)
-          take(pr.floor_all, pr.round_all);
-        else
-          take(pr.floor_cheap, pr.round_cheap);
-      }
     // The highest half-bit rung both numerators meet, each compared
     // exactly over its own challenge set.
     const auto order = compiler::field_order(d_.field());
@@ -2797,13 +2803,14 @@ class CompiledDomain final : public CompiledDomainBase<S> {
   //                     claims into one opening row: 1 (one linear
   //                     condition on fresh elements);
   //   batch.bit         a round of the bit phase: 2.
-  // A phase with strengthened challenges (CompilePlan::PhaseCharge::copies
-  // above 1) is charged the numerators of its plain challenges and one
-  // unit for all the strengthened ones together (ligero_choice.h's
-  // pair_within_unit).
+  // A phase is charged the sum S of its challenges' numerators in the
+  // domain's field, at its grind's 2^-w (CompilePlan::phase_grind; one
+  // grind at the phase's point covers every field's challenges).
   struct OwnRounds {
     uint64_t batches = 0, gkr = 0, combinations = 0;
     std::map<size_t, Bound> phases;
+    // The phases' grinds (CompilePlan::phase_grind).
+    std::map<size_t, unsigned> phase_grind;
     bool per_round = false;
     uint64_t batch_terminals = 0;
     uint64_t gkr_weights = 0, gkr_point = 0, gkr_terminal = 0, gkr_alpha = 0;
@@ -2828,11 +2835,18 @@ class CompiledDomain final : public CompiledDomainBase<S> {
       size_t count = 0;
       Bound num = 0;
       uint64_t nonzero = 0;
+      // The round's grind bits w (a phase's, CompilePlan::phase_grind; 0
+      // for every other round): its error is the above times 2^-w.
+      unsigned grind = 0;
       // A numerator over |K| the round's error is at most: NONZERO /
       // (|K| - 1) <= (NONZERO + 1) / |K| for |K| > NONZERO, which every
-      // field here satisfies.
+      // field here satisfies; at a grind, ceil of that over 2^w.
       Bound bound() const {
-        return nonzero == 0 ? num : bound_add(num, Bound(nonzero + 1));
+        const Bound b =
+            nonzero == 0 ? num : bound_add(num, Bound(nonzero + 1));
+        if (grind == 0) return b;
+        const Bound d = Bound(uint64_t{1} << grind);
+        return (b + d - Bound(1)) / d;
       }
     };
     // Every round, in the order above; a kind the domain does not run is
@@ -2865,8 +2879,11 @@ class CompiledDomain final : public CompiledDomainBase<S> {
         put("combinations", combinations != 0 ? 1 : 0, Bound(combinations),
             0);
       put("frobenius", frobenius != 0 ? 1 : 0, Bound(frobenius), 0);
-      for (const auto &[ph, num] : phases)
-        out.push_back(Round{"phase" + std::to_string(ph), 1, num, 0});
+      for (const auto &[ph, num] : phases) {
+        const auto g = phase_grind.find(ph);
+        out.push_back(Round{"phase" + std::to_string(ph), 1, num, 0,
+                            g == phase_grind.end() ? 0u : g->second});
+      }
       return out;
     }
     // The batches' rounds, one entry per kind and numerator in the order
@@ -2963,47 +2980,30 @@ class CompiledDomain final : public CompiledDomainBase<S> {
                               tree_.nodes[size_t(nd.parent)].degree) > 0)
           r.frobenius = 1;
       }
-    // The phases: a plain challenge's numerator; one unit for the
-    // strengthened challenges of a phase together (pair_within_unit).
-    std::map<size_t, Bound> paired, excluded;
+    // The phases: each challenge's numerator, and its grind.
     for (const auto &c : plan_.charges) {
       if (c.field != d_.field_id || c.fobj != d_.fobj) continue;
-      if (c.copies < 2) {
-        r.phases[c.phase] += c.exact;
-        // A challenge drawn outside a set U has the event n / (|K| - |U|),
-        // which is at most (n + 1) / |K| when (n + 1) |U| <= |K|: with the
-        // round-by-round charges the phase lists n + 1, so that the listed
-        // numerator over |K| bounds the event exactly. (The published
-        // format lists n, as the Lean's phase error reads it.)
-        if (r.per_round && c.excluded != Bound(0)) {
-          const auto u64 = [](const Bound &b) {
-            return b > Bound(UINT64_MAX) ? UINT64_MAX : uint64_t(b);
-          };
-          if (!compiler::excluded_within_unit(
-                  compiler::field_order(d_.field()), u64(c.exact),
-                  u64(c.excluded)))
-            fail("domain " + d_.name + ": the challenge '" + c.label +
-                 "' avoids a set too large for its field");
-          r.phases[c.phase] += 1;
-        }
-      } else {
-        r.phases[c.phase] += 0;
-        paired[c.phase] = bound_add(paired[c.phase], c.exact);
-        excluded[c.phase] = std::max(excluded[c.phase], c.excluded);
+      r.phases[c.phase] += c.exact;
+      // A challenge drawn outside a set U has the event n / (|K| - |U|),
+      // which is at most (n + 1) / |K| when (n + 1) |U| <= |K|: with the
+      // round-by-round charges the phase lists n + 1, so that the listed
+      // numerator over |K| bounds the event exactly. (The published
+      // format lists n, as the Lean's phase error reads it.)
+      if (r.per_round && c.excluded != Bound(0)) {
+        const auto u64 = [](const Bound &b) {
+          return b > Bound(UINT64_MAX) ? UINT64_MAX : uint64_t(b);
+        };
+        if (!compiler::excluded_within_unit(compiler::field_order(d_.field()),
+                                            u64(c.exact), u64(c.excluded)))
+          fail("domain " + d_.name + ": the challenge '" + c.label +
+               "' avoids a set too large for its field");
+        r.phases[c.phase] += 1;
       }
     }
-    for (const auto &[ph, n] : paired) {
-      const auto u64 = [](const Bound &b) {
-        return b > Bound(UINT64_MAX) ? UINT64_MAX : uint64_t(b);
-      };
-      if (!compiler::pair_within_unit(compiler::field_order(d_.field()),
-                                      u64(n), u64(excluded[ph])))
-        fail("domain " + d_.name + ": phase " + std::to_string(ph) +
-             "'s strengthened challenges, of numerators " + bound_str(n) +
-             " together, do not reach 1/|K| at two independent draws (the "
-             "field is too small for the second draw to square the error)");
-      r.phases[ph] += 1;
-    }
+    for (const auto &[ph, n] : r.phases)
+      if (const auto g = plan_.phase_grind.find(ph);
+          g != plan_.phase_grind.end())
+        r.phase_grind[ph] = g->second;
     if (d_.link_) {
       r.link_eta = 1;
       if (!d_.link_->shape.exact) {
@@ -3047,10 +3047,23 @@ class CompiledDomain final : public CompiledDomainBase<S> {
   // target G, compared in integers: NUM (|K| - 1) + NONZERO |K| over
   // |K| (|K| - 1) (NUM over |K|, or NONZERO over |K| - 1, when the other is
   // zero).
+  // A round of grind w (a ground phase's) has its error over 2^w more:
+  // NUM over |K| 2^w.
   bool round_meets(const typename OwnRounds::Round &x,
                    const compiler::RoundGoal &g) const {
     using compiler::FieldOrder;
     const FieldOrder order = compiler::field_order(d_.field());
+    if (x.grind != 0) {
+      check(x.nonzero == 0, "a ground round has no numerator over |K| - 1");
+      FieldOrder num;
+      Bound b = x.num;
+      const Bound mask = Bound(UINT64_MAX);
+      do {
+        num.limbs.push_back(uint64_t(b & mask));
+        b = b >> 64u;
+      } while (b != Bound(0));
+      return g.meets(num, order.shl(x.grind), 1);
+    }
     auto wide = [](Bound b) {
       FieldOrder o;
       const Bound mask = Bound(UINT64_MAX);
@@ -3069,6 +3082,8 @@ class CompiledDomain final : public CompiledDomainBase<S> {
   }
   // A round's error as the failures print it.
   static std::string round_str(const typename OwnRounds::Round &x) {
+    if (x.grind != 0)
+      return bound_str(x.num) + "/(|K| 2^" + std::to_string(x.grind) + ")";
     if (x.nonzero == 0) return bound_str(x.num) + "/|K|";
     if (x.num == Bound(0)) return std::to_string(x.nonzero) + "/(|K| - 1)";
     return bound_str(x.num) + "/|K| + " + std::to_string(x.nonzero) +
@@ -3321,8 +3336,11 @@ class CompiledDomain final : public CompiledDomainBase<S> {
     // rung); null: GOAL_NUM is over |K| (a fallback), or the target is a
     // half-bit rung.
     const compiler::FieldOrder *goal_den = nullptr;
+    // The column round's grind under the evaluation test (DomainProfile::
+    // column_grind_bits), at the evaluation test's candidates only.
+    const unsigned grind = d_.p_.column_grind_bits;
     auto size_of = [&](size_t N, size_t k, size_t t, size_t s, size_t reps,
-                       int test) -> std::optional<Size> {
+                       int test, unsigned gw) -> std::optional<Size> {
       if (test == kEval && k >= t + 3 && ((k - t - 1) & (k - t - 2)) == 0)
         ++t;
       if (k <= t) return std::nullopt;
@@ -3333,6 +3351,7 @@ class CompiledDomain final : public CompiledDomainBase<S> {
       LigeroMode mode{true, LigeroMasking::kPolynomial, reps, k, s};
       mode.salt_bytes = d_.p_.leaf_salt_bytes;
       mode.poly_evaluation = test == kEval;
+      mode.grind_bits = test == kEval ? gw : 0;
       LigeroParam<F, Hash> p(typename LigeroParam<F, Hash>::LayoutOnly{}, nw,
                              nq, d_.p_.rate, t, mode);
       const size_t sz = p.layout(k + N);
@@ -3350,17 +3369,23 @@ class CompiledDomain final : public CompiledDomainBase<S> {
                   p.nrow};
     };
     // The search over the tableaus of the polynomial test (OWN_TEST kFirst)
-    // or of the evaluation test (kEval): its choice and its predicted
-    // bytes.
-    auto search = [&](size_t half, uint64_t goal_num, const int own_test)
+    // or of the evaluation test (kEval) with the column round ground by W
+    // bits (0: none; the evaluation test's only): its choice and its
+    // predicted bytes. BYTE_CAP, when set, is kFasterProver's: the
+    // evaluation test's candidates are those of predicted bytes at most it,
+    // and the choice the one of the fewest cells (compiler::GrindGain).
+    auto search = [&](size_t half, uint64_t goal_num, const int own_test,
+                      unsigned w, std::optional<uint64_t> byte_cap)
         -> std::pair<std::optional<compiler::LigeroChoice>, uint64_t> {
       const bool eval = own_test == kEval;
+      // The grind of a candidate of TEST.
+      auto grind_of = [&](int test) { return test == kEval ? w : 0u; };
       // The least t at which (2k - 1)_t / (N)_t meets the target: the
       // column round is at least that at any cutoff (a >= 2k), so no
       // parameters at (N, k) open fewer. The target is widened by 2^-30
       // for the long double's rounding.
       // Under the evaluation test the cutoff is at least k + 1, and the
-      // bound is (k)_t / (N)_t.
+      // bound is (k)_t / (N)_t; a grind of w bits divides it by 2^w.
       auto t_lower = [&](size_t N, size_t k, int test) -> size_t {
         const long double goal =
             (goal_num != 0
@@ -3369,6 +3394,7 @@ class CompiledDomain final : public CompiledDomainBase<S> {
                                                      ? goal_den->log2()
                                                      : order.log2()))
                  : std::exp2l(-(long double)half / 2)) *
+            std::exp2l((long double)grind_of(test)) *
             (1 + std::ldexp((long double)1, -30));
         const size_t top = test == kEval ? k + 1 : 2 * k;
         long double r = 1;
@@ -3396,7 +3422,8 @@ class CompiledDomain final : public CompiledDomainBase<S> {
           if (!nk) continue;
           const auto [N, k] = *nk;
           if (N < 2 * k) continue;
-          const auto b = size_of(N, k, t_lower(N, k, sec), 0, reps, sec);
+          const auto b =
+              size_of(N, k, t_lower(N, k, sec), 0, reps, sec, grind_of(sec));
           if (b) cands.push_back({b->bytes, b->cells, rate, N, k});
         }
         return cands;
@@ -3406,7 +3433,9 @@ class CompiledDomain final : public CompiledDomainBase<S> {
       // it can be admitted, and given its bytes and cells whether it is)
       // whose bytes are within the margin of the least admitted bytes, and
       // of those the one of the fewest cells, then the fewest bytes, then
-      // the lowest rate and the shortest row.
+      // the lowest rate and the shortest row. Under BYTE_CAP (of the
+      // evaluation test's candidates only) the admitted candidates of bytes
+      // at most the cap in place of the margin.
       auto pick = [&](std::vector<Cand> cands, size_t reps, int sec,
                       const std::function<bool(uint64_t, uint64_t)> &admit)
           -> std::optional<PolynomialCandidate> {
@@ -3415,7 +3444,9 @@ class CompiledDomain final : public CompiledDomainBase<S> {
             [](const Cand &a, const Cand &b) { return a.bound < b.bound; });
         std::vector<PolynomialCandidate> solved;
         uint64_t least = UINT64_MAX;
+        const bool capped = byte_cap.has_value() && sec == kEval;
         auto within = [&](uint64_t b) {
+          if (capped) return b <= *byte_cap;
           return least == UINT64_MAX ||
                  double(b) <= (1 + kShortRowMargin) * double(least);
         };
@@ -3425,9 +3456,10 @@ class CompiledDomain final : public CompiledDomainBase<S> {
           const auto lc = compiler::choose_polynomial(
               c.N, c.k, order, half, prefix_term(sub_cells), nq > 0, reps,
               goal_num,
-              sec == kEval, goal_den);
+              sec == kEval, goal_den, grind_of(sec));
           if (!lc) continue;
-          const auto sz = size_of(c.N, c.k, lc->t, lc->s, reps, sec);
+          const auto sz =
+              size_of(c.N, c.k, lc->t, lc->s, reps, sec, grind_of(sec));
           if (!sz || !admit(sz->bytes, sz->cells)) continue;
           solved.push_back({*lc, c.rate, sz->bytes, sz->cells, sz->rows});
           least = std::min(least, sz->bytes);
@@ -3554,7 +3586,20 @@ class CompiledDomain final : public CompiledDomainBase<S> {
       if (nq > 0)
         fail("domain " + d_.name + ": the evaluation test needs a commitment "
              "without product constraints (" + std::to_string(nq) + ")");
-      auto [ev, ev_bytes] = search(half, goal_arg, kEval);
+      // The column round's grind (DomainProfile::column_grind_bits) spent
+      // as the profile asks (compiler::GrindGain): on the smallest proof,
+      // the search as without it; or on the fewest cells among the
+      // tableaus of at most the bytes of the choice without a grind plus
+      // the nonce's.
+      std::optional<uint64_t> byte_cap;
+      if (grind != 0 &&
+          d_.p_.column_grind_gain == compiler::GrindGain::kFasterProver) {
+        const auto plain = search(half, goal_arg, kEval, 0, std::nullopt);
+        if (plain.first)
+          byte_cap =
+              plain.second + grind_nonce_bytes(grind, Hash::kDigestSize);
+      }
+      auto [ev, ev_bytes] = search(half, goal_arg, kEval, grind, byte_cap);
       if (frontier)
         std::fprintf(stderr,
                      "GH_TABLEAU_MODE domain=%s field=%s eval_bytes=%llu\n",
@@ -3585,7 +3630,8 @@ class CompiledDomain final : public CompiledDomainBase<S> {
     if (last_rung)
       fail("domain " + d_.name + ": the target " + tg.str() +
            " is planned with the evaluation test alone");
-    auto [best, best_bytes] = search(half, fallback ? own : 0, kFirst);
+    auto [best, best_bytes] =
+        search(half, fallback ? own : 0, kFirst, 0, std::nullopt);
     if (!best)
       fail("domain " + d_.name + ": no tableau on its block grid meets the " +
            "Ligero target 2^-" + std::to_string(half / 2) +
@@ -4548,6 +4594,7 @@ class CompiledDomain final : public CompiledDomainBase<S> {
         if (c.evaluation) {
           put_u64(out, c.eval_rounds);
           put_u64(out, c.eval_first_restricted ? 1 : 0);
+          put_u64(out, c.grind_bits);
         }
       }
     }
@@ -4752,6 +4799,9 @@ class CompiledDomain final : public CompiledDomainBase<S> {
         if (c.evaluation) {
           c.eval_rounds = r.u64();
           c.eval_first_restricted = r.u64() != 0;
+          const uint64_t g = r.u64();
+          if (g > kMaxGrindBits) r.fail();
+          c.grind_bits = unsigned(g);
         }
       }
       d.lig = c;
@@ -6441,6 +6491,7 @@ void CompiledDomain<F, RSF, S>::build() {
         block_enc_ = lig_->N + lig_->k;
         mode = LigeroMode{true, lig_->masking, lig_->reps, lig_->k, lig_->s};
         mode.poly_evaluation = lig_->evaluation;
+        mode.grind_bits = lig_->grind_bits;
       } else {
         block_enc_ = lig_->N + 2 * lig_->k - 1;
         mode = LigeroMode{true, lig_->masking, lig_->reps};
@@ -6489,9 +6540,10 @@ void CompiledDomain<F, RSF, S>::build() {
       // is either).
       if (lig_->N != q.block_ext || lig_->k != q.block || lig_->s != q.mode.poly_s ||
           lig_->t != q.nreq || lig_->eval_rounds != q.nk ||
-          lig_->eval_first_restricted != q.evaluation_first_restricted())
+          lig_->eval_first_restricted != q.evaluation_first_restricted() ||
+          lig_->grind_bits != q.mode.grind_bits)
         fail("domain " + d_.name + ": the evaluation test's choice (N, k, s, "
-             "t, rounds, first round) is not its layout's");
+             "t, rounds, first round, grind) is not its layout's");
     }
     param_nw_ = tplan_->param->nw;
     param_w_ = tplan_->param->w;

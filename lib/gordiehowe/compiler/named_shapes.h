@@ -73,18 +73,8 @@ struct ResolvedNamingField {
   std::string embedding = {};
 };
 
-// A redraw of the schema at a program (NamingRedraw), checked: the first
-// draw's challenge and its redraw, the values holding them (SIZE_MAX: none)
-// and the pairs of predicates (the first draw's, its copy).
-struct ResolvedRedraw {
-  NamingRedraw spec;
-  size_t chal = 0, copy = 0, value = SIZE_MAX, copy_value = SIZE_MAX;
-  std::vector<std::pair<size_t, size_t>> preds = {};
-};
-
 // A naming schema at a program: the class instantiated (the schema's V1
-// extension at a published program, its redraw extension at a program
-// drawing its redrawn challenges twice) and the fields it holds, in order.
+// extension at a published program) and the fields it holds, in order.
 struct ResolvedNaming {
   NamingSchema schema;
   std::string cls;
@@ -100,89 +90,7 @@ struct ResolvedNaming {
   // rows, stride and count (empty: none).
   std::string slots_term = {};
   std::vector<size_t> slots_numbers = {};
-  // At the redraw extension: the schema's redraws, checked, and the
-  // program's redraws (Lean `RealizedProgram.redraws`), in order.
-  std::vector<ResolvedRedraw> redraws = {};
-  std::vector<std::pair<size_t, size_t>> program_redraws = {};
 };
-
-// Whether coefficients A and B of program P are equal as the program prints
-// them (Lean `Coef`).
-inline bool same_coef(const ir::Program &p, ir::Id a, ir::Id b) {
-  if (a == b) return true;
-  if (a >= p.coefs.size() || b >= p.coefs.size()) return false;
-  const ir::Coef &x = p.coefs[a], &y = p.coefs[b];
-  return x.is_const == y.is_const &&
-         (x.is_const ? x.c == y.c : (x.v == y.v && x.i == y.i));
-}
-
-// Whether named operators A and B of program P are equal (Lean `NamedOp`).
-inline bool same_op(const ir::Program &p, ir::Id a, ir::Id b) {
-  if (a == b) return true;
-  if (a >= p.ops.size() || b >= p.ops.size()) return false;
-  const ir::NamedOp &x = p.ops[a], &y = p.ops[b];
-  if (x.kind != y.kind || x.value != y.value || x.nats != y.nats || x.elt != y.elt ||
-      x.ntt_form != y.ntt_form || x.natural_order != y.natural_order || x.taps != y.taps)
-    return false;
-  return x.kind != ir::NamedOp::kBatched || same_op(p, x.inner, y.inner);
-}
-
-// Whether linear maps A and B of program P are equal (their rows, each
-// entry's column and coefficient).
-inline bool same_linear(const ir::Program &p, ir::Id a, ir::Id b) {
-  if (a == b) return true;
-  if (a >= p.linears.size() || b >= p.linears.size()) return false;
-  const ir::LinearRows &x = p.linears[a], &y = p.linears[b];
-  if (x.size() != y.size()) return false;
-  for (size_t r = 0; r < x.size(); ++r) {
-    if (x[r].size() != y[r].size()) return false;
-    for (size_t j = 0; j < x[r].size(); ++j)
-      if (x[r][j].first != y[r][j].first || !same_coef(p, x[r][j].second, y[r][j].second))
-        return false;
-  }
-  return true;
-}
-
-// Whether node B of program P is node A with the leaf of value FROM read as
-// the leaf of value TO and nothing else changed (operators, their
-// parameters as the program prints them, lengths and shared entries
-// alike); REPLACED counts the leaves read anew. A shared entry (`.ref`) and
-// an index map (`idxN`) are compared by their indices, a coefficient, a
-// named operator and a linear map by their contents.
-inline bool redrawn_node(const ir::Program &p, ir::Id a, ir::Id b, size_t from, size_t to,
-                         size_t &replaced) {
-  if (a == ir::kNone || b == ir::kNone) return a == b;
-  if (a >= p.nodes.size() || b >= p.nodes.size()) return false;
-  const ir::Expr &x = p.nodes[a], &y = p.nodes[b];
-  if (x.op != y.op || x.logic != y.logic || x.n != y.n || x.args.size() != y.args.size())
-    return false;
-  if (x.op == ir::Expr::kLeaf) {
-    if (x.x != from) return x.x == y.x;
-    if (y.x != to) return false;
-    ++replaced;
-    return true;
-  }
-  switch (x.op) {
-    case ir::Expr::kScale:
-      if (!same_coef(p, ir::Id(x.x), ir::Id(y.x))) return false;
-      break;
-    case ir::Expr::kApply:
-      if (!same_op(p, ir::Id(x.x), ir::Id(y.x))) return false;
-      break;
-    case ir::Expr::kLinear:
-      if (!same_linear(p, ir::Id(x.x), ir::Id(y.x))) return false;
-      break;
-    default:
-      if (x.x != y.x) return false;
-  }
-  if (!redrawn_node(p, x.a, y.a, from, to, replaced) ||
-      !redrawn_node(p, x.b, y.b, from, to, replaced) ||
-      !redrawn_node(p, x.c, y.c, from, to, replaced))
-    return false;
-  for (size_t i = 0; i < x.args.size(); ++i)
-    if (!redrawn_node(p, x.args[i], y.args[i], from, to, replaced)) return false;
-  return true;
-}
 
 // The Lean term of predicate Q's role (`RealizedProgram.PredRole`).
 inline std::string predicate_role_term(const ir::Predicate &q) {
@@ -376,26 +284,7 @@ inline ResolvedShapeInputs resolve_shape_inputs(const NamedShapeInputs &declared
                                                  const NamedIds &values,
                                                  const NamedIds &predicates,
                                                  const NamedIds &exprs) {
-  // The optional names the program lacks are dropped; an optional name
-  // that names no value or predicate request is an error.
-  NamedShapeInputs names = declared;
-  auto drop_absent = [&](std::vector<std::string> &requested, const NamedIds &available) {
-    std::vector<std::string> kept;
-    for (const std::string &n : requested) {
-      const bool optional = std::find(names.optional.begin(), names.optional.end(), n) !=
-                            names.optional.end();
-      const bool present = std::any_of(available.begin(), available.end(),
-                                       [&](const auto &e) { return e.first == n; });
-      if (!optional || present) kept.push_back(n);
-    }
-    requested = std::move(kept);
-  };
-  for (const std::string &n : names.optional)
-    if (std::find(names.values.begin(), names.values.end(), n) == names.values.end() &&
-        std::find(names.predicates.begin(), names.predicates.end(), n) == names.predicates.end())
-      throw std::runtime_error("optional shape name '" + n + "': no value or predicate request");
-  drop_absent(names.values, values);
-  drop_absent(names.predicates, predicates);
+  const NamedShapeInputs &names = declared;
   std::vector<std::pair<size_t, size_t>> ranges;
   for (const auto &[first, last] : names.source_predicate_ranges) {
     const size_t lo = resolve_shape_names("source predicate range", predicates, {first}).at(0);
@@ -528,11 +417,7 @@ inline NamingGrid naming_grid(const std::string &what, const std::vector<size_t>
 // program's challenges, domains and fields by their names. At a program of
 // the V2 format the schema's own class holds the fields not marked V1, and
 // list members marked V1 are dropped; at a published program the V1
-// extension (when the schema has one) holds every field; at a program
-// drawing the schema's redrawn challenges twice the redraw extension holds
-// the fields marked REDRAW too, and each redraw is checked (the pair is the
-// program's, the values hold the two challenges, each copy is its first
-// predicate read at the redraw). Every emitted
+// extension (when the schema has one) holds every field. Every emitted
 // identifier is checked against P: it lies in its table, a constant is a
 // value of kind constant, an index map is a `.reindex`'s or a bit view's,
 // a family's or grid's members are at their strides, a selected shared
@@ -555,40 +440,14 @@ inline ResolvedNaming resolve_naming(const ir::Program &p, const NamingSchema &s
   const bool v2 = v2_program(p);
   NamedIds chals, domains, fields;
   for (size_t i = 0; i < p.challenges.size(); ++i) chals.emplace_back(p.challenges[i].name, i);
-  // The schema's redrawn challenges the program draws twice: all of them
-  // (the redraw extension) or none. A redrawn challenge's field is a shared
-  // one or the extension's own (resolved only where the program draws it
-  // twice).
-  if (schema.redraws.empty() != schema.schema_redraw.empty())
-    throw std::runtime_error("naming schema: a redraw extension and its redraws go together");
-  size_t drawn = 0;
-  for (const NamingRedraw &r : schema.redraws) {
-    const auto at = std::find_if(schema.fields.begin(), schema.fields.end(),
-                                 [&](const NamingField &f) { return f.field == r.chal; });
-    if (at == schema.fields.end() || at->kind != Kind::kChal || at->form != Form::kOne ||
-        at->names.size() != 1 || at->v1)
-      throw std::runtime_error("naming redraw '" + r.chal + "': not a single challenge field");
-    const size_t j = resolve_shape_names("naming redraw", chals, at->names).at(0);
-    if (std::any_of(p.redraws.begin(), p.redraws.end(),
-                    [&](const auto &x) { return size_t(x.first) == j; }))
-      ++drawn;
-  }
-  if (drawn != 0 && drawn != schema.redraws.size())
-    throw std::runtime_error("naming schema: the program draws some of the schema's redrawn "
-                             "challenges twice, not all");
-  const bool redraws = drawn != 0;
-  if (redraws && !v2 && !schema.schema_v1.empty())
-    throw std::runtime_error("naming schema: a published program draws a challenge twice");
-  out.cls = redraws                               ? schema.schema_redraw
-            : !v2 && !schema.schema_v1.empty() ? schema.schema_v1
-                                                  : schema.schema;
+  out.cls = !v2 && !schema.schema_v1.empty() ? schema.schema_v1 : schema.schema;
   for (size_t i = 0; i < p.domains.size(); ++i) domains.emplace_back(p.domains[i].name, i);
   // A field is named by a domain: that domain's field (a field's own name
   // may change with the profile).
   for (size_t i = 0; i < p.domains.size(); ++i) fields.emplace_back(p.domains[i].name, p.domains[i].field);
   auto num = [](size_t n) { return std::to_string(n); };
   auto cls_of = [&](const NamingField &f) {
-    return f.v1 ? schema.schema_v1 : f.redraw ? schema.schema_redraw : schema.schema;
+    return f.v1 ? schema.schema_v1 : schema.schema;
   };
   std::set<std::string> seen;
   for (const NamingField &f : schema.fields) {
@@ -597,11 +456,7 @@ inline ResolvedNaming resolve_naming(const ir::Program &p, const NamingSchema &s
     if (!seen.insert(f.field).second) throw std::runtime_error(what + ": declared twice");
     if (f.v1 && schema.schema_v1.empty())
       throw std::runtime_error(what + ": a V1 field of a schema with no V1 extension");
-    if (f.redraw && (schema.schema_redraw.empty() || f.v1))
-      throw std::runtime_error(what + ": a redraw field of a schema with no redraw extension, "
-                               "or of the V1 extension");
     if (f.v1 && v2) continue;
-    if (f.redraw && !redraws) continue;
     if (f.kind == Kind::kCount) {
       if (f.form != Form::kOne || f.names.size() != 1)
         throw std::runtime_error(what + ": a count names one table");
@@ -769,10 +624,6 @@ inline ResolvedNaming resolve_naming(const ir::Program &p, const NamingSchema &s
     for (const std::string &n : f.names) {
       if (v2 && std::find(f.v1_members.begin(), f.v1_members.end(), n) != f.v1_members.end())
         continue;
-      if (std::find(f.optional_members.begin(), f.optional_members.end(), n) !=
-              f.optional_members.end() &&
-          std::none_of(table->begin(), table->end(), [&](const auto &e) { return e.first == n; }))
-        continue;
       if (n.size() > 3 && n.compare(n.size() - 3, 3, ".d*") == 0) {
         if (f.form != Form::kList || f.kind != Kind::kValue)
           throw std::runtime_error(what + ": a digit run is a list of values");
@@ -786,11 +637,8 @@ inline ResolvedNaming resolve_naming(const ir::Program &p, const NamingSchema &s
     for (const std::string &n : f.v1_members)
       if (std::find(f.names.begin(), f.names.end(), n) == f.names.end())
         throw std::runtime_error(what + ": V1 member '" + n + "' is no member");
-    for (const std::string &n : f.optional_members)
-      if (std::find(f.names.begin(), f.names.end(), n) == f.names.end())
-        throw std::runtime_error(what + ": optional member '" + n + "' is no member");
-    if ((!f.v1_members.empty() || !f.optional_members.empty()) && f.form != Form::kList)
-      throw std::runtime_error(what + ": V1 or optional members belong to a list");
+    if (!f.v1_members.empty() && f.form != Form::kList)
+      throw std::runtime_error(what + ": V1 members belong to a list");
     std::vector<size_t> ids;
     for (const std::string &n : names) {
       if (!member_selector) {
@@ -912,7 +760,7 @@ inline ResolvedNaming resolve_naming(const ir::Program &p, const NamingSchema &s
     std::vector<size_t> members =
         f.form == Form::kRealizationPreds || f.form == Form::kSourceChallenges ? numbers : ids;
     out.fields.push_back({f.field, std::move(text), cls_of(f), shape, std::move(numbers),
-                          runs || !f.optional_members.empty(),
+                          runs,
                           f.form == Form::kRealizationPreds, f.kind, std::move(members)});
   }
   // A fact that its fields cover the predicates: every predicate is checked.
@@ -938,61 +786,13 @@ inline ResolvedNaming resolve_naming(const ir::Program &p, const NamingSchema &s
     }
   };
   for (const NameFact &fact : schema.name_facts) {
-    if (fact.covers.empty() || (fact.v1 && v2) || (fact.redraw && !redraws)) continue;
+    if (fact.covers.empty() || (fact.v1 && v2)) continue;
     check_cover("name fact '" + fact.name + "'", fact.covers);
   }
   if (!schema.facts_cover.empty()) {
     if (schema.facts_class.empty())
       throw std::runtime_error("naming schema: a covering fact of no facts class");
     check_cover("facts class " + schema.facts_class, schema.facts_cover);
-  }
-  if (!redraws) return out;
-  // The redraws, each checked against the program.
-  for (const auto &[a, b] : p.redraws) out.program_redraws.emplace_back(a, b);
-  auto scalar = [&](const std::string &field, Kind kind) -> size_t {
-    for (const ResolvedNamingField &r : out.fields)
-      if (r.field == field) {
-        if (r.kind != kind || r.shape != ResolvedNamingField::Shape::kScalar)
-          throw std::runtime_error("naming redraw: field '" + field + "' is of another kind");
-        return r.members.at(0);
-      }
-    throw std::runtime_error("naming redraw: no field '" + field + "' at the program");
-  };
-  for (const NamingRedraw &r : schema.redraws) {
-    const std::string what = "naming redraw '" + r.chal + "'";
-    ResolvedRedraw x{r};
-    x.chal = scalar(r.chal, Kind::kChal);
-    x.copy = scalar(r.copy, Kind::kChal);
-    if (std::none_of(p.redraws.begin(), p.redraws.end(), [&](const auto &d) {
-          return size_t(d.first) == x.chal && size_t(d.second) == x.copy;
-        }))
-      throw std::runtime_error(what + ": challenge " + num(x.chal) + " is not drawn again as " +
-                               num(x.copy));
-    if (r.value.empty() != r.copy_value.empty() || (r.value.empty() && !r.preds.empty()))
-      throw std::runtime_error(what + ": copies read the values of both draws");
-    if (!r.value.empty()) {
-      x.value = scalar(r.value, Kind::kValue);
-      x.copy_value = scalar(r.copy_value, Kind::kValue);
-      for (const auto &[v, j] : {std::pair{x.value, x.chal}, std::pair{x.copy_value, x.copy}}) {
-        if (p.values.at(v).kind != ir::Value::kChallenge || size_t(p.values[v].ref) != j)
-          throw std::runtime_error(what + ": value " + num(v) + " is not challenge " + num(j));
-        if (p.challenges.at(j).sampler != ir::Challenge::Sampler::kFull)
-          throw std::runtime_error(what + ": challenge " + num(j) + " is not drawn whole");
-      }
-    }
-    for (const auto &[first, second] : r.preds) {
-      const size_t q1 = scalar(first, Kind::kPred), q2 = scalar(second, Kind::kPred);
-      const ir::Predicate &a = p.predicates.at(q1), &b = p.predicates.at(q2);
-      size_t replaced = 0;
-      if (q1 == q2 || a.body != ir::Predicate::kEqual || b.body != ir::Predicate::kEqual ||
-          a.domain != b.domain ||
-          !redrawn_node(p, a.lhs, b.lhs, x.value, x.copy_value, replaced) ||
-          !redrawn_node(p, a.rhs, b.rhs, x.value, x.copy_value, replaced) || replaced == 0)
-        throw std::runtime_error(what + ": predicate '" + b.name + "' is not '" + a.name +
-                                 "' read at the redraw");
-      x.preds.emplace_back(q1, q2);
-    }
-    out.redraws.push_back(std::move(x));
   }
   return out;
 }

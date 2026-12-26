@@ -636,6 +636,16 @@ class BasicCompiledSystem {
   };
 
   size_t phases() const { return K_; }
+  // The grind bits of phase K's challenge point (CompilePlan::phase_grind;
+  // 0: none).
+  unsigned phase_grind(size_t k) const {
+    const auto it = plan_.phase_grind.find(k);
+    return it == plan_.phase_grind.end() ? 0 : it->second;
+  }
+  // Every ground phase with its grind bits (CompilePlan::phase_grind).
+  const std::map<size_t, unsigned> &phase_grinds() const {
+    return plan_.phase_grind;
+  }
   // The values challenge ID tests: declared and inferred.
   const std::vector<size_t> &tests_of(size_t id) const {
     return nodes_.at(id).tests;
@@ -716,6 +726,9 @@ class BasicCompiledSystem {
   ProofLayout proof_layout() const {
     ProofLayout l;
     l.seed = Hash::kDigestSize;
+    l.grind.assign(K_ + 1, 0);
+    for (const auto &[k, w] : plan_.phase_grind)
+      l.grind.at(k) = grind_nonce_bytes(w, Hash::kDigestSize);
     l.late.assign(K_ + 1, 0);
     for (size_t x : messages_) l.late.at(plan_.phase.at(x)) += msg_bytes(x);
     for (size_t d = 0; d < compiled_.size(); ++d) {
@@ -730,7 +743,7 @@ class BasicCompiledSystem {
   // The messages of batched relation B of the first domain in the
   // serialized proof (they follow the late-variable messages).
   Span batch_message_span(size_t b) const {
-    size_t off = Hash::kDigestSize;
+    size_t off = Hash::kDigestSize + proof_layout().grind_total();
     for (size_t x : messages_) off += msg_bytes(x);
     const auto sizes = compiled_.at(0)->batch_message_bytes();
     for (size_t i = 0; i < b; ++i) off += sizes.at(i);
@@ -1193,26 +1206,6 @@ std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> compile(
     std::map<std::string, size_t> label;
     for (size_t id = 0; id < n0; ++id)
       if (N[id].kind == Kind::kChallenge) label[N[id].name] = id;
-    // The gadgets drawn again (PlanRecords::strengthened): a first copy's
-    // challenge is charged with its copies; a later copy's challenge has no
-    // charge of its own, and its computed bound is the first copy's (the
-    // same checks on the same values).
-    std::map<std::string, unsigned> copies;
-    std::map<std::string, std::string> redraw_of;
-    for (const auto &st : cs.records_.strengthened)
-      for (size_t i = 0; i < st.challenges.size(); ++i) {
-        copies[st.challenges[i]] = st.copies;
-        redraw_of[st.redraws[i]] = st.challenges[i];
-      }
-    for (const auto &[c, deg] : computed) {
-      const auto it = redraw_of.find(N[c].name);
-      if (it == redraw_of.end()) continue;
-      const auto first = computed.find(label.at(it->second));
-      if (first == computed.end() || first->second != deg)
-        fail("challenge '" + N[c].name + "', a second draw of '" +
-             it->second + "', has the degree bound " + bound_str(deg) +
-             ", which is not the first draw's");
-    }
     for (const auto &ch : cs.records_.charges) {
       auto it = label.find(ch.label);
       if (it != label.end() && !realization_challenge(N[it->second])) {
@@ -1222,11 +1215,7 @@ std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> compile(
       charges.push_back(ch);
     }
     for (const auto &[c, deg] : computed) {
-      if (redraw_of.count(N[c].name) != 0) continue;
-      PlanRecords::Charge charge{N[c].name, deg};
-      if (const auto it = copies.find(N[c].name); it != copies.end())
-        charge.copies = it->second;
-      charges.push_back(charge);
+      charges.push_back(PlanRecords::Charge{N[c].name, deg});
       degree_lines +=
           "  degree bound " + N[c].name + ": " + bound_str(deg) + " from " +
           std::to_string(readers[c]) + " predicate" +
@@ -1389,101 +1378,19 @@ std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> compile(
       // is not its exact numerator (the range lookups' tables).
       cs.plan_.charges.push_back(
           {ch.label, phase[it->second], n.field, n.fobj,
-           ch.exact.value_or(ch.degree), ch.copies,
+           ch.exact.value_or(ch.degree),
            ch.exact ? ch.degree - *ch.exact : Bound(0)});
     }
     cs.plan_.mac_keys = cs.records_.mac_keys;
-    // Report only (CompilePlan::reach): per field, the least numerator its
-    // phases reach when every amplifier is drawn twice, and when every one
-    // but the costly ones is. A challenge of an amplifier, or one already
-    // drawn twice, counts in the phase's one unit; a MAC key counts 1 (the
-    // charge of independent chunk keys, which a format with
-    // CompileProfile::independent_mac_keys has; under a format without it
-    // the key's charge is its chunks and this report states what the
-    // format would reach with the flag); every other challenge its
-    // numerator (one more when it avoids a set).
-    {
-      std::map<std::string, bool> amplified;
-      for (const auto &a : s.amplifiers())
-        for (size_t c : a.challenges) amplified[N[c].name] = a.costly;
-      // The key of the MAC <name> is the challenge <name>.beta.
-      std::set<std::string> mac_key;
-      for (const auto &m : cs.records_.mac_keys)
-        mac_key.insert(m.name + ".beta");
-      struct Sum {
-        Bound fixed = 0, costly = 0;
-        bool cheap = false;
-        Bound worst_fixed = 0, worst_costly = 0;
-        std::string fixed_label, costly_label;
-      };
-      std::map<std::tuple<size_t, const void *, size_t>, Sum> sums;
-      for (const auto &c : cs.plan_.charges) {
-        Sum &u = sums[{c.field, c.fobj, c.phase}];
-        // A later copy's challenge is named after the first copy's.
-        const std::string base = c.label.substr(0, c.label.find('#'));
-        const auto am = amplified.find(base);
-        const Bound n =
-            bound_add(c.exact, Bound(c.excluded != Bound(0) ? 1 : 0));
-        if (am != amplified.end() && am->second) {
-          if (base != c.label) continue;
-          u.costly = bound_add(u.costly, n);
-          if (n > u.worst_costly) {
-            u.worst_costly = n;
-            u.costly_label = c.label;
-          }
-        } else if (am != amplified.end() || c.copies > 1) {
-          u.cheap = true;
-        } else {
-          const Bound m = mac_key.count(c.label) != 0 ? Bound(1) : n;
-          u.fixed = bound_add(u.fixed, m);
-          if (m > u.worst_fixed) {
-            u.worst_fixed = m;
-            u.fixed_label = c.label;
-          }
-        }
-      }
-      std::map<std::pair<size_t, const void *>, CompilePlan::PhaseReach> reach;
-      for (const auto &[key, u] : sums) {
-        const size_t ph = std::get<2>(key);
-        auto name = [&](const std::string &label, const Bound &n) {
-          return "phase " + std::to_string(ph) +
-                 (label.empty()
-                      ? std::string(", its challenges at two draws")
-                      : ", the challenge '" + label + "' of numerator " +
-                            bound_str(n));
-        };
-        const Bound unit(1);
-        const bool any = u.cheap || u.costly > Bound(0);
-        const Bound all = bound_add(u.fixed, any ? unit : Bound(0));
-        const Bound cheap =
-            bound_add(bound_add(u.fixed, u.costly), u.cheap ? unit : Bound(0));
-        CompilePlan::PhaseReach &r = reach[{std::get<0>(key), std::get<1>(key)}];
-        r.field = std::get<0>(key);
-        r.fobj = std::get<1>(key);
-        if (all > r.floor_all) {
-          r.floor_all = all;
-          r.round_all = name(u.fixed_label, u.worst_fixed);
-        }
-        if (cheap > r.floor_cheap) {
-          r.floor_cheap = cheap;
-          r.round_cheap = u.worst_costly > u.worst_fixed
-                              ? name(u.costly_label, u.worst_costly)
-                              : name(u.fixed_label, u.worst_fixed);
-        }
-      }
-      for (const auto &[key, r] : reach) cs.plan_.reach.push_back(r);
+    // The phases' grinds (compiler/round_target.h), each of a phase of the
+    // system.
+    for (const auto &g : cs.records_.phase_grinds) {
+      if (g.phase == 0 || g.phase > K || g.bits == 0 ||
+          g.bits > kMaxGrindBits ||
+          !cs.plan_.phase_grind.emplace(g.phase, g.bits).second)
+        fail("the round target's grind of phase " + std::to_string(g.phase) +
+             " (" + std::to_string(g.bits) + " bits) is no grind of a phase");
     }
-    // A later copy's challenges are drawn in the first copy's phase: the
-    // copies are one verifier message.
-    for (const auto &st : cs.records_.strengthened)
-      for (size_t i = 0; i < st.challenges.size(); ++i) {
-        const auto a = challenge.find(st.challenges[i]);
-        const auto b = challenge.find(st.redraws[i]);
-        if (a == challenge.end() || b == challenge.end() ||
-            phase[a->second] != phase[b->second])
-          fail("challenge '" + st.redraws[i] + "', a second draw of '" +
-               st.challenges[i] + "', is not drawn in its phase");
-      }
   }
   for (const DomainBase<S> *d : cs.domains_)
     for (size_t x : d->bound_ids()) {
@@ -1534,7 +1441,6 @@ std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> compile(
                      (lw->test_mac_unchecked_bits ? 32 : 0) |
                      (lw->independent_mac_keys ? 64 : 0) |
                      (lw->exponent_link ? 128 : 0));
-      put_u64(k, lw->test_lookup_reader);
       put_u64(k, lw->test_mac_tail_dropped_rows.size());
       for (size_t i : lw->test_mac_tail_dropped_rows) put_u64(k, i);
       put_u64(k, lw->mac_bases.size());
@@ -1871,10 +1777,6 @@ std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> compile(
     // on the odd side.
     if (s.lowered_with() && s.lowered_with()->test_mac_unchecked_bits)
       put_str(descr, "profile.test_mac_unchecked_bits");
-    if (s.lowered_with() && s.lowered_with()->test_lookup_reader != 0) {
-      put_str(descr, "profile.test_lookup_reader");
-      put_u64(descr, s.lowered_with()->test_lookup_reader);
-    }
     put_u64(descr, s.summaries().size());
     for (const auto &[nm, sum] : s.summaries()) {
       put_str(descr, nm);
@@ -2603,8 +2505,18 @@ class BasicPrepared {
     sec.reset();
     sec.emplace("gh.p.phases", "main", 0, 0);
 
+    // The ground phases' nonces (CompilePlan::phase_grind), by phase.
+    std::vector<std::vector<uint8_t>> nonces(cs_.K_ + 1);
     for (size_t k = 1; k <= cs_.K_; ++k) {
       t0 = Clock::now();
+      if (const unsigned w = cs_.phase_grind(k); w != 0) {
+        profiling::Session gs("gh.p.grind", "main", k, w);
+        auto nonce = tp.grind(w);
+        if (!nonce.has_value() || !tp.ground(nonce->data(), w))
+          throw std::runtime_error("prover: phase " + std::to_string(k) +
+                                   "'s grind found no nonce");
+        nonces[k] = std::move(*nonce);
+      }
       const std::string over = challenges(k, v, tp);
       if (!over.empty())
         throw std::runtime_error("prover: challenge '" + over +
@@ -2715,6 +2627,11 @@ class BasicPrepared {
     ProofBytes pb;
     std::vector<uint8_t> out(seed.bytes, seed.bytes + sizeof(seed.bytes));
     pb.seed = out.size();
+    pb.grind.assign(cs_.K_ + 1, 0);
+    for (size_t k = 1; k <= cs_.K_; ++k) {
+      out.insert(out.end(), nonces[k].begin(), nonces[k].end());
+      pb.grind[k] = nonces[k].size();
+    }
     pb.late.assign(cs_.K_ + 1, 0);
     for (size_t x : cs_.messages_) {
       const size_t before = out.size();
@@ -2803,6 +2720,16 @@ class BasicPrepared {
     ReadBuffer rb(proof);
     BasicProofSeed<Hash> seed;
     if (!seed.read(rb)) return false;
+    // The ground phases' nonces (CompilePlan::phase_grind), by phase, each
+    // of its fixed width.
+    std::vector<std::vector<uint8_t>> nonces(cs_.K_ + 1);
+    for (size_t k = 1; k <= cs_.K_; ++k) {
+      const unsigned w = cs_.phase_grind(k);
+      if (w == 0) continue;
+      nonces[k].resize(grind_nonce_bytes(w, Hash::kDigestSize));
+      if (!rb.have(nonces[k].size())) return false;
+      rb.next(nonces[k].size(), nonces[k].data());
+    }
     for (size_t x : cs_.messages_) {
       const Space sp = cs_.msg_space(x);
       const uint16_t dg = cs_.msg_degree(x);
@@ -2882,6 +2809,9 @@ class BasicPrepared {
     sec.reset();
     sec.emplace("gh.v.phases", "main", 0, 0);
     for (size_t k = 1; k <= cs_.K_; ++k) {
+      if (const unsigned w = cs_.phase_grind(k);
+          w != 0 && !tv.ground(nonces[k].data(), w))
+        return false;
       if (!challenges(k, v, tv).empty()) return false;
       evaluate(k, v, /*prover=*/false, none);
       absorb_messages(k, v, tv);

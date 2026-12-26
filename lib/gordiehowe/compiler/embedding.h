@@ -8,8 +8,7 @@
 // An application declares the part by the source program's predicates
 // (ProgramEmbeddingSpec): runs of field equalities and other bodies, each
 // the predicate of the same name here, and the source's shared expressions
-// its frontends read besides. A held equality drawn again (a gadget's
-// second copy, Program::redraws) is held with its copy. The part's values and shared expressions are
+// its frontends read besides. The part's values and shared expressions are
 // what those predicates and shared expressions read, closed under what the
 // values and shared expressions read (a bit view's words, a bound value's
 // definition, a shared expression's own reads); a pad copy's late value is
@@ -362,50 +361,6 @@ inline EmbeddingData compute_embedding(const ProgramEmbeddingSpec &spec, const i
       part.predicate(q);
     }
   }
-  // The second copies of the runs' equalities (Program::redraws): a gadget
-  // drawn again declares its predicates a second time, read at the redraw's
-  // challenge, and the builder places them after every first copy's, so no
-  // run by names reaches them. A held equality's copy, the source predicate
-  // that is it with the first draw's challenge value read as the redraw's
-  // (named_shapes.h redrawn_node), is held too, after the runs, in the
-  // source's order.
-  {
-    std::set<size_t> held;
-    for (const auto &e : d.equals) held.insert(e.first);
-    const std::vector<std::pair<size_t, size_t>> runs = d.equals;
-    // Each redraw's two challenge values (first draw, redraw).
-    std::vector<std::pair<size_t, size_t>> draws;
-    for (const auto &[first, second] : source.redraws) {
-      size_t from = SIZE_MAX, to = SIZE_MAX;
-      for (size_t v = 0; v < source.values.size(); ++v)
-        if (source.values[v].kind == ir::Value::kChallenge) {
-          if (source.values[v].ref == first) from = v;
-          if (source.values[v].ref == second) to = v;
-        }
-      if (from != SIZE_MAX && to != SIZE_MAX) draws.emplace_back(from, to);
-    }
-    for (size_t q = 0; q < source.predicates.size(); ++q) {
-      const ir::Predicate &b = source.predicates[q];
-      if (held.count(q) || b.body != ir::Predicate::kEqual) continue;
-      bool copy = false;
-      for (const auto &[from, to] : draws) {
-        for (const auto &[q1, q1_here] : runs) {
-          const ir::Predicate &a = source.predicates[q1];
-          size_t replaced = 0;
-          if (a.body == ir::Predicate::kEqual && a.domain == b.domain &&
-              redrawn_node(source, a.lhs, b.lhs, from, to, replaced) &&
-              redrawn_node(source, a.rhs, b.rhs, from, to, replaced) && replaced != 0) {
-            copy = true;
-            break;
-          }
-        }
-        if (copy) break;
-      }
-      if (!copy) continue;
-      d.equals.emplace_back(q, image(q));
-      part.predicate(q);
-    }
-  }
   for (const std::string &name : spec.bodies) {
     const size_t q = unique(spec, spreds, name, "the source predicate");
     const size_t q2 = image(q);
@@ -479,10 +434,9 @@ inline EmbeddingData compute_embedding(const ProgramEmbeddingSpec &spec, const i
   std::vector<size_t> ref(source.exprs.size());
   for (size_t k = 0; k < ref.size(); ++k) ref[k] = k;
   Canon renamed(source, val, ref);
-  // Equal shared expressions here (a gadget's second draw states an
-  // expression of its first copy again, round_target.h) are taken in
-  // order: the source's i-th entry of that expression is the i-th here, and
-  // a source with more entries of it than this program is refused.
+  // Equal shared expressions here are taken in order: the source's i-th
+  // entry of that expression is the i-th here, and a source with more
+  // entries of it than this program is refused.
   std::map<std::string, size_t> taken;
   for (size_t k : d.exprs) {
     const std::string key = renamed.expr(source.exprs[k]);

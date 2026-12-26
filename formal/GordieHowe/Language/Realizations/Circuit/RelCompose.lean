@@ -250,7 +250,7 @@ theorem circuitHolds_of_circuitCertB (hM : ir.DerivModel I primeNodes)
     rw [hIB]
     rw [hIB] at hT
     refine entryHolds_of_famHead hM hC hF.table hAr hF.chal hone hD hT
-      (fun b t w a T' hb ha hT' j hj => ?_) hfam hs hf
+      (fun b t a T' hb ha hT' j hj => ?_) hfam hs hf
     have hq : a + j < (ir.circuit c).publicInputs := by omega
     have hqi : a + j < (ir.circuit c).inputCount := lt_of_lt_of_le hq hL.pubLe
     have h2 : a + j < 2 ^ d := lt_of_lt_of_le hqi hfit

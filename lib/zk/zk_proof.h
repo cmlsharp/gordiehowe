@@ -57,6 +57,8 @@ struct ZkProofBytes {
   size_t y_dot = 0;
   size_t y_quad_0 = 0;
   size_t y_quad_2 = 0;
+  // The evaluation test's column-round nonce (LigeroMode::grind_bits).
+  size_t grind = 0;
   // The opened leaves' salts (Merkle nonces).
   size_t nonces = 0;
   // The opened columns' elements, and the 4-byte lengths of their
@@ -69,7 +71,7 @@ struct ZkProofBytes {
 
   size_t total() const {
     return root + sumcheck + packed_m + extension_m + y_ldt + y_dot +
-           y_quad_0 + y_quad_2 + nonces + columns + column_runs + path +
+           y_quad_0 + y_quad_2 + grind + nonces + columns + column_runs + path +
            path_count;
   }
 };
@@ -337,6 +339,7 @@ public:
     b.y_dot = p.ny_dot * Field::kBytes;
     b.y_quad_0 = p.ny_quad_0 * Field::kBytes;
     b.y_quad_2 = p.ny_quad_2 * Field::kBytes;
+    b.grind = p.grind_nonce_bytes();
     b.nonces = p.nreq * p.salt_bytes();
     b.path_count = 4;
     l.opened = p.nreq;
@@ -521,6 +524,12 @@ public:
     }
     b.y_quad_2 = since();
 
+    // The column round's nonce (none without a grind).
+    check(pr.grind_nonce.size() == param.grind_nonce_bytes(),
+          "ZkProof::write_com_proof: the column round's nonce");
+    buf.insert(buf.end(), pr.grind_nonce.begin(), pr.grind_nonce.end());
+    b.grind = since();
+
     // write all the Merkle nonces
     for (size_t i = 0; i < pr.nreq; ++i) {
       write_nonce(pr.merkle.nonce[i], buf);
@@ -550,6 +559,7 @@ public:
       parts->y_dot = b.y_dot;
       parts->y_quad_0 = b.y_quad_0;
       parts->y_quad_2 = b.y_quad_2;
+      parts->grind = b.grind;
       parts->nonces = b.nonces;
       parts->columns = b.columns;
       parts->column_runs = b.column_runs;
@@ -690,6 +700,12 @@ public:
       }
     }
 
+    // The column round's nonce: its bytes, any value.
+    pr.grind_nonce.resize(param.grind_nonce_bytes());
+    if (!buf.have(pr.grind_nonce.size()))
+      return false;
+    if (!pr.grind_nonce.empty())
+      buf.next(pr.grind_nonce.size(), pr.grind_nonce.data());
 
     if (!buf.have(pr.nreq * param.salt_bytes()))
       return false;

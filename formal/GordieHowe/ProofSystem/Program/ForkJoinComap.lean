@@ -36,6 +36,7 @@ def comap (C : IOP Stmt W rel) (f : Stmt' → Stmt) :
   circuit := C.circuit
   oracle := C.oracle
   app := C.app.comap f
+  points := C.points
 
 /-- **The soundness data carry over** to the statements `Stmt'`. -/
 def Sound.comap {C : IOP Stmt W rel} (S : C.Sound) (f : Stmt' → Stmt) :
@@ -56,6 +57,7 @@ def comapWith (C : IOP Stmt W rel) (f : Stmt' → Stmt) (chk : Stmt' → Bool) :
   circuit := C.circuit
   oracle := C.oracle
   app := C.app.comapWith f chk
+  points := C.points
 
 /-- **The soundness data carry over** with a statement check. -/
 def Sound.comapWith {C : IOP Stmt W rel} (S : C.Sound) (f : Stmt' → Stmt)
@@ -64,7 +66,32 @@ def Sound.comapWith {C : IOP Stmt W rel} (S : C.Sound) (f : Stmt' → Stmt)
   εapp := S.εapp
   eventBound := S.eventBound.comapWith f chk
 
+/-- **Reading the statements through `f` keeps the pass probabilities** (`IOP.pass`). -/
+theorem pass_comap (C : IOP Stmt W rel) (f : Stmt' → Stmt) : (C.comap f).pass = C.pass :=
+  rfl
+
+/-- **Reading the statements through `f` and checking them keeps the pass probabilities.** -/
+theorem pass_comapWith (C : IOP Stmt W rel) (f : Stmt' → Stmt) (chk : Stmt' → Bool) :
+    (C.comapWith f chk).pass = C.pass :=
+  rfl
+
 variable {I : Type} {relI : Set (Stmt × I)}
+
+/-- **The simulator data at grinding points `pts`**: the same data (`IOP.withPoints`). -/
+def SimData.withPoints {C : IOP Stmt W rel} (S : C.SimData)
+    (pts : List (C.shape.Idx × GordieHowe.IOP.GrindPoint)) : (C.withPoints pts).SimData where
+  app := S.app
+  sim := S.sim
+
+/-- **The honest prover at grinding points `pts`**: the same prover (`IOP.withPoints`). -/
+def Honest.withPoints {C : IOP Stmt W rel} {S : C.SimData} (Hc : C.Honest S I relI)
+    (pts : List (C.shape.Idx × GordieHowe.IOP.GrindPoint)) : (C.withPoints pts).Honest (S.withPoints pts) I relI where
+  In := Hc.In
+  dom := Hc.dom
+  app := Hc.app
+  circuit := Hc.circuit
+  accepts := Hc.accepts
+  perfect := Hc.perfect
 
 /-- **The simulator data at the statements `Stmt'`**: the application phase's simulator read through
 `f` (`PhaseStep.Sim.comap`), the domains' simulators. -/

@@ -5,7 +5,7 @@ module
 
 public import GordieHowe.Language.RealizedProgram.Encoding
 
-gh_format 7
+gh_format 8
 
 @[expose] public section
 
@@ -1883,7 +1883,7 @@ def «p.mac.equal» : Predicate :=
 
 /-- A GKR circuit of the program. -/
 def «c.A» : Circuit :=
-  { name := "A", domain := 0, predicates := [0, 1, 2], entries := [.pred 0, .pred 1, .pred 2, .realization (.logup 0 0 none)], inputs := [.pub 573 1 256, .pub 574 257 256, .pub 575 513 256, .pub 588 769 1, .pub 593 770 115, .pub 594 885 1, .realizationPub (.weights 0 none) 886 4096, .committed 59 4982 1024, .committed 60 6006 512, .committed 63 6518 6144, .committed 64 12662 1024, .committed 568 13686 256, .committed 577 13942 1024, .committed 578 14966 1024, .committed 579 15990 1024, .committed 580 17014 1024, .committed 581 18038 1024, .committed 582 19062 1024, .committed 584 20086 1024, .committed 585 21110 1024, .committed 586 22134 1024, .committed 587 23158 1024, .committed 589 24182 1024, .committed 590 25206 1024, .committed 591 26230 1024, .committed 592 27254 4096, .pad 574 31350 256, .pad 575 31606 256, .pad 593 31862 115, .batchPads 0 31977 29], publicInputs := 4982, inputCount := 32006, layers := 16, wires := 136982 }
+  { name := "A", domain := 0, predicates := [0, 1, 2], entries := [.pred 0, .pred 1, .pred 2, .realization (.logup 0 0)], inputs := [.pub 573 1 256, .pub 574 257 256, .pub 575 513 256, .pub 588 769 1, .pub 593 770 115, .pub 594 885 1, .realizationPub (.weights 0) 886 4096, .committed 59 4982 1024, .committed 60 6006 512, .committed 63 6518 6144, .committed 64 12662 1024, .committed 568 13686 256, .committed 577 13942 1024, .committed 578 14966 1024, .committed 579 15990 1024, .committed 580 17014 1024, .committed 581 18038 1024, .committed 582 19062 1024, .committed 584 20086 1024, .committed 585 21110 1024, .committed 586 22134 1024, .committed 587 23158 1024, .committed 589 24182 1024, .committed 590 25206 1024, .committed 591 26230 1024, .committed 592 27254 4096, .pad 574 31350 256, .pad 575 31606 256, .pad 593 31862 115, .batchPads 0 31977 29], publicInputs := 4982, inputCount := 32006, layers := 16, wires := 136982 }
 
 /-- A GKR circuit of the program. -/
 def «c.H» : Circuit :=
@@ -3304,10 +3304,9 @@ def «c.H» : Circuit :=
     circuits := [
       «c.A»,
       «c.H»],
-    realizationCircuits := [((.logup 0 0 none), 0), ((.macH 275), 1)],
+    realizationCircuits := [((.logup 0 0), 0), ((.macH 275), 1)],
     convs := [],
     rangeMessages := [],
-    redraws := [],
     sealing := .unsealed }
 
 end GordieHowe.Generated.MLDSA44.Emulated.QROMParams.Program

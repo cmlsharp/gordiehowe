@@ -5,9 +5,8 @@ module
 
 public import GordieHowe.ProofSystem.Program.ForkJoinBCS
 public import GordieHowe.SPBCS.Format.SpecWrites
-public import GordieHowe.SPBCS.Sampler.ChallengeReader
+public import GordieHowe.SPBCS.Sampler.GrindReader
 public import GordieHowe.ProofSystem.Program.Basic
-public import GordieHowe.SPBCS.Sampler.ChallengeReader
 
 @[expose] public section
 
@@ -38,28 +37,28 @@ namespace RealizedProgram.ProofSystem.IOP
 variable {Stmt W : Type} {rel : Set (Stmt × W)} (C : IOP Stmt W rel) {k B : ℕ}
 
 /-- The prefix's first message is read as the table of the domains' trees. -/
-theorem preShape_of_eq {i : (C.P .pre).MessageIdx} (h : (i.1 : ℕ) = 0) :
+theorem preShape_of_eq {i : (C.base .pre).MessageIdx} (h : (i.1 : ℕ) = 0) :
     C.preShape i = .trees C.m (fun d => (C.oracle d).nLeaves) (fun d => (C.oracle d).Leaf)
       (fun d => (C.oracle d).leafDefault)
-      ((Equiv.cast (congrArg (C.P .pre).Type (Fin.ext h : i.1 = ⟨0, C.pos_rounds_pre⟩))).trans
+      ((Equiv.cast (congrArg (C.base .pre).Type (Fin.ext h : i.1 = ⟨0, C.pos_rounds_pre⟩))).trans
         ((Equiv.cast C.type_zero).trans C.leavesEquiv)) :=
   dite_eq_left h
 
 /-- The prefix's later messages are read in full. -/
-theorem preShape_of_ne {i : (C.P .pre).MessageIdx} (h : (i.1 : ℕ) ≠ 0) :
+theorem preShape_of_ne {i : (C.base .pre).MessageIdx} (h : (i.1 : ℕ) ≠ 0) :
     C.preShape i = .plain _ :=
   dite_eq_right h
 
 /-- The write of the prefix's first message is the roots of the domains' trees. -/
-theorem prefixWrite_of_eq {i : (C.P .pre).MessageIdx} (h : (i.1 : ℕ) = 0) :
-    CompWrite C.toCausalIOP k .pre i = Write Unit C.m k := by
+theorem prefixWrite_of_eq {i : (C.base .pre).MessageIdx} (h : (i.1 : ℕ) = 0) :
+    CompWrite C.baseCausalIOP k .pre i = Write Unit C.m k := by
   change Write (C.preShape i).NonOracle (C.preShape i).nTrees k = _
   rw [C.preShape_of_eq h]
   rfl
 
 /-- The write of a later message of the prefix is the message, with no roots. -/
-theorem prefixWrite_of_ne {i : (C.P .pre).MessageIdx} (h : (i.1 : ℕ) ≠ 0) :
-    CompWrite C.toCausalIOP k .pre i = Write ((C.P .pre).Type i.1) 0 k := by
+theorem prefixWrite_of_ne {i : (C.base .pre).MessageIdx} (h : (i.1 : ℕ) ≠ 0) :
+    CompWrite C.baseCausalIOP k .pre i = Write ((C.base .pre).Type i.1) 0 k := by
   change Write (C.preShape i).NonOracle (C.preShape i).nTrees k = _
   rw [C.preShape_of_ne h]
   rfl
@@ -68,7 +67,7 @@ theorem prefixWrite_of_ne {i : (C.P .pre).MessageIdx} (h : (i.1 : ℕ) ≠ 0) :
 abbrev roundsApp : ProtocolSpec (C.nc + C.app.n) := C.commitRounds ++ C.app.spec
 
 /-- A prover round of the prefix that is a round of the commitment round is round `0`. -/
-theorem val_eq_zero_of_inl {j : (C.P .pre).MessageIdx} {c : (commitSpec C.Com).MessageIdx}
+theorem val_eq_zero_of_inl {j : (C.base .pre).MessageIdx} {c : (commitSpec C.Com).MessageIdx}
     (h : messageIdxEquiv (P₁ := commitSpec C.Com) (P₂ := C.roundsApp) j = .inl c) :
     (j.1 : ℕ) = 0 := by
   rw [MessageIdx.eq_inl_of_equiv h, MessageIdx.val_inl, Fin.val_castAdd]
@@ -76,21 +75,21 @@ theorem val_eq_zero_of_inl {j : (C.P .pre).MessageIdx} {c : (commitSpec C.Com).M
 
 /-- **The codec of a later prover round of the prefix**, given the part's round `s` that it is:
 the commit rounds' or the application phase's codec (`Wra`). -/
-def prefixLater (Wra : SpecWrites C.roundsApp B) (j : (C.P .pre).MessageIdx) (hj : (j.1 : ℕ) ≠ 0) :
+def prefixLater (Wra : SpecWrites C.roundsApp B) (j : (C.base .pre).MessageIdx) (hj : (j.1 : ℕ) ≠ 0) :
     ∀ s, messageIdxEquiv (P₁ := commitSpec C.Com) (P₂ := C.roundsApp) j = s →
-      WriteCodec ((C.P .pre).Type j.1)
+      WriteCodec ((C.base .pre).Type j.1)
   | .inl _, h => absurd (C.val_eq_zero_of_inl h) hj
   | .inr a, h => (Wra.write a).appendInr h
 
-theorem prefixLater_le (Wra : SpecWrites C.roundsApp B) (j : (C.P .pre).MessageIdx)
+theorem prefixLater_le (Wra : SpecWrites C.roundsApp B) (j : (C.base .pre).MessageIdx)
     (hj : (j.1 : ℕ) ≠ 0) : ∀ s h, (C.prefixLater Wra j hj s h).B ≤ B
   | .inl _, h => absurd (C.val_eq_zero_of_inl h) hj
   | .inr a, _ => Wra.le a
 
-/-- **The write of every prover message of every component** (module docstring). -/
-def writeOf (Wra : SpecWrites C.roundsApp B)
+/-- **The write of every prover message of every component without grinding** (module docstring). -/
+def baseWriteOf (Wra : SpecWrites C.roundsApp B)
     (Wbr : ∀ d b, SpecWrites ((C.circuit d).branch b) B) (Wjn : ∀ d, SpecWrites (C.circuit d).join B) :
-    ∀ j i, WriteCodec (CompWrite C.toCausalIOP k j i)
+    ∀ j i, WriteCodec (CompWrite C.baseCausalIOP k j i)
   | .pre, i =>
     if h : (i.1 : ℕ) = 0 then
       ((WriteCodec.roots C.m k).mapEquiv (Write.rootsEquiv _ _)).mapEquiv
@@ -100,11 +99,11 @@ def writeOf (Wra : SpecWrites C.roundsApp B)
   | .br d b, i => ((Wbr d b).write i).mapEquiv (Write.nonOracleEquiv _ _)
   | .jn d, i => ((Wjn d).write i).mapEquiv (Write.nonOracleEquiv _ _)
 
-theorem writeOf_B_le {Wra : SpecWrites C.roundsApp B}
+theorem baseWriteOf_B_le {Wra : SpecWrites C.roundsApp B}
     {Wbr : ∀ d b, SpecWrites ((C.circuit d).branch b) B} {Wjn : ∀ d, SpecWrites (C.circuit d).join B}
-    (hroots : C.m * (9 + k) ≤ B) : ∀ j i, (C.writeOf (k := k) Wra Wbr Wjn j i).B ≤ B
+    (hroots : C.m * (9 + k) ≤ B) : ∀ j i, (C.baseWriteOf (k := k) Wra Wbr Wjn j i).B ≤ B
   | .pre, i => by
-    rw [writeOf]
+    rw [baseWriteOf]
     split_ifs with h
     · exact (WriteCodec.roots_B C.m k).trans_le hroots
     · exact C.prefixLater_le Wra i h _ rfl
@@ -112,7 +111,7 @@ theorem writeOf_B_le {Wra : SpecWrites C.roundsApp B}
   | .jn d, i => (Wjn d).le i
 
 /-- The prefix's first message carries the domains' trees. -/
-theorem nTrees_pre_of_eq {i : (C.P .pre).MessageIdx} (h : (i.1 : ℕ) = 0) :
+theorem nTrees_pre_of_eq {i : (C.base .pre).MessageIdx} (h : (i.1 : ℕ) = 0) :
     (C.comp .pre).nTrees i = C.m := by
   change (C.preShape i).nTrees = _
   rw [C.preShape_of_eq h]
@@ -143,7 +142,7 @@ theorem leafOf_fit {lc : ∀ d, Codec (C.oracle d).Leaf} {L : ℕ}
   | .jn _, _, t, _ => t.elim0
 
 /-- **A message carries at most one tree per domain.** -/
-theorem nTrees_le_m : ∀ (j : C.shape.Idx) (i : (C.P j).MessageIdx), (C.comp j).nTrees i ≤ C.m
+theorem nTrees_le_m : ∀ (j : C.shape.Idx) (i : (C.base j).MessageIdx), (C.comp j).nTrees i ≤ C.m
   | .pre, i => by
     by_cases h : (i.1 : ℕ) = 0
     · exact (C.nTrees_pre_of_eq h).le
@@ -153,7 +152,7 @@ theorem nTrees_le_m : ∀ (j : C.shape.Idx) (i : (C.P j).MessageIdx), (C.comp j)
 
 /-- **Every tree has at most `N` leaves** when every domain's tree has. -/
 theorem nLeaves_comp_le {N : ℕ} (hN : ∀ d, (C.oracle d).nLeaves ≤ N) :
-    ∀ (j : C.shape.Idx) (i : (C.P j).MessageIdx) (t : Fin ((C.comp j).nTrees i)),
+    ∀ (j : C.shape.Idx) (i : (C.base j).MessageIdx) (t : Fin ((C.comp j).nTrees i)),
       (C.comp j).nLeaves i t ≤ N
   | .pre, i, t => by
     by_cases hi : (i.1 : ℕ) = 0
@@ -170,7 +169,7 @@ theorem nLeaves_comp_le {N : ℕ} (hN : ∀ d, (C.oracle d).nLeaves ≤ N) :
 theorem sum_nLeaves_comp (j : C.shape.Idx) :
     ∑ i, ∑ t : Fin ((C.comp j).nTrees i), (C.comp j).nLeaves i t =
       if j = .pre then ∑ d, (C.oracle d).nLeaves else 0 := by
-  have hz : ∀ i : (C.P j).MessageIdx, (C.comp j).nTrees i = 0 →
+  have hz : ∀ i : (C.base j).MessageIdx, (C.comp j).nTrees i = 0 →
       ∑ t : Fin ((C.comp j).nTrees i), (C.comp j).nLeaves i t = 0 := fun i h =>
     Finset.sum_eq_zero fun t _ => (Fin.cast h t).elim0
   split_ifs with hj
@@ -187,7 +186,7 @@ theorem sum_nLeaves_comp (j : C.shape.Idx) :
 /-- **The queried leaves** are at most `q d` per domain when domain `d`'s verdict reads at most
 `q d` leaves. -/
 theorem length_queryList_le {q : Fin C.m → ℕ} (hq : ∀ d ch, ((C.oracle d).queries ch).card ≤ q d)
-    (ch : Chs C.P C.term) : (C.queryList ch).length ≤ ∑ d, q d := by
+    (ch : Chs C.base C.term) : (C.queryList ch).length ≤ ∑ d, q d := by
   unfold queryList
   rw [List.length_flatMap, ← Fin.sum_univ_def]
   refine Finset.sum_le_sum fun d _ => ?_
@@ -206,12 +205,12 @@ theorem sum_rounds :
 
 /-! ### The challenge readers and the samplers -/
 
-/-- **The challenge readers of every component**: at the prefix, none at the commitment round,
+/-- **The challenge readers of every component without grinding**: at the prefix, none at the commitment round,
 then every domain's commit-round readers `rr d` in order and the application phase's `rApp`; at a
 branch or a join part, its own. -/
-def readersOf (rr : ∀ d, SpecReaders (C.circuit d).commitRounds) (rApp : SpecReaders C.app.spec)
+def baseReadersOf (rr : ∀ d, SpecReaders (C.circuit d).commitRounds) (rApp : SpecReaders C.app.spec)
     (rbr : ∀ d b, SpecReaders ((C.circuit d).branch b)) (rjn : ∀ d, SpecReaders (C.circuit d).join) :
-    ∀ j, SpecReaders (C.P j)
+    ∀ j, SpecReaders (C.base j)
   | .pre => SpecReaders.append (P₁ := commitSpec C.Com) (fun c => (commitSpec.not_challengeIdx c).elim)
       (SpecReaders.appendN C.m rr ++ rApp)
   | .br d b => rbr d b
@@ -219,17 +218,65 @@ def readersOf (rr : ∀ d, SpecReaders (C.circuit d).commitRounds) (rApp : SpecR
 
 /-- **The loads of every component's readers** satisfy `good` when the domains' commit rounds',
 the application phase's, the branches' and the join parts' do. -/
-theorem readersOf_allLoads {rr : ∀ d, SpecReaders (C.circuit d).commitRounds}
+theorem baseReadersOf_allLoads {rr : ∀ d, SpecReaders (C.circuit d).commitRounds}
     {rApp : SpecReaders C.app.spec} {rbr : ∀ d b, SpecReaders ((C.circuit d).branch b)}
     {rjn : ∀ d, SpecReaders (C.circuit d).join} {good : SPBCS.Load → Prop}
     (hr : ∀ d, (rr d).AllLoads good) (happ : rApp.AllLoads good)
     (hbr : ∀ d b, (rbr d b).AllLoads good) (hjn : ∀ d, (rjn d).AllLoads good) :
-    ∀ j, (C.readersOf rr rApp rbr rjn j).AllLoads good
+    ∀ j, (C.baseReadersOf rr rApp rbr rjn j).AllLoads good
   | .pre => SpecReaders.append_allLoads (r₁ := fun c => (commitSpec.not_challengeIdx c).elim)
       (fun c => (commitSpec.not_challengeIdx c).elim)
       (SpecReaders.append_allLoads (SpecReaders.appendN_allLoads C.m hr) happ)
   | .br d b => hbr d b
   | .jn d => hjn d
+
+/-! ### With grinding -/
+
+
+/-- **A write with grinding at a role other than `check`** is the write without grinding with the
+role's nonce (`GrindRound.widen`). -/
+def _root_.GordieHowe.SPBCS.Write.widenEquiv {NO : Type} {nT k : ℕ} :
+    (g : GrindRound) → Write (g.widen NO) nT k ≃ g.widen (Write NO nT k)
+  | .off => Equiv.refl _
+  | .nonce _ =>
+    { toFun := fun w => (⟨w.nonOracle.1, w.roots⟩, w.nonOracle.2)
+      invFun := fun w => ⟨(w.1.nonOracle, w.2), w.1.roots⟩
+      left_inv := fun _ => rfl
+      right_inv := fun _ => rfl }
+  | .check _ =>
+    { toFun := fun w => (w.nonOracle.1, ⟨w.nonOracle.2, w.roots⟩)
+      invFun := fun w => ⟨(w.1, w.2.nonOracle), w.2.roots⟩
+      left_inv := fun _ => rfl
+      right_inv := fun _ => rfl }
+
+/-- **The write of every prover message of every component** (with grinding at the roles
+`C.grind`): the write without grinding (`baseWriteOf`) and then the round's nonce as a byte string
+(`WriteCodec.widen`; the C++ writes the nonce right before the ground point,
+`lib/random/transcript.h:157-176`, `:404`). The roles are well formed (`GrindRoles.ofPoints_wf`). -/
+def writeOf (Wra : SpecWrites C.roundsApp B)
+    (Wbr : ∀ d b, SpecWrites ((C.circuit d).branch b) B) (Wjn : ∀ d, SpecWrites (C.circuit d).join B) :
+    ∀ j i, WriteCodec (CompWrite C.toCausalIOP k j i) := fun j i =>
+  ((C.baseWriteOf (k := k) Wra Wbr Wjn j ⟨i.1, i.2⟩).widen (C.grind j i.1)
+    ((GrindRoles.ofPoints_wf C.base C.points j).not_check_message ⟨i.1, i.2⟩)).mapEquiv (Write.widenEquiv (C.grind j i.1))
+
+/-- The writes with grinding write at most `9 + N` more bytes when every nonce has at most `N`
+bytes (`WriteCodec.widen_B_le`). -/
+theorem writeOf_B_le {Wra : SpecWrites C.roundsApp B}
+    {Wbr : ∀ d b, SpecWrites ((C.circuit d).branch b) B} {Wjn : ∀ d, SpecWrites (C.circuit d).join B}
+    {N : ℕ}
+    (hroots : C.m * (9 + k) ≤ B) (hN : ∀ j i nb, C.grind j i = .nonce nb → nb ≤ N) :
+    ∀ j i, (C.writeOf (k := k) Wra Wbr Wjn j i).B ≤ B + (9 + N) := fun j i =>
+  (WriteCodec.widen_B_le _ _ _ (hN j i.1)).trans
+    (Nat.add_le_add_right (C.baseWriteOf_B_le hroots j ⟨i.1, i.2⟩) _)
+
+/-- **The challenge readers of every component** (with grinding at the roles `C.grind`,
+`SpecReaders.withGrinding`): the readers without grinding (`baseReadersOf`), each `check` round's
+word read first by its word reader `wr`. -/
+def readersOf (rr : ∀ d, SpecReaders (C.circuit d).commitRounds) (rApp : SpecReaders C.app.spec)
+    (rbr : ∀ d b, SpecReaders ((C.circuit d).branch b)) (rjn : ∀ d, SpecReaders (C.circuit d).join)
+    (wr : ∀ j (i : (C.base j).ChallengeIdx), (C.grind j i.1).WordReader) :
+    ∀ j, SpecReaders (C.P j) := fun j =>
+  (C.baseReadersOf rr rApp rbr rjn j).withGrinding (C.grind j) (wr j)
 
 /-- **The challenge samplers of every component** on the `k + e`-byte stream, round `i` of
 component `j` reading at most `N j i` bytes (`SpecReaders.sampler`). -/

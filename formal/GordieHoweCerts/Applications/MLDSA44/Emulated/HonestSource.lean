@@ -13,7 +13,7 @@ public import GordieHoweCerts.Applications.MLDSA44.Emulated.HonestValues
 At the source environment of the honest values (`honestVal`) on an honest input at its key's
 statement, every predicate of an emulated ML-DSA program other than the MAC's holds
 (`source_holds`, by `MldsaEmulatedHonest.coverage`): domain `H`'s predicates are the native
-program's `hPredLo … hPredHi` and the second SampleInBall draw's copies (`copy_holds`), paired by
+program's `hPredLo … hPredHi`, paired by
 the embedding data (`MldsaEmbed.held`) and renamed, which
 hold in the environment read as the native program's
 (`GordieHowe.MLDSA44.hPreds_holds`, `GordieHowe.RealizedProgram.holdsAt_pullEnv`); domain `A`'s
@@ -84,17 +84,6 @@ theorem hash_holds (hx : x = hE.stmtOfKey i.y.key) {k : ℕ} (h1 : ((NN).hPreds.
   obtain ⟨hc, -, -⟩ := MldsaEmbed.predCorr (program := program) k h1 h2
   exact (RealizedProgram.holdsAt_pullEnv MldsaEmbed.embedding E hc).2
     (MLDSA44.hPreds_holds i (readsCells_honest i x c π) (htr_pull i hx) h1 h2)
-
-/-- **The second SampleInBall draw's held predicates hold** at the honest values: the native
-copies (`MLDSA44.copies_holds`), renamed. -/
-theorem copy_holds [MldsaHCopies nat] {p : ℕ × ℕ} (hp : p ∈ MldsaEmbed.held program)
-    (hk : p.1 ∈ (NN).secondDrawPreds.map RealizedProgram.Id.val) :
-    program.HoldsWith (program.reader E) (program.predicate p.2).body := by
-  obtain ⟨k, hk', hk1⟩ := List.mem_map.1 hk
-  refine (RealizedProgram.holdsAt_pullEnv MldsaEmbed.embedding E
-    (secondDrawCorr (program := program) p hp hk)).2 ?_
-  rw [← hk1]
-  exact MLDSA44.copies_holds i (readsCells_honest i x c π) hk'
 
 /-! ## The crossing `mac.equal` -/
 
@@ -211,15 +200,14 @@ theorem cross_holds (hx : x = hE.stmtOfKey i.y.key) :
 /-- **Every source predicate holds** at the source environment of the honest values, at the key's
 statement (the realization's and the MAC's role predicates are no source predicates,
 `MldsaEmulatedHonest.realPreds`). -/
-theorem source_holds [MldsaHCopies nat] (hx : x = hE.stmtOfKey i.y.key) {q : ℕ}
+theorem source_holds (hx : x = hE.stmtOfKey i.y.key) {q : ℕ}
     (hq : q < program.predicates.length)
     (hsrc : program.inSource (program.predicate q) = true) :
     program.HoldsWith (program.reader E) (program.predicate q).body := by
   rcases MldsaEmulatedHonest.coverage (program := program) q hq with
-    ⟨p, hp, rfl, hk | hk⟩ | ho | rfl | hr
+    ⟨p, hp, rfl, hk⟩ | ho | rfl | hr
   · rw [← MldsaEmbed.pred_held p hp]
     exact hash_holds i hx hk.1 hk.2
-  · exact copy_holds i hp hk
   · simp only [MldsaEAlgebra.algebraPreds_eq, List.map_cons, List.map_nil, List.mem_cons,
       List.not_mem_nil, or_false] at ho
     rcases ho with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl

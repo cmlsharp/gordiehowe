@@ -238,7 +238,6 @@ noncomputable instance : FalconHonestFull program
     rw [h]
     simp [shape_reads, Expr.beq]
   realPreds := realPreds
-  secondDrawPreds_nil := rfl
   predicates_length := Generated.Falcon512.Native.ROMParams.ShapeFacts.predicates_length
   checks_list := statement_checks
   cell_classes := Facts.cell_classes

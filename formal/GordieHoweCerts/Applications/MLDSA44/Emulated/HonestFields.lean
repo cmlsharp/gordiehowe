@@ -88,19 +88,17 @@ theorem a_cells_of (hwf : program.WellFormed)
   · exact hdigits v h
 
 /-- **Every predicate is a held one, one of the program's own or a realization's**: each held
-pair's native predicate is domain `H`'s or the second draw's (`hheld`), and each predicate is a held
+pair's native predicate is domain `H`'s (`hheld`), and each predicate is a held
 pair's target or one of the program's own (`hall`). -/
 theorem coverage_of
     (hheld : ∀ p ∈ MldsaEmbed.held program,
-      (((NN).hPreds.lo : ℕ) ≤ p.1 ∧ p.1 ≤ (NN).hPreds.hi) ∨
-        p.1 ∈ (NN).secondDrawPreds.map RealizedProgram.Id.val)
+      ((NN).hPreds.lo : ℕ) ≤ p.1 ∧ p.1 ≤ (NN).hPreds.hi)
     (hall : ∀ q < program.predicates.length, q ∈ (MldsaEmbed.held program).map Prod.snd ∨
       q ∈ N.algebraPreds.map RealizedProgram.Id.val ∨ q = MldsaENames.macEqual program ∨
       q ∈ N.realizationPreds.map RealizedProgram.Id.val) :
     ∀ q < program.predicates.length,
       (∃ p ∈ MldsaEmbed.held program, p.2 = q ∧
-        ((((NN).hPreds.lo : ℕ) ≤ p.1 ∧ p.1 ≤ (NN).hPreds.hi) ∨
-          p.1 ∈ (NN).secondDrawPreds.map RealizedProgram.Id.val)) ∨
+        ((NN).hPreds.lo : ℕ) ≤ p.1 ∧ p.1 ≤ (NN).hPreds.hi) ∨
         q ∈ N.algebraPreds.map RealizedProgram.Id.val ∨ q = MldsaENames.macEqual program ∨
         q ∈ N.realizationPreds.map RealizedProgram.Id.val := by
   intro q hq

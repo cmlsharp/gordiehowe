@@ -36,9 +36,9 @@ The configuration is `GordieHowe.Configuration.ofCertified` at the generated cer
 (`GordieHowe.Generated.MLDSA44.Emulated.V2QParams.certified`), the source program's soundness at
 SampleInBall's squared errors (`source`) and the frontend (`frontend`).
 
-The figures: at most `1350` rounds, trees of at most `4189` leaves, `146` queried leaves, `4750`
-verifier queries, round errors at most `480 / 2^260`, summed round errors at most
-`errorSumBound / 2^260`, `8285` positions and `48`-byte digests; the
+The figures: at most `1350` rounds, `50332995` chain inputs, trees of at most `4766` leaves, `140`
+queried leaves, `4666` verifier queries, round errors at most `480 / 2^260`, summed round errors
+at most `errorSumBound / 2^260`, `8862` positions and `48`-byte digests; the
 loads are checked with granted points (`GordieHowe.Configuration.GrantedFacts`), and the argument
 is sealed.
 

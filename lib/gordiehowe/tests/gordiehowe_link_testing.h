@@ -471,7 +471,7 @@ void expect_bytes(const M &m) {
   const auto prep = m.c->prepare({});
   ASSERT_TRUE(prep.verify(proof));
   // The link's messages, in A's section after its batches'.
-  const size_t h0 = pb.seed + pb.late_total();
+  const size_t h0 = pb.seed + pb.grind_total() + pb.late_total();
   const size_t at = h0 + pb.domains.at(0).total() + pb.domains.at(1).batch;
   const size_t n = pb.domains.at(1).link;
   ASSERT_GT(n, 0u);

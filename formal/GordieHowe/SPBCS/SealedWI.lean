@@ -32,7 +32,7 @@ open scoped ENNReal NNReal BigOperators
 variable {ι : Type} {k kN kS L e : ℕ} {t : SPTerm ι} {Mg : Merges t} {n : ι → ℕ}
   {P : (j : ι) → ProtocolSpec (n j)} [∀ j i, Fintype ((P j).Challenge i)]
   [∀ j i, DecidableEq ((P j).Challenge i)] [∀ j i, Nonempty ((P j).Challenge i)] {X W : Type}
-  {M : SPBCS Mg P X k kN kS L e}
+  {γ : GrindRoles n} {M : SPBCS Mg (withGrindingP P γ) X k kN kS L e}
 
 /-- **Witness indistinguishability of the sealed argument against adaptively chosen statements of
 bounded length**: under the hypotheses of `unconditionallyWitnessIndistinguishable`, every
@@ -42,14 +42,16 @@ have advantage at most `Q · wiError δ (choiceCount ℓ)` between the sealed pr
 of the second witnesses. -/
 theorem unconditionallyWitnessIndistinguishable_sealed
     [∀ j i, Fintype ((M.comp j).MessageWrite i)] (z : t.Leaf)
-    (Λ : SiteLayout Mg) {E : (j : ι) → (M.comp j).Encoder} {V : X → FullTr P t → Bool}
-    {Qs : ∀ x, M.IOPQueries V x} (VE : M.ViewEncoder E Qs) {B : ℕ} (hb : M.FormatBounds Qs B B)
+    (Λ : SiteLayout Mg) {E : (j : ι) → (M.comp j).Encoder}
+    {V : X → FullTr (withGrindingP P γ) t → Bool} {Qs : ∀ x, M.IOPQueries V x}
+    {MV₀ : CausalViews P t} (VE : M.ViewEncoder E Qs (MV₀.withGrinding γ)) {B : ℕ} (hb : M.FormatBounds Qs B B) (G : Internal.GrindSearch M)
     {R : Type} [Fintype R] [Nonempty R] {honest : W → R → CausalProver P t X} {Pub : Type}
-    {pub : X → Pub} {Sim : CausalJointSimulator VE.MV Pub} {δ : ℝ≥0} {rel : Set (X × W)}
-    (hvzk : CausalHVZK VE.MV rel honest pub Sim δ) (eX : SPBCS.BitEncoding X)
+    {pub : X → Pub} {Sim : CausalJointSimulator MV₀ Pub} {δ : ℝ≥0} {rel : Set (X × W)} (hc : ColsIgnoreNonce E)
+    (hvzk : CausalHVZK MV₀ rel honest pub Sim δ) (eX : SPBCS.BitEncoding X)
     (eW : SPBCS.BitEncoding W) (Q ℓ : ℕ) :
     WitnessIndistinguishableOfLength (fun h x w =>
-        (M.proverProofLaw (M.niProver Λ honest E hb) (PMF.uniformOfFintype _) h x w).map
+        (M.proverProofLaw (Internal.niProverOf M Λ (fun w r => (honest w r).withGrinding γ) G E hb)
+          (PMF.uniformOfFintype _) h x w).map
           (M.sealProof z h x)) eX eW rel Q ℓ
       (Q * M.wiError δ (SPBCS.choiceCount ℓ)) := fun A D => by
   rw [wiAdvantageWith_post]
@@ -57,7 +59,7 @@ theorem unconditionallyWitnessIndistinguishable_sealed
     { choose := fun j h πs => A.choose j h
         (postHist (fun h x => M.sealProof z h x) A.toWIAdversary h j j.2.le πs)
       admissible := fun j h πs => A.admissible j h _ }
-  exact unconditionallyWitnessIndistinguishable Λ VE hb hvzk eX eW Q ℓ A' _
+  exact Internal.unconditionallyWitnessIndistinguishable Λ VE hb G hc hvzk eX eW Q ℓ A' _
 
 
 /-- **The law of the sealed proof of a prover program** with coins drawn from `μ`: its bounded
@@ -84,21 +86,25 @@ statements of bounded length**: `unconditionallyWitnessIndistinguishable_sealed`
 followed by the seal program. -/
 theorem unconditionallyWitnessIndistinguishable_sealedProg
     [∀ j i, Fintype ((M.comp j).MessageWrite i)] (z : t.Leaf)
-    (Λ : SiteLayout Mg) {E : (j : ι) → (M.comp j).Encoder} {V : X → FullTr P t → Bool}
-    {Qs : ∀ x, M.IOPQueries V x} (VE : M.ViewEncoder E Qs) {B : ℕ} (hb : M.FormatBounds Qs B B)
+    (Λ : SiteLayout Mg) {E : (j : ι) → (M.comp j).Encoder}
+    {V : X → FullTr (withGrindingP P γ) t → Bool} {Qs : ∀ x, M.IOPQueries V x}
+    {MV₀ : CausalViews P t} (VE : M.ViewEncoder E Qs (MV₀.withGrinding γ)) {B : ℕ} (hb : M.FormatBounds Qs B B) (G : Internal.GrindSearch M)
     {R : Type} [Fintype R] [Nonempty R] {honest : W → R → CausalProver P t X} {Pub : Type}
-    {pub : X → Pub} {Sim : CausalJointSimulator VE.MV Pub} {δ : ℝ≥0} {rel : Set (X × W)}
-    (hvzk : CausalHVZK VE.MV rel honest pub Sim δ) (eX : SPBCS.BitEncoding X)
+    {pub : X → Pub} {Sim : CausalJointSimulator MV₀ Pub} {δ : ℝ≥0} {rel : Set (X × W)} (hc : ColsIgnoreNonce E)
+    (hvzk : CausalHVZK MV₀ rel honest pub Sim δ) (eX : SPBCS.BitEncoding X)
     (eW : SPBCS.BitEncoding W) (Q ℓ : ℕ) :
-    WitnessIndistinguishableOfLength (M.sealedProofLaw ((M.niProver Λ honest E hb).post
+    WitnessIndistinguishableOfLength (M.sealedProofLaw
+      ((Internal.niProverOf M Λ (fun w r => (honest w r).withGrinding γ) G E hb).post
         (M.sealProgB z B) (M.sealProgB_queriesLE z B)) (PMF.uniformOfFintype _)) eX eW rel Q ℓ
       (Q * M.wiError δ (SPBCS.choiceCount ℓ)) := fun A D => by
-  have hl : M.sealedProofLaw ((M.niProver Λ honest E hb).post (M.sealProgB z B)
+  have hl : M.sealedProofLaw
+      ((Internal.niProverOf M Λ (fun w r => (honest w r).withGrinding γ) G E hb).post (M.sealProgB z B)
       (M.sealProgB_queriesLE z B)) (PMF.uniformOfFintype _) = fun h x w =>
-        (M.proverProofLaw (M.niProver Λ honest E hb) (PMF.uniformOfFintype _) h x w).map
+        (M.proverProofLaw (Internal.niProverOf M Λ (fun w r => (honest w r).withGrinding γ) G E hb)
+          (PMF.uniformOfFintype _) h x w).map
           (M.sealProof z h x) :=
     funext fun h => funext fun x => funext fun w => sealedProofLaw_post_sealProgB z _ _ h x w
   rw [hl]
-  exact unconditionallyWitnessIndistinguishable_sealed z Λ VE hb hvzk eX eW Q ℓ A D
+  exact unconditionallyWitnessIndistinguishable_sealed z Λ VE hb G hc hvzk eX eW Q ℓ A D
 
 end GordieHowe.SPBCS

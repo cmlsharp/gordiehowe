@@ -195,8 +195,6 @@ noncomputable instance : FalconEHonestFull program
     rw [h]
     simp [shape_reads, Expr.beq]
   realPreds := realPreds
-  secondDraw_routes q hq := by
-    simp only [shape_reads, List.map_nil, List.not_mem_nil] at hq
   predicates_length := Generated.Falcon512.Emulated.QROMParams.ShapeFacts.predicates_length
   checks_list := statement_checks
   cell_classes := Facts.cell_classes

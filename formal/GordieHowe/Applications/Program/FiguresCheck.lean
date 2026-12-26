@@ -51,6 +51,13 @@ theorem figures_fig (h : CoreConditions d) (i : Fin d.program.domains.length) :
     (d.ready h.readyFacts i).cert.fig = (d.figX h i).fig :=
   RuntimeInputs.cert_fig h.params i
 
+/-- **The grinding points' chain inputs are the numeric figures'** (`figGrindKeys`,
+`FigCheck.grindKeysN`): the column points read off the opening figures (`figures_fig`). -/
+theorem figGrindKeys_figX (h : CoreConditions d) :
+    figGrindKeys (d.ready h.readyFacts) = grindKeysN d.program (List.ofFn (d.figX h)) := by
+  simp only [figGrindKeys, ProofSystem.fieldGrindSum, grindKeysN, List.ofFn_eq_map,
+    List.filterMap_map, Function.comp_def, OpeningCert.columnGrind_eq_fig, d.figures_fig h]
+
 /-- **The numeric domain figures are one per domain**, at the core conditions. -/
 theorem figuresDomains_eq (h : CoreConditions d) :
     @figuresDomains d CR = List.ofFn (d.figX h) := by
@@ -149,7 +156,7 @@ theorem FiguresOk.of_descs (hp : d.PackingsOk) (hfig : d.figuresPartB true = tru
   have hrounds := figRounds_eq (d.ready h.readyFacts) (d.figX h) d.packingDesc hb hN hf
   have hleaves := figLeaves_eq (d.ready h.readyFacts) (d.figX h) hf
   have hqueries := figQueries_eq (d.ready h.readyFacts) (d.figX h) hf
-  refine ⟨readers, fits, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨readers, fits, ?_, ?_, ?_, ?_⟩
   · intro k
     have hm := List.all_eq_true.1 hmsg k (List.mem_range.2 k.2)
     rw [decide_eq_true_eq] at hm
@@ -160,6 +167,9 @@ theorem FiguresOk.of_descs (hp : d.PackingsOk) (hfig : d.figuresPartB true = tru
     exact hm
   · refine {
       rounds_eq := hround.trans (congrArg (· + _) hrounds.symm)
+      keys_eq := by
+        rw [hfigeq]
+        exact congrArg (_ + ·) (d.figGrindKeys_figX h).symm
       leaves_eq := hleaf.trans hleaves.symm
       queries_eq := hquery.trans hqueries.symm
       kq_eq := hkq.trans (congrArg (· + _)
@@ -213,10 +223,7 @@ theorem FiguresOk.of_descs (hp : d.PackingsOk) (hfig : d.figuresPartB true = tru
       exact (chernoffRunB_iff _ _ _ _ _ _ _).1 hg
     · intro k
       have hg := List.all_eq_true.1 hphasegood k (List.mem_range.2 k.2)
-      rw [← hrload, chalLoadN_eq, nsmulL_eq] at hg
-      have hl := congrArg List.length (chalList_idx d.program k)
-      rw [List.length_map] at hl
-      rw [← hl] at hg
+      rw [← hrload, chalLoadN_eq, phaseLoadN_eq] at hg
       exact (chernoffB_iff _ _ _ _ _).1 hg
     · intro i
       rw [← d.figures_q h i]
@@ -239,9 +246,6 @@ theorem FiguresOk.of_descs (hp : d.PackingsOk) (hfig : d.figuresPartB true = tru
       ← gkrWidth_eq (d.figX h i) (hN i), hN i,
       gkr_eq (D := d.packingDesc i) (d.ready h.readyFacts i)] at hg
     exact ⟨(chernoffB_iff _ _ _ _ _).1 hg.1, hg.2⟩
-  · intro hd
-    have hds : d.figs.doubledSources = doubledSourcesB d.program := by rw [hfigeq]; rfl
-    exact noDoubledSource_of (hds ▸ hd)
   · rw [hfigeq]
     rfl
 

@@ -180,18 +180,6 @@ structure CircuitStats where
   quadTerms : Nat
   deriving Repr, DecidableEq
 
-/-- **A gadget the compiler draws a second time** (compiler/plan_export.h, `strengthened`): the
-gadget's name, the challenges of its first copy, and each of them paired with the challenge of the
-second copy drawn at the same challenge point of the phase. -/
-structure Strengthened where
-  /-- The gadget. -/
-  gadget : String
-  /-- The challenges of its first copy. -/
-  challenges : List String
-  /-- Each challenge of the first copy with the challenge of the second copy. -/
-  redraws : List (String × String)
-  deriving Repr, DecidableEq
-
 /-- A batched relation. -/
 structure Batch where
   /-- The batch name. -/
@@ -310,9 +298,6 @@ structure Domain where
   roundTarget : Option RoundTarget := none
   /-- The domain's round charges, grouped by kind (empty: the published form's). -/
   ownRounds : List RoundCharge := []
-  /-- The gadgets of the domain the compiler draws a second time (`Strengthened`; empty: none).
-  The field records the compiler's choice; no check or theorem reads it yet. -/
-  strengthened : List Strengthened := []
   /-- A link's step on this odd domain, if it has one (`none`: no link). Its form is checked by
   `Domain.formatValidB` (`LinkRecord.validB`); no theorem reads it yet. -/
   link : Option LinkRecord := none
@@ -728,6 +713,19 @@ structure Message where
 
 /-! ## The plan -/
 
+/-- **A ground phase** (`CompilePlan::phase_grind` in lib/gordiehowe/compiler/round_target.h,
+printed by compiler/plan_export.h:867-880): the phase, its grind bits `w` and its nonce width in
+bytes. The nonces follow the seed in phase order; a ground phase's nonce is written to the
+transcript right before the phase's challenge point. -/
+structure PhaseGrind where
+  /-- The phase. -/
+  phase : Nat
+  /-- The grind bits `w`. -/
+  bits : Nat
+  /-- The nonce width in bytes. -/
+  nonceBytes : Nat
+  deriving Repr, DecidableEq
+
 /-- **A compiled GordieHowe plan** of one configuration. -/
 structure Plan where
   /-- The schema version it was written against. -/
@@ -780,6 +778,8 @@ structure Plan where
   sealing : Seal := .none
   /-- Opened entries are read in the writer's coding only. -/
   canonicalColumns : Bool := false
+  /-- The ground phases (`PhaseGrind`; empty: none). -/
+  phaseGrinds : List PhaseGrind := []
   deriving Repr
 
 /-! ## Lookups

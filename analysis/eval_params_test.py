@@ -739,28 +739,30 @@ class V2FrontEnd(unittest.TestCase):
         """A V2 domain's record by hand with the round target's objects: GF(2^128) at the target
         3/|K|; a bit-sliced batch of degree 2 narrowed to width 2 with 7 zerocheck variables
         drawn by coordinates and a bit phase of 4 rounds, and a batch at width
-        2 with 2 variables drawn in one message; a multiset challenge of numerator 2526 drawn
-        twice, a LogUp challenge of numerator 15236 outside a table of 645 drawn twice in the
-        same phase, and a MAC key of independent chunks (numerator 1)."""
+        2 with 2 variables drawn in one message; a multiset challenge of numerator 25, a LogUp
+        challenge of numerator 15 outside a table of 645 in the same phase, and a MAC key of
+        independent chunks (numerator 1): the phase's 25 + 16 + 1 = 42 over |K|, ground by 4
+        bits (42 <= 3 2^4)."""
         rounds = [("batch.point", 1, 2, 0), ("batch.coordinate", 7, 1, 0),
                   ("batch.skip", 2, 2, 0), ("batch.round", 9, 3, 0),
                   ("batch.terminal", 2, 0, 2), ("batch.opening", 2, 1, 0),
                   ("batch.bit", 4, 2, 0), ("gkr.weights", 1, 1, 0), ("gkr.point", 2, 2, 0),
                   ("gkr.round", 11, 2, 0), ("gkr.terminal", 3, 0, 2), ("gkr.alpha", 1, 1, 0),
-                  ("combinations", 1, 2, 0), ("frobenius", 1, 1, 0), ("phase1", 1, 2, 0)]
+                  ("combinations", 1, 2, 0), ("frobenius", 1, 1, 0), ("phase1", 1, 42, 0)]
         batches = [dict(name="a", degree=2, width=2, rounds=7, parts=1, bit_phase=4,
                         linear_terminal=True, coordinate_points=True),
                    dict(name="b", degree=2, width=2, rounds=2, parts=1, bit_phase=0,
                         linear_terminal=True, coordinate_points=False)]
-        challenges = [dict(label="m.delta", phase=1, num=2526, excluded=0, copies=2),
-                      dict(label="alpha:H", phase=1, num=15236, excluded=645, copies=2),
-                      dict(label="mac.beta", phase=1, num=1, excluded=0, copies=1)]
+        challenges = [dict(label="m.delta", phase=1, num=25, excluded=0),
+                      dict(label="alpha:H", phase=1, num=15, excluded=645),
+                      dict(label="mac.beta", phase=1, num=1, excluded=0)]
         return {"profile": "v2", "half": "H", "half_params": {
             "field": {"characteristic": 2, "degree": 128, "bytes": 16},
             "ligero": {"batching_bits": 127.0, "constraint_bits": 127.0, "column_bits": 126.1},
             "circuit": {"layers": 3, "wires": 2000},
             "front_end": {"single_hand": True, "product_free": True, "frobenius": True,
-                          "own_rounds": [dict(name=n, count=c, num=a, nonzero=z)
+                          "own_rounds": [dict(name=n, count=c, num=a, nonzero=z,
+                                              grind=4 if n == "phase1" else 0)
                                          for n, c, a, z in rounds],
                           "round_target_num": 3, "challenges": challenges,
                           "macs": [dict(name="mac", nch=6, independent_keys=True)],
@@ -778,13 +780,13 @@ class V2FrontEnd(unittest.TestCase):
         self.assertEqual(rc["batches"][("batch.bit", 2, 0)], 4)
         self.assertNotIn(("batch.gamma", 0, 0), rc["batches"])
         ph = rc["phases"][1]
-        self.assertEqual(ph["plain"], 1)
-        self.assertTrue(ph["paired"])
-        # The phase, exactly: the key's 1/|K| and the two squares, which are below 1/|K|
-        # together.
-        exact = Fraction(1, F) + Fraction(2526, F) ** 2 + Fraction(15236, F - 645) ** 2
+        self.assertEqual(ph["plain"], 42)
+        # The phase, exactly, before its grind: the key's 1/|K| and the two challenges', below
+        # the listed 42/|K|; ground by 4 bits, within the target 3/|K|.
+        exact = Fraction(1, F) + Fraction(25, F) + Fraction(15, F - 645)
         self.assertEqual(ph["exact"], exact)
-        self.assertLess(exact, Fraction(2, F))
+        self.assertLess(exact, Fraction(42, F))
+        self.assertLessEqual(Fraction(42, F) / 16, Fraction(3, F))
         # The compiler's list agrees, and its largest numerator bound is the floor 3: a
         # multilinear round's 3/|K| and a terminal's 2/(|K| - 1) <= 3/|K|.
         self.assertEqual(pr.check_v2_recompute(e), 3)
@@ -866,7 +868,8 @@ class V2FrontEnd(unittest.TestCase):
 
     def exact_record(self, goal):
         """target_record at the top of the ladder: selector-free batches (a multilinear round of
-        2), the combinations one round each, and the exact target GOAL."""
+        2), the combinations one round each, the phase ground by 5 bits (42 <= 2 2^5), and the
+        exact target GOAL."""
         e = self.target_record()
         fe = e["half_params"]["front_end"]
         for b in fe["batches"]:
@@ -874,6 +877,8 @@ class V2FrontEnd(unittest.TestCase):
         for r in fe["own_rounds"]:
             if r["name"] == "batch.round":
                 r["num"] = 2
+            if r["name"] == "phase1":
+                r["grind"] = 5
             if r["name"] == "combinations":
                 r["count"], r["num"] = 2, 1
         fe["round_target_num"] = goal["over_field"]
@@ -922,8 +927,8 @@ class V2FrontEnd(unittest.TestCase):
         self.assertEqual(pr.check_v2_recompute(self.exact_record(big)), 3)
 
     def test_v2_recompute_rejects(self):
-        # A skip left wide, a phase listed without its unit, a challenge listed at one draw, a
-        # round above the target: each is a mismatch.
+        # A skip left wide, a phase listed below its challenges' sum, a phase ground too little,
+        # a round above the target: each is a mismatch.
         e = self.target_record()
         e["half_params"]["front_end"]["batches"][0]["width"] = 16
         with self.assertRaises(ValueError):
@@ -933,7 +938,7 @@ class V2FrontEnd(unittest.TestCase):
         with self.assertRaises(ValueError):
             pr.check_v2_recompute(e)
         e = self.target_record()
-        e["half_params"]["front_end"]["challenges"][0]["copies"] = 1
+        e["half_params"]["front_end"]["own_rounds"][-1]["grind"] = 3
         with self.assertRaises(ValueError):
             pr.check_v2_recompute(e)
         e = self.target_record()

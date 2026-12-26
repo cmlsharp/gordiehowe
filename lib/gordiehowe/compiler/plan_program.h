@@ -310,6 +310,16 @@ ir::Certificates export_certificates(const BasicCompiledSystem<S> &cs,
   return c;
 }
 
+// The ground phases of CS (CompilePlan::phase_grind), as printed in its
+// realized program and in its plan (plan_export.h's phaseGrinds).
+template <class S>
+std::vector<PhaseGrindRow> phase_grind_rows(const BasicCompiledSystem<S> &cs) {
+  std::vector<PhaseGrindRow> rows;
+  for (const auto &[k, w] : cs.phase_grinds())
+    rows.push_back({k, w, grind_nonce_bytes(w, S::Hash::kDigestSize)});
+  return rows;
+}
+
 // The realized program of CS (the one its domains were built from) as data
 // and as the text of its Lean module.
 template <class S>
@@ -322,7 +332,7 @@ ProgramData build_program(const BasicCompiledSystem<S> &cs,
   ResolvedSourceMetadata metadata;
   const ir::Certificates c = export_certificates(cs, &metadata);
   const ir::Program &p = cs.program();
-  std::string text = print_program(p, meta, cs.digest());
+  std::string text = print_program(p, meta, cs.digest(), phase_grind_rows(cs));
   ProgramData out = plan_program_internal::data_of(p, std::move(text));
   out.source_metadata = std::move(metadata);
   out.derivs_ghc = ghc::derivations_file(p, c);
@@ -338,7 +348,7 @@ ProgramData build_program(const BasicCompiledSystem<S> &cs,
 template <class S>
 std::string export_lean_program(const BasicCompiledSystem<S> &cs,
                                 const ExportMeta &meta) {
-  return print_program(cs.program(), meta, cs.digest());
+  return print_program(cs.program(), meta, cs.digest(), phase_grind_rows(cs));
 }
 // The violations of the program's structural invariants, empty when it
 // has none: every value a predicate reads exists; every read names a

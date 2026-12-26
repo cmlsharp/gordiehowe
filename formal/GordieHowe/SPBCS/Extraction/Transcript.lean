@@ -55,6 +55,26 @@ def digests (dg : W → Finset (Digest k)) : Item k W → Finset (Digest k)
   | write w => dg w
   | absorb d => {d}
 
+/-- **An item with its write mapped by `f`**; an absorbed digest is kept. -/
+def map {W' : Type} (f : W → W') : Item k W → Item k W'
+  | write w => write (f w)
+  | absorb d => absorb d
+
+@[simp] theorem map_write {W' : Type} (f : W → W') (w : W) :
+    (write w : Item k W).map f = write (f w) :=
+  rfl
+
+@[simp] theorem map_absorb {W' : Type} (f : W → W') (d : Digest k) :
+    (absorb d : Item k W).map f = absorb d :=
+  rfl
+
+/-- A mapped item is a write of `w'` exactly when it is a write of a preimage of `w'`. -/
+theorem map_eq_write_iff {W' : Type} (f : W → W') (it : Item k W) (w' : W') :
+    it.map f = write w' ↔ ∃ w, it = write w ∧ f w = w' := by
+  cases it with
+  | write w => simp [map]
+  | absorb d => simp [map]
+
 end Item
 
 /-- The digests carried by a chain. -/

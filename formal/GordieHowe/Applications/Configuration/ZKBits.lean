@@ -18,8 +18,8 @@ exactly when `err(t) ≤ t · 2^-λ` for every `t ≥ 1`. This module bounds the
 zero-knowledge errors of a configuration in that form, for `Q ≤ 2^64` proof queries:
 
 * `GordieHowe.Configuration.zkBudgetROM`, `GordieHowe.Configuration.zkBudget`: the per-query, per-proof-query budgets in the
-  configuration's figures (salt, digest, rounds, Chernoff exponent, positions), with the leaf term
-  bounded by `GordieHowe.SPBCS.leafBound_two_mul_le`;
+  configuration's figures (salt, digest, chain inputs, rounds, Chernoff exponent, positions), with
+  the leaf term bounded by `GordieHowe.SPBCS.leafBound_two_mul_le`;
 * `GordieHowe.Configuration.ZKBits.zkErrorROM_le_bits`, `GordieHowe.Configuration.ZKBits.zkError_le_bits`: if the budget is at most
   `2^-λ`, then `zkErrorROM 0` and `zkError 0` have zero-knowledge bit security at least `λ`
   (`GordieHowe.Configuration.ZKBitSecurityAtLeast`: at most `Q · t · 2^-λ` for `t ≥ 1` and
@@ -55,29 +55,31 @@ section
 variable (R : Configuration)
 
 /-- **The zero-knowledge budget in the ROM** of a configuration, per query and proof query:
-`1/2^(8 kS) + 2^64/(2 · 2^(8 kS)) + C(rounds, 2)/2^(8k) + rounds/2^chernoff +
+`1/2^(8 kS) + 2^64/(2 · 2^(8 kS)) + C(keys, 2)/2^(8k) + rounds/2^chernoff +
 pos · (1/(2 · 2^(4k)) + 2^21/2^(8k))`. The second summand charges the proof-salt collisions of
 up to `2^64 + 1` proof queries; the last is the positions' leaf term (`SPBCS.leafBound_two_mul_le`). -/
 noncomputable def zkBudgetROM : ℝ :=
-  1 / 2 ^ (8 * R.kS) + 2 ^ 64 / (2 * 2 ^ (8 * R.kS)) + (R.rounds.choose 2 : ℝ) / 2 ^ (8 * R.k) +
+  1 / 2 ^ (8 * R.kS) + 2 ^ 64 / (2 * 2 ^ (8 * R.kS)) + (R.keys.choose 2 : ℝ) / 2 ^ (8 * R.k) +
     R.rounds / 2 ^ R.chernoff + R.pos * (1 / (2 * 2 ^ (4 * R.k)) + 2 ^ 21 / 2 ^ (8 * R.k))
 
 /-- **The zero-knowledge budget in the QROM** of a configuration, per query and proof query:
-`4/2^(4 kS) + 2^64/2^(8 kS) + C(rounds, 2)/2^(8k) + rounds/2^chernoff +
+`4/2^(4 kS) + 2^64/2^(8 kS) + C(keys, 2)/2^(8k) + rounds/2^chernoff +
 pos · (1/(2 · 2^(4k)) + 2^21/2^(8k))` (as `zkBudgetROM`, with the QROM's reprogramming term). -/
 noncomputable def zkBudget : ℝ :=
-  4 / 2 ^ (4 * R.kS) + 2 ^ 64 / 2 ^ (8 * R.kS) + (R.rounds.choose 2 : ℝ) / 2 ^ (8 * R.k) +
+  4 / 2 ^ (4 * R.kS) + 2 ^ 64 / 2 ^ (8 * R.kS) + (R.keys.choose 2 : ℝ) / 2 ^ (8 * R.k) +
     R.rounds / 2 ^ R.chernoff + R.pos * (1 / (2 * 2 ^ (4 * R.k)) + 2 ^ 21 / 2 ^ (8 * R.k))
 
 /-- **A configuration reads its figures from `f`** at `kS`-byte salts: its salt length, rounds,
 Chernoff exponent, positions, digest length, verifier queries and largest round error's bound are
-those of `f`. The configurations of certified programs read the generated
-figures (`ofCertified_readsFigures`, `ofCertifiedWith_readsFigures`). -/
+those of `f`, and so are its chain inputs. The configurations of certified programs read the
+generated figures (`ofCertified_readsFigures`, `ofCertifiedWith_readsFigures`). -/
 structure ReadsFigures (kS : ℕ) (f : RealizedProgram.ProgramFigures) : Prop where
   /-- The salt length. -/
   kS_eq : R.kS = kS
   /-- The rounds. -/
   rounds_eq : R.rounds = f.rounds
+  /-- The chain inputs. -/
+  keys_eq : R.keys = f.keys
   /-- The Chernoff exponent. -/
   chernoff_eq : R.chernoff = f.chernoff
   /-- The positions. -/
@@ -107,14 +109,14 @@ variable {P : ProofParams} {ir : RealizedProgram} {I : Interp}
 theorem ofCertified_readsFigures {F : Frontend cp src Stmt W' HonestIn} {errorSum : ℕ}
     (hf : cp.figures = f) : (ofCertified cp src F ps errorSum).ReadsFigures ps.saltBytes f := by
   subst hf
-  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- **The configuration of a certified program with a statement check reads the program's
 figures.** -/
 theorem ofCertifiedWith_readsFigures {F : FrontendWith cp src Stmt W' HonestIn} {errorSum : ℕ}
     (hf : cp.figures = f) : (ofCertifiedWith cp src F ps errorSum).ReadsFigures ps.saltBytes f := by
   subst hf
-  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 end ReadsFigures
 
@@ -127,12 +129,12 @@ variable {R : Configuration} {kS : ℕ} {f : RealizedProgram.ProgramFigures}
 `M^100 · 2^e ≤ (2^E)^100` (`real_le_two_rpow_of_le_ratio`). -/
 theorem zkBudgetROM_le_two_rpow (hR : R.ReadsFigures kS f) {M E e : ℕ} {s : ℝ}
     (hs : s * 100 = -(e : ℝ))
-    (hx : 1 / 2 ^ (8 * kS) + 2 ^ 64 / (2 * 2 ^ (8 * kS)) + (f.rounds.choose 2 : ℝ) / 2 ^ (8 * f.k) +
+    (hx : 1 / 2 ^ (8 * kS) + 2 ^ 64 / (2 * 2 ^ (8 * kS)) + (f.keys.choose 2 : ℝ) / 2 ^ (8 * f.k) +
       f.rounds / 2 ^ f.chernoff + f.pos * (1 / (2 * 2 ^ (4 * f.k)) + 2 ^ 21 / 2 ^ (8 * f.k)) ≤
         M / 2 ^ E)
     (h : M ^ 100 * 2 ^ e ≤ (2 ^ E) ^ 100) : R.zkBudgetROM ≤ 2 ^ s := by
   refine real_le_two_rpow_of_le_ratio (n := 100) (by norm_num) (by exact_mod_cast hs) ?_ h
-  rw [zkBudgetROM, hR.kS_eq, hR.rounds_eq, hR.chernoff_eq, hR.pos_eq, hR.k_eq]
+  rw [zkBudgetROM, hR.kS_eq, hR.keys_eq, hR.rounds_eq, hR.chernoff_eq, hR.pos_eq, hR.k_eq]
   exact hx
 
 /-- **The QROM zero-knowledge budget below a real power of two**, from its value at the figures
@@ -140,12 +142,12 @@ theorem zkBudgetROM_le_two_rpow (hR : R.ReadsFigures kS f) {M E e : ℕ} {s : �
 `M^100 · 2^e ≤ (2^E)^100` (`real_le_two_rpow_of_le_ratio`). -/
 theorem zkBudget_le_two_rpow (hR : R.ReadsFigures kS f) {M E e : ℕ} {s : ℝ}
     (hs : s * 100 = -(e : ℝ))
-    (hx : 4 / 2 ^ (4 * kS) + 2 ^ 64 / 2 ^ (8 * kS) + (f.rounds.choose 2 : ℝ) / 2 ^ (8 * f.k) +
+    (hx : 4 / 2 ^ (4 * kS) + 2 ^ 64 / 2 ^ (8 * kS) + (f.keys.choose 2 : ℝ) / 2 ^ (8 * f.k) +
       f.rounds / 2 ^ f.chernoff + f.pos * (1 / (2 * 2 ^ (4 * f.k)) + 2 ^ 21 / 2 ^ (8 * f.k)) ≤
         M / 2 ^ E)
     (h : M ^ 100 * 2 ^ e ≤ (2 ^ E) ^ 100) : R.zkBudget ≤ 2 ^ s := by
   refine real_le_two_rpow_of_le_ratio (n := 100) (by norm_num) (by exact_mod_cast hs) ?_ h
-  rw [zkBudget, hR.kS_eq, hR.rounds_eq, hR.chernoff_eq, hR.pos_eq, hR.k_eq]
+  rw [zkBudget, hR.kS_eq, hR.keys_eq, hR.rounds_eq, hR.chernoff_eq, hR.pos_eq, hR.k_eq]
   exact hx
 
 end Numerals
@@ -157,32 +159,31 @@ open Common
 variable (R : Configuration) (F : R.GrantedFacts)
 
 /-- **The per-proof-query terms of the zero-knowledge errors**: the key-collision, overrun and
-leaf terms of the spBCS setting are at most `C(rounds, 2)/2^(8k) + rounds/2^chernoff +
-pos · (1/(2 · 2^(4k)) + 2^21/2^(8k))` (`overrun_le`, `card_pos`,
+leaf terms of the spBCS setting are at most `C(keys, 2)/2^(8k) + rounds/2^chernoff +
+pos · (1/(2 · 2^(4k)) + 2^21/2^(8k))` (`GrantedFacts.keys_le`, `overrun_le`, `card_pos`,
 `SPBCS.leafBound_two_mul_le` at the setting's `2k`-byte Merkle salts and `2^40`-byte inputs). -/
 theorem request_terms_le (C : R.ProofSystem) :
-    (SPBCS.keyCollision ((R.iop C).term.size (R.iop C).rounds) (setting R F C).k).toReal +
-        (setting R F C).model.overrun.toReal +
-        Fintype.card (setting R F C).model.Pos *
-          SPBCS.leafBound (setting R F C).k (setting R F C).kN (setting R F C).L ≤
-      (R.rounds.choose 2 : ℝ) / 2 ^ (8 * R.k) + R.rounds / 2 ^ R.chernoff +
+    (argument (setting R F C)).keyCollisionBound.toReal + (argument (setting R F C)).overrun.toReal +
+        Fintype.card (argument (setting R F C)).Pos *
+          SPBCS.leafBound (baseSetting R F C).k (baseSetting R F C).kN (baseSetting R F C).L ≤
+      (R.keys.choose 2 : ℝ) / 2 ^ (8 * R.k) + R.rounds / 2 ^ R.chernoff +
         R.pos * (1 / (2 * 2 ^ (4 * R.k)) + 2 ^ 21 / 2 ^ (8 * R.k)) := by
-  have hkc : (SPBCS.keyCollision ((R.iop C).term.size (R.iop C).rounds) (R.T C).k).toReal ≤
-      (R.rounds.choose 2 : ℝ) / 2 ^ (8 * R.k) := by
+  have hkc : (argument (setting R F C)).keyCollisionBound.toReal ≤
+      (R.keys.choose 2 : ℝ) / 2 ^ (8 * R.k) := by
     have h := ENNReal.toReal_mono (SPBCS.keyCollision_ne_top _ _)
-      (SPBCS.keyCollision_mono (F.rounds_le C) (R.T C).k)
-    rw [← F.k_eq C, SPTerm.size_eq_sum]
+      (SPBCS.keyCollision_mono (F.keys_le C) (R.T C).k)
+    rw [← F.k_eq C]
     refine h.trans (le_of_eq ?_)
     rw [SPBCS.keyCollision, ENNReal.toReal_div, ENNReal.toReal_pow, ENNReal.toReal_natCast,
       ENNReal.toReal_ofNat]
-  have hov : (setting R F C).model.overrun.toReal ≤ R.rounds / 2 ^ R.chernoff := by
+  have hov : (argument (setting R F C)).overrun.toReal ≤ R.rounds / 2 ^ R.chernoff := by
     have h := ENNReal.toReal_mono (ENNReal.div_lt_top (by simp) (by simp)).ne
       (overrun_le R F C)
     rwa [ENNReal.toReal_div, ENNReal.toReal_pow, ENNReal.toReal_natCast,
       ENNReal.toReal_ofNat] at h
-  have hU : (Fintype.card (setting R F C).model.Pos : ℝ) = R.pos := by
+  have hU : (Fintype.card (argument (setting R F C)).Pos : ℝ) = R.pos := by
     exact_mod_cast card_pos R F C
-  have hleaf : SPBCS.leafBound (setting R F C).k (setting R F C).kN (setting R F C).L ≤
+  have hleaf : SPBCS.leafBound (baseSetting R F C).k (baseSetting R F C).kN (baseSetting R F C).L ≤
       1 / (2 * 2 ^ (4 * R.k)) + 2 ^ 21 / 2 ^ (8 * R.k) := by
     change SPBCS.leafBound (R.T C).k (2 * (R.T C).k) (2 ^ 40) ≤ _
     rw [F.k_eq C]
@@ -206,7 +207,7 @@ theorem zkErrorROM_le_bits (C : R.ProofSystem) {lam : ℝ} (hB : R.zkBudgetROM �
     have : (Q : ℝ) ≤ 2 ^ 64 := by exact_mod_cast (hQ : Q ≤ 2 ^ 64)
     nlinarith
   have hS : (0 : ℝ) < 2 * 2 ^ (8 * R.kS) := by positivity
-  set c : ℝ := (R.rounds.choose 2 : ℝ) / 2 ^ (8 * R.k) + R.rounds / 2 ^ R.chernoff +
+  set c : ℝ := (R.keys.choose 2 : ℝ) / 2 ^ (8 * R.k) + R.rounds / 2 ^ R.chernoff +
     R.pos * (1 / (2 * 2 ^ (4 * R.k)) + 2 ^ 21 / 2 ^ (8 * R.k)) with hc
   have hc0 : 0 ≤ c := by
     rw [hc]
@@ -216,17 +217,17 @@ theorem zkErrorROM_le_bits (C : R.ProofSystem) {lam : ℝ} (hB : R.zkBudgetROM �
     calc (Q : ℝ) * (Q - 1) / (2 * 2 ^ (8 * R.kS)) ≤ Q * (2 ^ 64 * t) / (2 * 2 ^ (8 * R.kS)) :=
           div_le_div_of_nonneg_right (mul_le_mul_of_nonneg_left hQ1 hQ0) hS.le
       _ = Q * t * (2 ^ 64 / (2 * 2 ^ (8 * R.kS))) := by ring
-  have hreq' : (Q : ℝ) * ((SPBCS.keyCollision ((R.iop C).term.size (R.iop C).rounds)
-        (setting R F C).k).toReal + (setting R F C).model.overrun.toReal + 0 +
-        Fintype.card (setting R F C).model.Pos *
-          SPBCS.leafBound (setting R F C).k (setting R F C).kN (setting R F C).L) ≤
+  have hreq' : (Q : ℝ) * ((argument (setting R F C)).keyCollisionBound.toReal +
+        (argument (setting R F C)).overrun.toReal + 0 +
+        Fintype.card (argument (setting R F C)).Pos *
+          SPBCS.leafBound (baseSetting R F C).k (baseSetting R F C).kN (baseSetting R F C).L) ≤
       Q * t * c := by
     rw [add_zero]
     calc _ ≤ (Q : ℝ) * c := mul_le_mul_of_nonneg_left hreq hQ0
       _ ≤ Q * t * c := by
           have h := mul_le_mul_of_nonneg_left ht1 (mul_nonneg hQ0 hc0)
           linarith
-  calc (setting R F C).model.zkErrorROM 0 t Q
+  calc (argument (setting R F C)).zkErrorROM 0 t Q
       ≤ Q * t * (1 / 2 ^ (8 * R.kS)) + Q * t * (2 ^ 64 / (2 * 2 ^ (8 * R.kS))) + Q * t * c := by
         rw [SPBCS.zkErrorROM, NNReal.coe_zero]
         refine add_le_add (add_le_add (le_of_eq ?_) hsalt) hreq'
@@ -251,7 +252,7 @@ theorem zkError_le_bits (C : R.ProofSystem) {lam : ℝ} (hB : R.zkBudget ≤ 2 ^
     have : (Q : ℝ) ≤ 2 ^ 64 := by exact_mod_cast (hQ : Q ≤ 2 ^ 64)
     nlinarith
   have hS : (0 : ℝ) < 2 ^ (8 * R.kS) := by positivity
-  set c : ℝ := (R.rounds.choose 2 : ℝ) / 2 ^ (8 * R.k) + R.rounds / 2 ^ R.chernoff +
+  set c : ℝ := (R.keys.choose 2 : ℝ) / 2 ^ (8 * R.k) + R.rounds / 2 ^ R.chernoff +
     R.pos * (1 / (2 * 2 ^ (4 * R.k)) + 2 ^ 21 / 2 ^ (8 * R.k)) with hc
   have hc0 : 0 ≤ c := by
     rw [hc]
@@ -260,17 +261,17 @@ theorem zkError_le_bits (C : R.ProofSystem) {lam : ℝ} (hB : R.zkBudget ≤ 2 ^
     calc (Q : ℝ) * (Q - 1) / 2 ^ (8 * R.kS) ≤ Q * (2 ^ 64 * t) / 2 ^ (8 * R.kS) :=
           div_le_div_of_nonneg_right (mul_le_mul_of_nonneg_left hQ1 hQ0) hS.le
       _ = Q * t * (2 ^ 64 / 2 ^ (8 * R.kS)) := by ring
-  have hreq' : (Q : ℝ) * ((SPBCS.keyCollision ((R.iop C).term.size (R.iop C).rounds)
-        (setting R F C).k).toReal + (setting R F C).model.overrun.toReal + 0 +
-        Fintype.card (setting R F C).model.Pos *
-          SPBCS.leafBound (setting R F C).k (setting R F C).kN (setting R F C).L) ≤
+  have hreq' : (Q : ℝ) * ((argument (setting R F C)).keyCollisionBound.toReal +
+        (argument (setting R F C)).overrun.toReal + 0 +
+        Fintype.card (argument (setting R F C)).Pos *
+          SPBCS.leafBound (baseSetting R F C).k (baseSetting R F C).kN (baseSetting R F C).L) ≤
       Q * t * c := by
     rw [add_zero]
     calc _ ≤ (Q : ℝ) * c := mul_le_mul_of_nonneg_left hreq hQ0
       _ ≤ Q * t * c := by
           have h := mul_le_mul_of_nonneg_left ht1 (mul_nonneg hQ0 hc0)
           linarith
-  calc (setting R F C).model.zkError 0 t Q
+  calc (argument (setting R F C)).zkError 0 t Q
       ≤ Q * t * (4 / 2 ^ (4 * R.kS)) + Q * t * (2 ^ 64 / 2 ^ (8 * R.kS)) + Q * t * c := by
         rw [SPBCS.zkError, NNReal.coe_zero]
         refine add_le_add (add_le_add (le_of_eq ?_) hsalt) hreq'

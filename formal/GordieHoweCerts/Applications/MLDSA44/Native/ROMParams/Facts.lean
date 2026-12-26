@@ -109,7 +109,6 @@ noncomputable instance honest : Native.MldsaNativeHonest Pg RealizedProgram.fq6 
     · exact Pg.inSource_of_realization predicate_mac_2enowrap_role.2
     · exact Pg.inSource_of_realization predicate_mac_role.2
   preds_cover := Generated.MLDSA44.Native.ROMParams.Names.preds_cover
-  copies := .of_nil rfl
   aCells_eq := Generated.MLDSA44.Native.ROMParams.Names.aCells_eq
   aCellOf_roles := Generated.MLDSA44.Native.ROMParams.Names.aCellOf_roles
   keyKinds := ⟨Generated.MLDSA44.Native.ROMParams.ShapeFacts.value_key_2ea_5fhat_kind,

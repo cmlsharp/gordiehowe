@@ -117,8 +117,7 @@ def EntryOk : CircuitEntry → Prop
   | .typeCheck p => p < ir.predicates.length
   | .alignment _ => True
   | .pred p => p < ir.predicates.length
-  | .realization (.logup t g r) =>
-    t < ir.tables.length ∧ g < ir.groupCountOf t ∧ ir.copyOkB t r = true
+  | .realization (.logup t g) => t < ir.tables.length ∧ g < ir.groupCountOf t
   | .realization (.macH p) => p < ir.predicates.length ∧ ir.MacHNode p
   | .realization (.named _) => True
   | .realization (.unmodeled _) => True
@@ -180,26 +179,10 @@ structure CellsValid : Prop where
   /-- Every group's LogUp identity is a realization circuit of a domain. -/
   logup : ∀ t < ir.tables.length, ∀ g < ir.groupCountOf t, ∃ c : Fin ir.circuits.length,
     (ir.circuit c).domain < ir.domains.length ∧
-      CircuitEntry.realization (.logup t g none) ∈ (ir.circuit c).entries
-  /-- Every group of a table whose challenge has a redraw `j` has its LogUp identity at `j` as a
-  realization circuit of a domain. -/
-  logupRedraw : ∀ t < ir.tables.length, ∀ g < ir.groupCountOf t, ∀ j,
-    ir.redrawOf (ir.alphaOf t) = some j → ∃ c : Fin ir.circuits.length,
-      (ir.circuit c).domain < ir.domains.length ∧
-        CircuitEntry.realization (.logup t g (some j)) ∈ (ir.circuit c).entries
-  /-- Every second copy's weights block (`.weights t (some j)`) is read: `t` is a table, `j` the
-  redraw of its challenge, and some group's LogUp identity at `j` is an entry of the circuit. -/
-  weightsRedraw : ∀ c < ir.circuits.length, ∀ t j a n,
-    InputBlock.realizationPub (.weights t (some j)) a n ∈ (ir.circuit c).inputs →
-      t < ir.tables.length ∧ ir.redrawOf (ir.alphaOf t) = some j ∧
-        ∃ g < ir.groupCountOf t, CircuitEntry.realization (.logup t g (some j)) ∈
-          (ir.circuit c).entries
+      CircuitEntry.realization (.logup t g) ∈ (ir.circuit c).entries
   /-- A value of `α`'s field holds every table's challenge. -/
   alpha : ∀ t < ir.tables.length, ∃ v, ir.chalNode (ir.alphaOf t) = some v ∧
     ir.valueField v = ir.chalField (ir.alphaOf t)
-  /-- A value of the redraw's field holds the redraw of every table's challenge. -/
-  alphaRedraw : ∀ t < ir.tables.length, ∀ j, ir.redrawOf (ir.alphaOf t) = some j →
-    ∃ v, ir.chalNode j = some v ∧ ir.valueField v = ir.chalField j
   /-- Every node-typed value is a committed value or a pad copy of its domain (`isCellValue`) at its
   type's node, a bit view, or a late value masked over its type's node (`typeOwnB`). -/
   types : ∀ v < ir.values.length, (ir.value v).typeSource = .node → ir.typeOwnB v = true
@@ -303,12 +286,12 @@ domains'** (`Local.logup`). -/
 theorem logupHoldsAt_cellValuation_iff (hl : ir.Local treeNodes)
     (a : ∀ d : Fin ir.domains.length, ir.Cell d → (I (ir.domainField d)).K)
     {c : Fin ir.circuits.length} (d : Fin ir.domains.length) (hcd : (ir.circuit c).domain = d)
-    {x : ir.Valuation I} {r : (ir.layout I).Run} {t g : ℕ} {w : Option ℕ}
-    (hmem : CircuitEntry.realization (.logup t g w) ∈ (ir.circuit c).entries) :
-    ir.LogupHoldsAt (ir.cellValuation I d x r (a d)) t g w ↔
-      ir.LogupHoldsAt (ir.reader (ir.layoutEnv I x (ir.bindAsg (ir.ofAllCells I a)) r)) t g w :=
+    {x : ir.Valuation I} {r : (ir.layout I).Run} {t g : ℕ}
+    (hmem : CircuitEntry.realization (.logup t g) ∈ (ir.circuit c).entries) :
+    ir.LogupHoldsAt (ir.cellValuation I d x r (a d)) t g ↔
+      ir.LogupHoldsAt (ir.reader (ir.layoutEnv I x (ir.bindAsg (ir.ofAllCells I a)) r)) t g :=
   logupHoldsAt_congr fun v hv =>
-    cellValuation_eq_reader a d (hcd ▸ hl.logup c c.2 t g w hmem v hv)
+    cellValuation_eq_reader a d (hcd ▸ hl.logup c c.2 t g hmem v hv)
 
 /-- **The H half of a circuit of domain `d` holds at `d`'s cells exactly when at all domains'**
 (`Local.macH`). -/
@@ -426,14 +409,6 @@ theorem realizedAt_of_holds (hv : ir.CellsValid) (hl : ir.Local treeNodes)
         (ir.cellValuation I (ir.circuit c).domain x r (a ⟨_, hcd⟩)) :=
       (h ⟨_, hcd⟩).circuit ⟨c, rfl⟩
     exact (ir.logupHoldsAt_reader_iff _ hnode hf).1
-      ((logupHoldsAt_cellValuation_iff hl a ⟨_, hcd⟩ rfl hc).1 (hcirc _ hc))
-  redraw t ht g hg j hj := by
-    obtain ⟨c, hcd, hc⟩ := hv.logupRedraw t ht g hg j hj
-    obtain ⟨v, hnode, hf⟩ := hv.alphaRedraw t ht j hj
-    have hcirc : ir.CircuitHolds I c
-        (ir.cellValuation I (ir.circuit c).domain x r (a ⟨_, hcd⟩)) :=
-      (h ⟨_, hcd⟩).circuit ⟨c, rfl⟩
-    exact (ir.logupHoldsAt_reader_iff_redraw _ hnode hf).1
       ((logupHoldsAt_cellValuation_iff hl a ⟨_, hcd⟩ rfl hc).1 (hcirc _ hc))
   macH p hp c hb hr hn := by
     rcases c with ⟨dx, x', dy, y, k, real | real⟩

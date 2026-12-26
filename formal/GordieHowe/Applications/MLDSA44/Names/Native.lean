@@ -491,10 +491,6 @@ structure MldsaNSampleNames where
   selectPreds : List PredId
   /-- [h2c.sample.mem.unit, h2c.sample.mem.origin, h2c.sample.mem, h2c.sample.mem.fresh] -/
   memPreds : List PredId
-  /-- `[h2c.sample.mem#2, h2c.sample.select#2.route]`, the second SampleInBall draw's memory check
-      and
-  route, in order; empty in a program with one draw (the V1 profiles). -/
-  secondDrawPreds : List PredId
   /-- The shared expression `h2c.sample.select.start.shape.left.first.first`. -/
   selectThresholds : ExprId
   /-- The shared expression `h2c.sample.select.step.shape.left.second.first`. -/
@@ -667,22 +663,5 @@ class MldsaNNamesV1 (program : RealizedProgram) extends MldsaNNames program wher
       challenge.c.boolean, hint.w1.boolean, hint.nonpositive.boolean, mac.blind.boolean, norm.z,
       hint.offset, hint.slack, hint_weight.weight] -/
   ringAPreds : List PredId
-
-/-- **The names of SampleInBall's second draw**: the objects of a native program that draws
-SampleInBall's two challenges twice (the V2 profile), each the copy at the redraw of a first-draw
-object; a program with one draw has none of them. -/
-class MldsaNSecondDrawNames (program : RealizedProgram) extends MldsaNNames program where
-  /-- `h2c.sample.mem#2`, the memory check at the redraw. -/
-  memPermutationCopy : PredId
-  /-- `h2c.sample.select#2.route`, the selection's route at the redraw. -/
-  selectRouteCopy : PredId
-  /-- `h2c.sample.select#2.delta`, the redraw of `sampleSelectDelta`. -/
-  sampleSelectDeltaCopy : ChalId
-  /-- `h2c.sample.mem#2.delta`, the redraw of `sampleMemDelta`. -/
-  sampleMemDeltaCopy : ChalId
-  /-- The value `h2c.sample.select#2.delta`. -/
-  sampleSelectDeltaCopyValue : ValueId
-  /-- The value `h2c.sample.mem#2.delta`. -/
-  sampleMemDeltaCopyValue : ValueId
 
 end GordieHowe.MLDSA44

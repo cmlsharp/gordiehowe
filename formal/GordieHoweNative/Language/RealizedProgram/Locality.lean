@@ -117,11 +117,10 @@ def tableNodes (t : ℕ) : List ℕ :=
   | .expr e' => ir.exprNodes e'
 
 /-- **The values the LogUp identity of group `g` of table `t` reads, the challenges' values
-read through `ch`**: the value holding the challenge of the copy (`copyChal`: the table's challenge,
-or the challenge of its second draw), the values of its members' needles, its histograms, and the
+read through `ch`**: the value holding the table's challenge (`alphaOf`), the values of its members' needles, its histograms, and the
 values its rows read (`tableNodes`). -/
-def logupNodesWith (ch : ℕ → Option ℕ) (t g : ℕ) (redraw : Option ℕ) : List ℕ :=
-  (ch (ir.copyChal t redraw)).toList ++
+def logupNodesWith (ch : ℕ → Option ℕ) (t g : ℕ) : List ℕ :=
+  (ch (ir.alphaOf t)).toList ++
     (ir.members t g).flatMap (fun m => ir.exprNodes (ir.needleExpr m.pred m.needle)) ++
     (ir.groupOf t g).staticMult.toList ++ (ir.groupOf t g).lateMult.toList ++
     ir.tableNodes t

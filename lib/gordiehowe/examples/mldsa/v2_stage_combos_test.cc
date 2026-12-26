@@ -258,7 +258,14 @@ void check_record(const V2DomainRecord &r, const DomainPlan &p,
   EXPECT_EQ(e.points.back().kind, Point::kColumns);
   EXPECT_EQ(e.points.back().choose, e.t);
   EXPECT_EQ(e.points.back().of, e.N);
-  EXPECT_EQ(e.points.back().stream_bytes, plain);
+  // The column round's grind: its nonce's width and its test's bytes,
+  // granted to the point.
+  EXPECT_EQ(e.points.back().grind, p.column_grind_bits);
+  EXPECT_EQ(e.points.back().nonce_bytes,
+            grind_nonce_bytes(p.column_grind_bits, digest));
+  EXPECT_EQ(zk.grind, e.points.back().nonce_bytes);
+  EXPECT_EQ(e.points.back().stream_bytes,
+            plain + grind_test_bytes(p.column_grind_bits));
   for (const auto &x : e.points) EXPECT_EQ(x.element_bytes, kb);
   // The messages, against the layout and the proof's bytes.
   ASSERT_EQ(e.messages.size(), 3 + nu);
@@ -298,12 +305,13 @@ void check_record(const V2DomainRecord &r, const DomainPlan &p,
   const Round &col = e.rounds.back();
   EXPECT_EQ(col.name, "ligero.columns");
   EXPECT_EQ(col.kind, Round::kRatio);
-  // The column round's -log2 is the tableau choice's (DomainPlan::
-  // column_bits), and at most the target.
-  EXPECT_NEAR(log2_decimal(col.den) - log2_decimal(col.num), p.column_bits,
-              1e-3);
-  EXPECT_GE(log2_decimal(col.den) - log2_decimal(col.num),
-            double(r.target_half) / 2);
+  // The column round's -log2, its grind's w bits included, is the tableau
+  // choice's (DomainPlan::column_bits), and at most the target.
+  EXPECT_EQ(col.grind, p.column_grind_bits);
+  const double col_bits =
+      log2_decimal(col.den) - log2_decimal(col.num) + double(col.grind);
+  EXPECT_NEAR(col_bits, p.column_bits, 1e-3);
+  EXPECT_GE(col_bits, double(r.target_half) / 2);
   EXPECT_NEAR(log2_decimal(col.den), log2_binomial(e.N, e.t),
               1e-6 * log2_binomial(e.N, e.t));
 
@@ -411,11 +419,13 @@ void check_record(const V2DomainRecord &r, const DomainPlan &p,
     EXPECT_EQ(r.own_rounds[i].count, p.own_rounds[i].count);
     EXPECT_EQ(r.own_rounds[i].num, std::to_string(p.own_rounds[i].num));
     EXPECT_EQ(r.own_rounds[i].nonzero, p.own_rounds[i].nonzero);
+    EXPECT_EQ(r.own_rounds[i].grind, p.own_rounds[i].grind);
     // Every own round meets the target's numerator: NUM / |K| + NONZERO /
-    // (|K| - 1) is at most (NUM + NONZERO + [NONZERO > 0]) / |K|.
+    // (|K| - 1) is at most (NUM + NONZERO + [NONZERO > 0]) / |K|, which a
+    // ground phase's round divides by 2^w.
     EXPECT_LE(p.own_rounds[i].num + p.own_rounds[i].nonzero +
                   (p.own_rounds[i].nonzero > 0 ? 1 : 0),
-              r.target_num)
+              r.target_num << p.own_rounds[i].grind)
         << p.own_rounds[i].name;
     // The combinations are charged per point.
     if (p.own_rounds[i].name == "combinations")
@@ -662,8 +672,7 @@ void exports() {
   static_assert(P::kFormat.lattice_emulated.hash.target_half ==
                     (P::kTargets.ligero_half == 227 ? 227 : 482) &&
                 P::kFormat.lattice_emulated.odd.target_half ==
-                    P::kFormat.lattice_emulated.hash.target_half &&
-                !P::kFormat.lattice_emulated.odd.allow_second_lookup);
+                    P::kFormat.lattice_emulated.hash.target_half);
   EXPECT_EQ(count("roundTarget := some { halfBits := " +
                   std::to_string(
                       P::kFormat.lattice_emulated.hash.target_half)),
@@ -902,7 +911,7 @@ TEST(V2StageCombos, ExportFullV2) {
 TEST(V2StageCombos, ExportModularFullV2) {
   exports_modular<param_sets::V2ExportTargets>();
 }
-// At V2Params' own target of the application (second draws, independent
+// At V2Params' own target of the application (ground phases, independent
 // chunk keys) with the tail.
 TEST(V2StageCombos, ExportModularFullV2OwnTarget) {
   exports_modular<param_sets::V2Params>();

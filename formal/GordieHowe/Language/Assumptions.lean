@@ -156,11 +156,9 @@ for a range, `Range.rangeArgument` on the group's needles and histograms (`Reali
 identity with its denominators cleared (`Range.committedArgument`, the C++
 `assert_log_derivative_committed`, `lib/gordiehowe/compiler/log_derivative.h`), every value read in
 `α`'s field; the same identity as `RealizedProgram.LogupHolds` at an environment's reader
-(`logupHoldsAt_reader_iff`). Copy `redraw` of the identity reads the value holding the challenge
-of that copy (`copyChal`: `α` for `none`, the second draw `j` for `some j`). True when no value
-holds the challenge. -/
-def LogupHoldsAt (rd : ir.Valuation I) (t g : ℕ) (redraw : Option ℕ) : Prop :=
-  match ir.chalNode (ir.copyChal t redraw) with
+(`logupHoldsAt_reader_iff`). True when no value holds the challenge. -/
+def LogupHoldsAt (rd : ir.Valuation I) (t g : ℕ) : Prop :=
+  match ir.chalNode (ir.alphaOf t) with
   | some v => ir.logupAt rd t g (castElt (rd v 0)) = true
   | none => True
 
@@ -179,21 +177,8 @@ theorem reader_chalNode (e : ir.Env I) {j v : ℕ} (hv : ir.chalNode j = some v)
 challenge's field holds the table's challenge. -/
 theorem logupHoldsAt_reader_iff (e : ir.Env I) {t g v : ℕ} (hv : ir.chalNode (ir.alphaOf t) = some v)
     (hf : ir.valueField v = ir.chalField (ir.alphaOf t)) :
-    ir.LogupHoldsAt (ir.reader e) t g none ↔ ir.LogupHolds e t g none := by
-  simp only [LogupHoldsAt, copyChal, Option.getD_none, hv, LogupHolds,
-    reader_chalNode (ir := ir) e hv hf]
-
-/-- **The second copy of the LogUp identity at an environment's reader is
-`RealizedProgram.LogupHolds` at the redraw**, when a value of the redraw's field holds the redraw
-`j`. -/
-theorem logupHoldsAt_reader_iff_redraw (e : ir.Env I) {t g j v : ℕ} (hv : ir.chalNode j = some v)
-    (hf : ir.valueField v = ir.chalField j) :
-    ir.LogupHoldsAt (ir.reader e) t g (some j) ↔ ir.LogupHolds e t g (some j) := by
-  have hc : ∀ {a b c : ℕ} (h : a = b) (x : (I a).K),
-      (castElt (castElt x : (I b).K) : (I c).K) = castElt x := by
-    intro a b c h x; subst h; simp
-  simp only [LogupHoldsAt, copyChal, Option.getD_some, hv, LogupHolds,
-    ← reader_chalNode (ir := ir) e hv hf, hc hf]
+    ir.LogupHoldsAt (ir.reader e) t g ↔ ir.LogupHolds e t g := by
+  simp only [LogupHoldsAt, hv, LogupHolds, reader_chalNode (ir := ir) e hv hf]
 
 /-- **The H half of cross-field `equal` `p` stated by the compiler's own circuit** at `rd`
 (`RealCircuit.macH`, `MacRealization.ownH`): `MacHHoldsAt` at the key vector of the key form
@@ -266,7 +251,7 @@ rescalings and the masked quotients), which the run does not carry (`realPubValu
 accepted link tree enforces is stated at the circuit's input vector
 (`linkTreeHolds_of_linkTreeB`); its meaning at the program's values is M2's. -/
 def RealHolds (rd : ir.Valuation I) : RealCircuit → Prop
-  | .logup t g r => ir.LogupHoldsAt rd t g r
+  | .logup t g => ir.LogupHoldsAt rd t g
   | .macH p => ir.MacHHolds rd p
   | .named _ => True
   | .unmodeled _ => True
@@ -329,15 +314,14 @@ def CircuitHolds (c : ℕ) (rd : ir.Valuation I) : Prop :=
 /-! ## The public input -/
 
 /-- **A realization input's coordinate `j`** at the run `r`, in circuit `c`'s field: the weight
-`1/(α − j)` of table `t`, `α` the run's challenge of the copy (`copyChal`: the table's challenge, or
-the challenge of its second draw) (`0` for an input named only by its C++ name, read only by an
+`1/(α − j)` of table `t`, `α` the run's challenge of the table (`alphaOf`) (`0` for an input named only by its C++ name, read only by an
 unmodeled circuit, or a link's publics). A link's public values are supplied by A's GKR branch
 (C++ `link::encode` of `eta`, A's input weights, `mu`, the rescalings and the masked quotients),
 which the run does not carry; M2 must prove they are that encoding once the run carries A's link
 transcript. -/
 def realPubValue (c : ℕ) (r : (ir.layout I).Run) : RealPub → ℕ → (I (ir.circField c)).K
-  | .weights t w, j =>
-    (castElt (ir.chalRead I r.chal (ir.copyChal t w) 0) - (j : (I (ir.circField c)).K))⁻¹
+  | .weights t, j =>
+    (castElt (ir.chalRead I r.chal (ir.alphaOf t) 0) - (j : (I (ir.circField c)).K))⁻¹
   | .named _, _ => 0
   | .unmodeled _, _ => 0
   | .linkPublics _, _ => 0

@@ -113,7 +113,7 @@ example (ir : RealizedProgram) (c : FigureChoices) (hz : c.zNum = 65) (hd : c.zD
   simp only [figuresOf, hz, hd, hE, List.all_cons, List.all_nil, Bool.and_true]
   decide +kernel
 
--- The check refuses figures whose doubled-source flag or default-stream decision is not the
+-- The check refuses figures whose default-stream decision is not the
 -- computed one: it requires the figures to be `figuresOf`.
 theorem figures_eq_of_figuresB [PReader] {ir : RealizedProgram} {ds : List DomainFig}
     {hash : String} {rdl : Nat → LoadN} {cf fb : Nat → Nat} {G : ProgramFigures}
@@ -122,16 +122,6 @@ theorem figures_eq_of_figuresB [PReader] {ir : RealizedProgram} {ds : List Domai
   simp only [figuresB, Bool.and_eq_true, and_assoc, decide_eq_true_eq] at h
   obtain ⟨-, -, -, hG, -⟩ := h
   exact hG
-
-example [PReader] (ir : RealizedProgram) (ds : List DomainFig) (hash : String)
-    (rdl : Nat → LoadN) (cf fb : Nat → Nat) (G : ProgramFigures) (c : FigureChoices)
-    (hflip : G.doubledSources = !doubledSourcesB ir) :
-    figuresB ir ds hash rdl cf fb G c = false := by
-  cases h : figuresB ir ds hash rdl cf fb G c
-  · rfl
-  · have hG := congrArg ProgramFigures.doubledSources (figures_eq_of_figuresB h)
-    rw [hflip] at hG
-    cases hb : doubledSourcesB ir <;> simp [figuresOf, hb] at hG
 
 example [PReader] (ir : RealizedProgram) (ds : List DomainFig) (hash : String)
     (rdl : Nat → LoadN) (cf fb : Nat → Nat) (G : ProgramFigures) (c : FigureChoices)

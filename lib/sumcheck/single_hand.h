@@ -62,6 +62,7 @@
 #include <utility>
 #include <vector>
 
+#include "algebra/mul_batch.h"
 #include "arrays/dense.h"
 #include "random/issued_rounds.h"
 #include "random/random.h"
@@ -416,7 +417,12 @@ class SingleHand {
   // sqrt(N) entries, by doubling on the calling thread, and the N products
   // in chunks under a runner (a doubling of the whole table would run its
   // short early steps on one thread and wait for each step's chunks before
-  // the next). Field products are exact, so the entries are the doubling's.
+  // the next). A doubling step scales the table's first half by one
+  // challenge in one batch (algebra/mul_batch.h); where the field batches,
+  // the N products are runs of LO, each scaled by one entry of HI in one
+  // batch, and every other field multiplies entry by entry (measured:
+  // staging costs GF(2^128) time). Field products are exact, so the
+  // entries are the doubling's.
   static void monomials(const std::vector<Elt> &z, size_t n,
                         parallel::Buffer<Elt> &mm, const Field &F) {
     mm.resize(n);
@@ -434,7 +440,8 @@ class SingleHand {
       size_t len = 1;
       for (size_t j = 0; len < m; ++j) {
         const size_t top = std::min(len, m - len);
-        for (size_t i = 0; i < top; ++i) t[len + i] = F.mulf(t[i], zs[j]);
+        std::copy(t.begin(), t.begin() + top, t.begin() + len);
+        scale_batch(F, t.data() + len, zs[j], top);
         len += top;
       }
       return t;
@@ -445,8 +452,17 @@ class SingleHand {
         kRoundGrain, parallel::grain_for(n, parallel::kChunks));
     Elt *const out = mm.data();
     parallel::for_chunks(n, grain, [&, out](size_t b, size_t e) {
-      for (size_t i = b; i < e; ++i)
-        out[i] = F.mulf(lo[i & mask], hi[i >> s]);
+      if constexpr (kMulBatch<Field> > 1) {
+        for (size_t i = b; i < e;) {
+          const size_t run = std::min(e, ((i >> s) + 1) << s) - i;
+          std::copy_n(lo.data() + (i & mask), run, out + i);
+          scale_batch(F, out + i, hi[i >> s], run);
+          i += run;
+        }
+      } else {
+        for (size_t i = b; i < e; ++i)
+          out[i] = F.mulf(lo[i & mask], hi[i >> s]);
+      }
     });
   }
 
@@ -582,6 +598,11 @@ class SingleHand {
     return t;
   }
 
+ public:
+  // --------------------------------------------------------------------
+  // The kernels of the layers (sumcheck/single_hand_test.cc checks them
+  // against their definitions).
+  // --------------------------------------------------------------------
   // T sorted by OUT (a stable counting sort over NW indices), with its
   // pieces.
   static Pass sorted(const std::vector<Term> &t, size_t nw) {
@@ -616,7 +637,11 @@ class SingleHand {
   // is added to the entry afterwards, in piece order. Field sums are exact,
   // so the result does not depend on the cuts. OUT is written once: a
   // piece also zeroes the entries no term adds into, from its first output
-  // (0 for the first piece) to the next piece's (N after the last).
+  // (0 for the first piece) to the next piece's (N after the last). Where
+  // the field batches, a piece forms its terms' products in stages of
+  // kBatchStage terms, one batch per stage (algebra/mul_batch.h), and adds
+  // them up entry by entry; every other field sums each entry's products
+  // lazily (Accum), term by term.
   static void pass(const Pass &p, const Elt *a, const Elt *rho, const Elt *kv,
                    const Elt *x, size_t n, parallel::Buffer<Elt> &out,
                    const Field &F) {
@@ -633,15 +658,46 @@ class SingleHand {
       size_t next = pc == 0 || i >= nt ? 0 : size_t(t[i].out);
       const Elt zero = F.zero();
       bool continued = i > 0 && i < e && t[i].out == t[i - 1].out;
-      while (i < e) {
-        const uint32_t at = t[i].out;
-        Accum acc{};
-        for (; i < e && t[i].out == at; ++i)
-          F.mac(acc, coefficient(t[i], a, rho, kv, F), x[t[i].in]);
+      // Entry AT's sum: written to OUT, or to HEAD for the piece's first
+      // entry when an earlier piece began it; the entries before it that
+      // no term adds into are zeroed.
+      const auto write = [&](uint32_t at, const Elt &sum) {
         for (; next < at; ++next) o[next] = zero;
         next = size_t(at) + 1;
-        (continued ? h[pc] : o[at]) = F.reduce(acc);
+        (continued ? h[pc] : o[at]) = sum;
         continued = false;
+      };
+      if constexpr (kMulBatch<Field> > 1) {
+        constexpr size_t kS = kBatchStage<Field>;
+        Elt k[kS], v[kS];
+        uint32_t at = i < e ? t[i].out : 0;
+        Elt sum = zero;
+        for (size_t sb = i; sb < e; sb += kS) {
+          const size_t ns = std::min(kS, e - sb);
+          for (size_t j = 0; j < ns; ++j) {
+            k[j] = coefficient(t[sb + j], a, rho, kv, F);
+            v[j] = x[t[sb + j].in];
+          }
+          mul_batch(F, k, v, ns);
+          for (size_t j = 0; j < ns; ++j) {
+            if (t[sb + j].out != at) {
+              write(at, sum);
+              at = t[sb + j].out;
+              sum = k[j];
+            } else {
+              F.add(sum, k[j]);
+            }
+          }
+        }
+        if (i < e) write(at, sum);
+      } else {
+        while (i < e) {
+          const uint32_t at = t[i].out;
+          Accum acc{};
+          for (; i < e && t[i].out == at; ++i)
+            F.mac(acc, coefficient(t[i], a, rho, kv, F), x[t[i].in]);
+          write(at, F.reduce(acc));
+        }
       }
       for (; next < stop; ++next) o[next] = zero;
     });
@@ -674,18 +730,33 @@ class SingleHand {
          c.l[ly].quad->constants().data(), mm.data(), nw, qr, F);
   }
 
-  // The next layer's weights a = mm + alpha qr.
+  // The next layer's weights a = mm + alpha qr: where the field batches,
+  // in stages of kBatchStage entries, qr's entries scaled by alpha in one
+  // batch (algebra/mul_batch.h), then mm added; every other field entry by
+  // entry (measured: staging costs GF(2^128) time).
   static void combine(std::vector<Elt> &a, const parallel::Buffer<Elt> &mm,
                       const parallel::Buffer<Elt> &qr, const Elt &alpha,
                       const Field &F) {
     const size_t n = mm.size();
     parallel::reserve_large(a, n);
     a.resize(n);
-    parallel::for_chunks(n, parallel::grain_for(n, parallel::kChunks),
-                         [&](size_t b, size_t e) {
-                           for (size_t i = b; i < e; ++i)
-                             a[i] = F.addf(mm[i], F.mulf(alpha, qr[i]));
-                         });
+    Elt *const o = a.data();
+    parallel::for_chunks(
+        n, parallel::grain_for(n, parallel::kChunks), [&](size_t b, size_t e) {
+          if constexpr (kMulBatch<Field> > 1) {
+            constexpr size_t kS = kBatchStage<Field>;
+            for (size_t i = b; i < e;) {
+              const size_t k = std::min(kS, e - i);
+              std::copy_n(qr.data() + i, k, o + i);
+              scale_batch(F, o + i, alpha, k);
+              for (size_t j = i; j < i + k; ++j) F.add(o[j], mm[j]);
+              i += k;
+            }
+          } else {
+            for (size_t i = b; i < e; ++i)
+              o[i] = F.addf(mm[i], F.mulf(alpha, qr[i]));
+          }
+        });
   }
 
   // The pairs per chunk below which splitting a round does not pay: the
@@ -697,7 +768,11 @@ class SingleHand {
 
   // C0 = sum_i q[2i] w[2i] and P1 = sum_i (q[2i] + q[2i+1]) (w[2i] +
   // w[2i+1]) over the M entries, an unpaired last entry paired with zero:
-  // one pair of partial sums per chunk, added in chunk order.
+  // one pair of partial sums per chunk, added in chunk order. Where the
+  // field batches, a chunk gathers the factors of kBatchStage pairs at a
+  // time and sums each stage's products in batches (algebra/mul_batch.h);
+  // every other field multiplies pair by pair (measured: staging costs
+  // GF(2^128) time).
   static void round_sums(const Elt *q, const Elt *w, size_t m, Elt &c0,
                          Elt &p1, const Field &F) {
     const size_t half = m / 2;
@@ -706,10 +781,28 @@ class SingleHand {
     std::vector<std::array<Elt, 2>> part(parallel::chunks(half, grain));
     parallel::for_chunks(half, grain, [&](size_t b, size_t e) {
       Accum s0{}, s1{};
-      for (size_t i = b; i < e; ++i) {
-        F.mac(s0, q[2 * i], w[2 * i]);
-        F.mac(s1, F.addf(q[2 * i], q[2 * i + 1]),
-              F.addf(w[2 * i], w[2 * i + 1]));
+      if constexpr (kMulBatch<Field> > 1) {
+        constexpr size_t kS = kBatchStage<Field>;
+        Elt q0[kS], w0[kS], qp[kS], wp[kS];
+        for (size_t i = b; i < e;) {
+          const size_t k = std::min(kS, e - i);
+          for (size_t j = 0; j < k; ++j) {
+            const Elt *const qi = q + 2 * (i + j), *const wi = w + 2 * (i + j);
+            q0[j] = qi[0];
+            w0[j] = wi[0];
+            qp[j] = F.addf(qi[0], qi[1]);
+            wp[j] = F.addf(wi[0], wi[1]);
+          }
+          mac_batch(F, s0, q0, w0, k);
+          mac_batch(F, s1, qp, wp, k);
+          i += k;
+        }
+      } else {
+        for (size_t i = b; i < e; ++i) {
+          F.mac(s0, q[2 * i], w[2 * i]);
+          F.mac(s1, F.addf(q[2 * i], q[2 * i + 1]),
+                F.addf(w[2 * i], w[2 * i + 1]));
+        }
       }
       part[b / grain] = {F.reduce(s0), F.reduce(s1)};
     });
@@ -727,15 +820,30 @@ class SingleHand {
   }
 
   // DST[i] = SRC[2i] + z SRC[2i+1] over the M entries of SRC, an unpaired
-  // last entry copied. SRC and DST do not overlap.
+  // last entry copied. Where the field batches, in stages of kBatchStage
+  // outputs, the odd entries gathered into DST and scaled by z in one batch
+  // (algebra/mul_batch.h), then the even entries added; every other field
+  // entry by entry (measured: staging costs GF(2^128) time). SRC and DST
+  // do not overlap.
   static void fold(const Elt *src, Elt *dst, size_t m, const Elt &z,
                    const Field &F) {
     const size_t half = m / 2;
     const size_t grain = std::max<size_t>(
         kRoundGrain, parallel::grain_for(half, parallel::kChunks));
     parallel::for_chunks(half, grain, [&](size_t b, size_t e) {
-      for (size_t i = b; i < e; ++i)
-        dst[i] = F.addf(src[2 * i], F.mulf(z, src[2 * i + 1]));
+      if constexpr (kMulBatch<Field> > 1) {
+        constexpr size_t kS = kBatchStage<Field>;
+        for (size_t i = b; i < e;) {
+          const size_t k = std::min(kS, e - i);
+          for (size_t j = i; j < i + k; ++j) dst[j] = src[2 * j + 1];
+          scale_batch(F, dst + i, z, k);
+          for (size_t j = i; j < i + k; ++j) F.add(dst[j], src[2 * j]);
+          i += k;
+        }
+      } else {
+        for (size_t i = b; i < e; ++i)
+          dst[i] = F.addf(src[2 * i], F.mulf(z, src[2 * i + 1]));
+      }
     });
     if (m % 2 == 1) dst[half] = src[m - 1];
   }

@@ -25,7 +25,7 @@ open GordieHowe RealizedProgram GordieHowe.Generated.Falcon512.Emulated.V2QParam
 
 /-- **The bound on the summed round errors**, in units of `2^-errorExp`: the numeric calculation
 of the program's summed round errors, which `errorSumN_le` bounds. -/
-def errorSumBound : ℕ := 21112
+def errorSumBound : ℕ := 21590
 
 /-- **The numeric summed round errors are at most `errorSumBound`**, in units of `2^-errorExp`. -/
 theorem errorSumN_le :

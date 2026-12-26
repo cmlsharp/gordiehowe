@@ -95,14 +95,14 @@ def sourceChallengeIds : List Nat :=
   (List.range ir.challenges.length).filter ir.chalIsSource
 
 /-- **The role of challenge `j` is admissible**: not `unmodeled`; the owner of a realization
-challenge is a predicate, an `in` for a table's challenge `α` (`alpha:<D>`) or the second draw of
-one (`alpha:<D>#2`, `redrawOf`), a cross-field `equal` for any other (the MAC key `<mac>.beta`). -/
+challenge is a predicate, an `in` for a table's challenge `α` (`alpha:<D>`), a cross-field `equal`
+for any other (the MAC key `<mac>.beta`). -/
 def chalRoleOk (j : ℕ) : Bool :=
   match (ir.challenge j).role with
   | .source => true
   | .realization o =>
     decide (o < ir.predicates.length) &&
-      if ir.tables.any (fun T => T.alpha == j || ir.redrawOf T.alpha == some j) then
+      if ir.tables.any (fun T => T.alpha == j) then
         PredBody.isMem (ir.predicate o).body
       else PredBody.isCross (ir.predicate o).body
   | .unmodeled => false

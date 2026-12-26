@@ -5,6 +5,7 @@
 
 #include <stddef.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <functional>
@@ -14,6 +15,7 @@
 
 #include "algebra/fp14.h"
 #include "algebra/fp24.h"
+#include "algebra/lane_products.h"
 #include "util/panic.h"
 
 namespace proofs {
@@ -312,13 +314,15 @@ public:
       return a.acc;
   }
   // Flush cadence depends only on the public number of accumulated terms.
-  // The static bound below covers 1024 products, including modulus folding.
+  // The static bound below covers kAccumTerms products, including modulus
+  // folding.
+  static constexpr size_t kAccumTerms = 1024;
   void mac(Accum &a, const Elt &x, const Elt &y) const {
     if constexpr (kDelayed) {
       const auto c = convolve(x, y);
       for (size_t i = 0; i < c.size(); ++i)
         a.convolution[i] += c[i];
-      if (++a.used == 1024) {
+      if (++a.used == kAccumTerms) {
         add(a.acc, reduce_convolution(a.convolution));
         a.convolution.fill(0);
         a.used = 0;
@@ -326,6 +330,46 @@ public:
     } else
       add(a.acc, mulf(x, y));
   }
+
+  // Products in batches of eight, one product per 64-bit lane
+  // (algebra/mul_batch.h, algebra/lane_products.h): a[i] *= y[i], a[i] *=
+  // y, and acc += sum x[i] y[i], for i < n; a tail shorter than a batch
+  // goes by the one-product kernel. The field batches when its sums
+  // accumulate lazily (kDelayed) and a folded coefficient fits the lanes'
+  // reduction.
+  using Lanes = LaneProducts<kDegree, Base::m_, kBetaN, kLinear, kTower>;
+#if defined(__AVX512F__) && defined(__AVX512IFMA__)
+  static constexpr size_t kMulBatch = kDelayed && Lanes::kFits ? 8 : 1;
+  void mul_batch(Elt *a, const Elt *y, size_t n) const {
+    for (size_t i = Lanes::mul(a, y, n); i < n; ++i) mul(a[i], y[i]);
+  }
+  void mul_batch(Elt *a, const Elt &y, size_t n) const {
+    for (size_t i = Lanes::scale(a, y, n); i < n; ++i) mul(a[i], y);
+  }
+  // Whole batches go in segments of at most kAccumTerms products into A's
+  // convolution, which keeps Accum's bound: at most kAccumTerms products
+  // since its last flush, flushed as mac flushes when it reaches it. The
+  // rest goes by mac.
+  void mac_batch(Accum &a, const Elt *x, const Elt *y, size_t n) const {
+    size_t i = 0;
+    while (n - i >= 8) {
+      const size_t seg = std::min<size_t>(n - i, kAccumTerms) / 8 * 8;
+      if (a.used + seg > kAccumTerms) {
+        add(a.acc, reduce_convolution(a.convolution));
+        a.convolution.fill(0);
+        a.used = 0;
+      }
+      i += Lanes::convolution_sum(a.convolution.data(), x + i, y + i, seg);
+      a.used += seg;
+      if (a.used == kAccumTerms) {
+        add(a.acc, reduce_convolution(a.convolution));
+        a.convolution.fill(0);
+        a.used = 0;
+      }
+    }
+    for (; i < n; ++i) mac(a, x[i], y[i]);
+  }
+#endif
 
   bool fits(uint64_t a) const { return f_.fits(a); }
 

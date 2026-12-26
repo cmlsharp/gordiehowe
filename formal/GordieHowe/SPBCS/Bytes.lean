@@ -490,6 +490,19 @@ def bytes (hdg : ∀ j w, (dg j w).card ≤ nd) (hnd : 1 ≤ nd) (hB : ∀ j i, 
       · simp
     · simp
 
+/-- **The byte encoding reads the bound on the writes only in its proofs**: equal codecs give the
+same encoding at any two bounds. -/
+theorem bytes_congr {C₁ C₂ : (j : ι) → (i : (P j).MessageIdx) → WriteCodec (Wr j i)}
+    (hC : C₁ = C₂) {B₁ B₂ : ℕ} (hdg : ∀ j w, (dg j w).card ≤ nd) (hnd : 1 ≤ nd)
+    (hB₁ : ∀ j i, (C₁ j i).B ≤ B₁) (hB₂ : ∀ j i, (C₂ j i).B ≤ B₂)
+    (hL₁ : ∀ (x : X') (o : Mg.Obs), (CX.ser x).length + (label Λ o).length +
+      (∑ q : t.Leaf, n q.label) * max B₁ (9 + k) + Mg.nJ * k ≤ L)
+    (hL₂ : ∀ (x : X') (o : Mg.Obs), (CX.ser x).length + (label Λ o).length +
+      (∑ q : t.Leaf, n q.label) * max B₂ (9 + k) + Mg.nJ * k ≤ L) :
+    bytes C₁ CX Λ dg B₁ hdg hnd hB₁ hL₁ = bytes C₂ CX Λ dg B₂ hdg hnd hB₂ hL₂ := by
+  subst hC
+  rfl
+
 end MergeBytes
 
 end GordieHowe.SPBCS

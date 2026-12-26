@@ -41,7 +41,12 @@ inductive ChallengeKind where
 
 /-- **A challenge point** of the Fiat–Shamir transcript: its name, its kind, the number of
 points of this form (above one only for the rounds of a single-hand layer or a batch, each after
-its round's message), the bytes of one element draw and the point's byte budget. -/
+its round's message), the bytes of one element draw, the point's byte budget, and its grind
+bits. A **ground point** (grind bits `w ≥ 1`; `0`: not ground; lib/gordiehowe/v2_record.h:42-58,
+printed by compiler/v2_export.h:682) follows the prover's nonce, of nonce width `nonceBytes`
+bytes, in the transcript; its first `⌈w / 8⌉` stream bytes are its grind test, which passes iff
+their first `w` bits (most significant bit of the first byte first) are zero, and its draws read
+the stream after them. The byte budget counts the test's bytes. -/
 structure ChallengePoint where
   /-- The name. -/
   name : String
@@ -53,6 +58,10 @@ structure ChallengePoint where
   elementBytes : Nat
   /-- The point's byte budget. -/
   streamBytes : Nat
+  /-- The grind bits `w` (`0`: not a ground point; v2_record.h:57). -/
+  grind : Nat := 0
+  /-- The nonce width in bytes of a ground point (v2_record.h:58). -/
+  nonceBytes : Nat := 0
   deriving Repr, DecidableEq
 
 /-- **A sent message**: its name, its field elements and the number of messages of this form
@@ -80,7 +89,9 @@ inductive RoundError where
   | ratio (num den : Nat)
   deriving Repr, DecidableEq
 
-/-- **A round charge**: its name, the rounds it counts and each round's error. -/
+/-- **A round charge**: its name, the rounds it counts, each round's error and its grind bits. A
+ground point's round (grind bits `w ≥ 1`; `0`: none; lib/gordiehowe/v2_record.h:73-82, printed by
+compiler/v2_export.h:701) has each round's error times `2 ^ -w`. -/
 structure RoundCharge where
   /-- The name. -/
   name : String
@@ -88,6 +99,8 @@ structure RoundCharge where
   count : Nat := 1
   /-- Each round's error. -/
   error : RoundError
+  /-- The grind bits `w` of a ground point's round (`0`: none; v2_record.h:82). -/
+  grind : Nat := 0
   deriving Repr, DecidableEq
 
 /-! ## The evaluation opening test -/
@@ -268,14 +281,13 @@ inductive TargetExact where
   deriving Repr, DecidableEq
 
 /-- **The per-round target of a domain**: the half-bit rung `2 ^ -(halfBits / 2)`, the largest
-numerators of a round over `|K|` and over `|K| − 1`, the policy, and the exact target. -/
+numerators of a round over `|K|` and over `|K| − 1`, the policy (the least skip width), and the
+exact target. -/
 structure RoundTarget where
   /-- The half-bit rung. -/
   halfBits : Nat
   /-- The largest numerator of a round over `|K|`. -/
   numerator : Nat
-  /-- The policy: a second lookup is allowed. -/
-  allowSecondLookup : Bool
   /-- The policy: the least skip width. -/
   minSkipWidth : Nat
   /-- The largest numerator of a round over `|K| − 1`. -/

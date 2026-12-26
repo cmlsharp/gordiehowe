@@ -62,6 +62,18 @@ def layoutFrob : RingSwitching.ClosedDomain K (TreeLayout.Coord np nw Full) Pub
 noncomputable abbrev frobSound : (T.layoutFrob N maskedReduction C hR hQ).cp.Sound :=
   N.sound np nw Full _ _ _ hQ
 
+/-- **The product-free domain's opening test's weighted errors are within its charges with
+grinding** (`OpeningNumbers.bounds_groundCharges`), as `numbersSound_groundBounds`. -/
+theorem frobSound_groundBounds
+    {w : (T.layoutFrob N maskedReduction C hR hQ).cp.commitProve.spec.ChallengeIdx → ℝ≥0}
+    (hw : ∀ j, w j ≤ 1)
+    (hlast : ∀ j, (j.1 : ℕ) + 1 = (T.layoutFrob N maskedReduction C hR hQ).cp.commitProve.n →
+      (T.layoutFrob N maskedReduction C hR hQ).cp.commitProve.spec.AfterProver j.1 →
+        w j ≤ (2 ^ N.columnBits)⁻¹) :
+    (N.groundCharges np).Bounds fun j =>
+      (T.frobSound N maskedReduction C hR hQ).error j * w j :=
+  OpeningNumbers.bounds_groundCharges hQ hw hlast
+
 /-- **The simulator of the product-free domain's opening test** on the tree layout at the numbers
 `N` (`OpeningNumbers.sim`).
 

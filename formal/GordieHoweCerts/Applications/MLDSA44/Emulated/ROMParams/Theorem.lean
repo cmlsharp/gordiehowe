@@ -75,7 +75,7 @@ noncomputable def source : Configuration.SourceFront certified MLDSA44.VarWitnes
   proj := proj
   eps := sampleEps
   sound := .of_rbr source_rbr_knowledge_soundness (program.roundError_final interp sampleEps)
-  eps_le := Configuration.SourceFront.eps_le_of_frac certified rfl sampleEps_le
+  eps_le := Configuration.SourceFront.eps_le_of_frac certified sampleEps_le
   oneNodes := Emulated.oneNodes
 
 instantiate_config GordieHowe.MLDSA44.Emulated.ROMParams

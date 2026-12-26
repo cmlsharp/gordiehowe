@@ -86,13 +86,13 @@ variable (T kS) (hb : T.MergeBounds kS)
 /-- **A query budget of the verifier with merges**: on every accepting run at the setting with
 merges, the verifier makes at most `kq` queries (paper `def:bcs-quantities`, `k_q`). -/
 def QueryBudget (kq : ℕ) : Prop :=
-  ∀ x h π, (T.setting kS hb).model.Accepts h x π ((T.setting kS hb).queries x) →
-    ((T.setting kS hb).model.queries x π h ((T.setting kS hb).queries x)).length ≤ kq
+  ∀ x h π, (T.model kS hb).Accepts h x π ((T.queries kS hb) x) →
+    ((T.model kS hb).queries x π h ((T.queries kS hb) x)).length ≤ kq
 
 /-- **The simulator's queries per proof query** (paper `def:bcs-quantities`(1), `q_S`): two per
 position, one per round of the composite and one per branch. -/
 abbrev simQueries : ℕ :=
-  2 * Fintype.card (T.setting kS hb).model.Pos + C.shape.term.size C.rounds + ∑ d, C.shape.nb d
+  2 * Fintype.card (T.model kS hb).Pos + (T.model kS hb).keyCount + ∑ d, C.shape.nb d
 
 /-- **Knowledge soundness and soundness at the setting with merges** (paper `thm:e2e`(2),
 `thm:bcs-main`(2)), at the verifier with merges with query budget `kq` (`hkq`), for the relation
@@ -109,23 +109,23 @@ abbrev simQueries : ℕ :=
 structure KnowledgeGuarantees [Inhabited W] [DecidableEq Stmt] (Sd : C.Sound) {W' : Type} (rel' : Set (Stmt × W'))
     (g : Stmt → W → W') {kq : ℕ} (hkq : T.QueryBudget kS hb kq) : Prop where
   /-- Knowledge soundness in the QROM: online extractability. -/
-  knowledge : ∀ {Zo : Type} {t : ℕ} (𝒢 : (T.setting kS hb).QROMAdversary (Claim Stmt (T.setting kS hb).model.NIProof × Zo) t),
+  knowledge : ∀ {Zo : Type} {t : ℕ} (𝒢 : (T.setting kS hb).QROMAdversary (Claim Stmt (T.model kS hb).NIProof × Zo) t),
     𝒢.OnlineExtracts (T.verifier kS hb kq) NARG.QROM.compressedSim rel'
-      (NARG.QROM.compressedExt ((T.setting kS hb).model.dbExtractBits (C.extractor.mapWit g))) 0
+      (NARG.QROM.compressedExt ((T.model kS hb).dbExtractBits (C.extractor.mapWit g))) 0
       (knowledgeError T.k (Configurations.fsExtraBytes + T.maxGrant) kq (t + kq) (digests (C := C))
         C.merges.nJ (maxError Sd.error))
   /-- Soundness in the QROM. -/
-  soundness : ∀ {t : ℕ} (𝒜 : (T.setting kS hb).QROMAdversary (Claim Stmt (T.setting kS hb).model.NIProof) t),
+  soundness : ∀ {t : ℕ} (𝒜 : (T.setting kS hb).QROMAdversary (Claim Stmt (T.model kS hb).NIProof) t),
     𝒜.acceptsFalse (T.verifier kS hb kq) rel' ≤
       knowledgeError T.k (Configurations.fsExtraBytes + T.maxGrant) kq (t + kq) (digests (C := C))
         C.merges.nJ (maxError Sd.error)
   /-- Knowledge soundness in the ROM: online extractability against the lazily sampled
   oracle. -/
-  knowledgeROM : ∀ {Zo : Type} {t : ℕ} (𝒢 : (T.setting kS hb).ROMAdversary (Claim Stmt (T.setting kS hb).model.NIProof × Zo) t),
-    𝒢.OnlineExtracts (T.verifierROM kS hb kq) NARG.ROM.OracleSampler.lazy.law rel' ((T.setting kS hb).model.dbExtract (C.extractor.mapWit g)) 0
+  knowledgeROM : ∀ {Zo : Type} {t : ℕ} (𝒢 : (T.setting kS hb).ROMAdversary (Claim Stmt (T.model kS hb).NIProof × Zo) t),
+    𝒢.OnlineExtracts (T.verifierROM kS hb kq) NARG.ROM.OracleSampler.lazy.law rel' ((T.model kS hb).dbExtract (C.extractor.mapWit g)) 0
       (knowledgeErrorROM T.k (t + kq) (digests (C := C)) C.merges.nJ (maxError Sd.error))
   /-- Soundness in the ROM. -/
-  soundnessROM : ∀ {t : ℕ} (𝒜 : (T.setting kS hb).ROMAdversary (Claim Stmt (T.setting kS hb).model.NIProof) t),
+  soundnessROM : ∀ {t : ℕ} (𝒜 : (T.setting kS hb).ROMAdversary (Claim Stmt (T.model kS hb).NIProof) t),
     𝒜.acceptsFalse (T.verifierROM kS hb kq) rel' ≤
       knowledgeErrorROM T.k (t + kq) (digests (C := C)) C.merges.nJ (maxError Sd.error)
 
@@ -138,34 +138,34 @@ form of `def:bcs-se`, in the QROM (`SPBCS.WeakOnlineSimulationExtractable`) and 
 (`SPBCS.WeakOnlineSimulationExtractableROM`, with the classical simulator program and oracle
 simulation error `0`), and simulation-sound extractability (Unruh 2017 Definition 14, p. 21, weak
 variant) for residual-state tests that make no oracle queries and for tests answered by the
-simulated oracle after extraction, with `simQueries` (`2 |Pos| + t.size n + Σ_d nb d`) simulator
+simulated oracle after extraction, with `simQueries` (`2 |Pos| + keyCount + Σ_d nb d`) simulator
 queries per proof query. They read the honest prover only through its simulator. -/
 structure SimGuarantees [Inhabited W] [DecidableEq Stmt] (Sd : C.Sound) {W' : Type} (rel' : Set (Stmt × W'))
     (g : Stmt → W → W') {kq : ℕ} (hkq : T.QueryBudget kS hb kq) {pB : ℕ} (hf : T.ProofFormat kS hb pB)
     {I' : Type} {relI : Set (Stmt × I')} {SD : C.SimData} (Hc : C.Honest SD I' relI) : Prop where
   /-- Part (5): weak online simulation extractability in the QROM, the joint form of
   `def:bcs-se`. -/
-  simOnlineExtractability : (T.setting kS hb).model.WeakOnlineSimulationExtractable pB
-    (T.setting kS hb).queries rel' (C.extractor.mapWit g) kq
+  simOnlineExtractability : (T.model kS hb).WeakOnlineSimulationExtractable pB
+    (T.queries kS hb) rel' (C.extractor.mapWit g) kq
     ((T.simulator kS hb hf SD).encode queryEncoding)
-    ((T.setting kS hb).model.simExtractionError kq (maxError Sd.error)
+    ((T.model kS hb).simExtractionError kq (maxError Sd.error)
       (T.simQueries kS hb))
   /-- Part (5): weak online simulation extractability in the ROM, the joint form of
   `def:bcs-se`. -/
   simOnlineExtractabilityROM : T.SimExtractableROM kS hb hf Hc rel' (C.extractor.mapWit g) kq
     (T.simQueries kS hb)
-    ((T.setting kS hb).model.simExtractionErrorROM kq (maxError Sd.error)
+    ((T.model kS hb).simExtractionErrorROM kq (maxError Sd.error)
       (T.simQueries kS hb))
   /-- Part (5) in Unruh's weak fresh form, for query-free tests. -/
   simExtractability : T.SimExtractable kS hb hf Hc rel' (C.extractor.mapWit g) kq
-    ((T.setting kS hb).model.simExtractionError kq (maxError Sd.error)
+    ((T.model kS hb).simExtractionError kq (maxError Sd.error)
       (T.simQueries kS hb))
   /-- Part (5) for tests that query the oracle, answered by the simulated oracle after
   extraction. -/
   simExtractabilitySimOracle : T.SimExtractableSimOracle kS hb hf Hc rel' (C.extractor.mapWit g) kq
-    fun tq tTest Q => (T.setting kS hb).model.simExtractionError kq (maxError Sd.error)
+    fun tq tTest Q => (T.model kS hb).simExtractionError kq (maxError Sd.error)
         (T.simQueries kS hb) (tq + tTest) Q +
-      (T.setting kS hb).model.swapError tTest
+      (T.model kS hb).swapError tTest
 
 
 open Classical in
@@ -176,10 +176,11 @@ completeness and HVZK error `errc`:
 
 1. completeness (`SPBCS.CompletenessGuarantees`) at every value `c` of the honest prover's
    coins (the honest prover at `c`, with the one-point coin space `Unit`), for a fixed statement and
-   at a drawn witness, at `errc + errov + errkey`; and completeness of the honest prover with
-   uniform coins, Merkle salts and salt (`prover`) against adversaries choosing
-   the statement after their queries (`NARG.ROM.Complete`, `NARG.QROM.Complete`), at
-   `errc + errov + errkey` plus `t/2^(8 kS)` (ROM) or `2t/2^(4 kS)` (QROM);
+   at a drawn witness, at `errc + errov + errkey + errsearch` (`SPBCS.Grinding.completenessError`,
+   the compiled proof at the setting's grinding `grinding`); and completeness of the compiled
+   grinding prover of the honest prover (`prover`), with uniform coins, Merkle salts and salt,
+   against adversaries choosing the statement after their queries (`NARG.ROM.Complete`, `NARG.QROM.Complete`), at the same error plus `t/2^(8 kS)` (ROM) or
+   `2t/2^(4 kS)` (QROM);
 2. knowledge soundness and soundness in the QROM and the ROM (`KnowledgeGuarantees`);
 3. everlasting zero knowledge in the QROM and the ROM, and the query-counted and
    sampler forms (`SPBCS.PrivacyGuarantees` at HVZK error `errc`, the compiled simulator of the
@@ -193,7 +194,7 @@ structure Guarantees [Inhabited W] [DecidableEq Stmt] (Sd : C.Sound) {W' : Type}
     {I' : Type} {relI : Set (Stmt × I')} {SD : C.SimData} (Hc : C.Honest SD I' relI) (errc : ℝ≥0) : Prop
     extends T.SimGuarantees kS hb Sd rel' g hkq hf Hc where
   /-- Part (1): completeness, at every value `c` of the honest prover's coins. -/
-  completeness : ∀ c : Hc.Coins, (T.setting kS hb).model.CompletenessGuarantees
+  completeness : ∀ c : Hc.Coins, SPBCS.CompletenessGuarantees (T.grinding kS hb)
     (T.setting kS hb).encoder (T.setting kS hb).queries
     (fun y (_ : Unit) => RealizedProgram.ProofSystem.IOP.honest Hc y c) relI errc
   /-- Part (1): completeness in the ROM against adversaries choosing the statement, at uniform
@@ -201,27 +202,30 @@ structure Guarantees [Inhabited W] [DecidableEq Stmt] (Sd : C.Sound) {W' : Type}
   completeROM : NARG.ROM.Complete (T.prover kS hb hf (RealizedProgram.ProofSystem.IOP.honest Hc))
       (PMF.uniformOfFintype _)
     (T.verifierROM kS hb kq) (fun x π => Claim.mk x π.val) relI fun t =>
-      (errc : ℝ≥0∞) + (T.setting kS hb).model.overrun +
-        (T.setting kS hb).model.keyCollisionBound + t / 2 ^ (8 * kS)
+      (errc : ℝ≥0∞) + (T.model kS hb).overrun +
+        (T.model kS hb).keyCollisionBound + (T.model kS hb).searchFailure +
+        t / 2 ^ (8 * kS)
   /-- Part (1): completeness in the QROM against adversaries choosing the statement, at uniform
   coins, Merkle salts and salt. -/
   completeQROM : NARG.QROM.Complete queryEncoding
     (T.prover kS hb hf (RealizedProgram.ProofSystem.IOP.honest Hc)) (PMF.uniformOfFintype _)
     (T.verifier kS hb kq) (fun x π => Claim.mk x π.val) relI fun t =>
-      (errc : ℝ≥0∞) + (T.setting kS hb).model.overrun +
-        (T.setting kS hb).model.keyCollisionBound + 2 * t / 2 ^ (4 * kS)
+      (errc : ℝ≥0∞) + (T.model kS hb).overrun +
+        (T.model kS hb).keyCollisionBound + (T.model kS hb).searchFailure +
+        2 * t / 2 ^ (4 * kS)
   /-- Part (2): knowledge soundness and soundness. -/
   knowledge : T.KnowledgeGuarantees kS hb Sd rel' g hkq
   /-- Part (3): everlasting zero knowledge. -/
-  zeroKnowledge : (T.setting kS hb).model.PrivacyGuarantees (T.setting kS hb).encoder
+  zeroKnowledge : SPBCS.PrivacyGuarantees (T.grinding kS hb) (T.setting kS hb).encoder
     (T.setting kS hb).queries (T.setting kS hb).viewEncoder hf (T.setting kS hb).layout
-    (RealizedProgram.ProofSystem.IOP.honest Hc) id (RealizedProgram.ProofSystem.IOP.simulator SD) (T.preimages kS hb) relI errc
+    (RealizedProgram.ProofSystem.IOP.honest Hc) id (RealizedProgram.ProofSystem.IOP.simulator SD) (T.preimages kS hb)
+    relI errc
   /-- Part (4): unconditional witness indistinguishability. -/
   witnessIndist : ∀ (eX : SPBCS.BitEncoding Stmt) (eW : SPBCS.BitEncoding I') (Q ℓ : ℕ),
-    WitnessIndistinguishableOfLength ((T.setting kS hb).model.proverProofLaw
+    WitnessIndistinguishableOfLength ((T.model kS hb).proverProofLaw
         (T.prover kS hb hf (RealizedProgram.ProofSystem.IOP.honest Hc)) (PMF.uniformOfFintype _))
       eX eW relI Q ℓ
-      (Q * (T.setting kS hb).model.wiError errc (SPBCS.choiceCount ℓ))
+      (Q * (T.grinding kS hb).wiError errc (SPBCS.choiceCount ℓ))
 
 open Classical in
 /-- **The guarantees of the end-to-end theorem at the setting with merges for an honest prover
@@ -248,7 +252,7 @@ structure CoinGuarantees [Inhabited W] [DecidableEq Stmt] (Sd : C.Sound) {W' : T
     [Nonempty Ω] (relJ : Set (Stmt × J)) (inp : J → Ω → I') (errc : ℝ≥0) : Prop
     extends T.SimGuarantees kS hb Sd rel' g hkq hf Hc where
   /-- Part (1): completeness, at every value `c` of the honest prover's coins, over the coins `ω`. -/
-  completeness : ∀ c : Hc.Coins, (T.setting kS hb).model.CompletenessGuarantees
+  completeness : ∀ c : Hc.Coins, SPBCS.CompletenessGuarantees (T.grinding kS hb)
     (T.setting kS hb).encoder (T.setting kS hb).queries
     (fun y (ω : Ω) => RealizedProgram.ProofSystem.IOP.honest Hc (inp y ω) c) relJ errc
   /-- Part (1): completeness in the ROM against adversaries choosing the statement, at uniform
@@ -256,28 +260,31 @@ structure CoinGuarantees [Inhabited W] [DecidableEq Stmt] (Sd : C.Sound) {W' : T
   completeROM : NARG.ROM.Complete
     (T.prover kS hb hf (RealizedProgram.ProofSystem.IOP.coinHonest Hc inp)) (PMF.uniformOfFintype _)
     (T.verifierROM kS hb kq) (fun x π => Claim.mk x π.val) relJ fun t =>
-      (errc : ℝ≥0∞) + (T.setting kS hb).model.overrun +
-        (T.setting kS hb).model.keyCollisionBound + t / 2 ^ (8 * kS)
+      (errc : ℝ≥0∞) + (T.model kS hb).overrun +
+        (T.model kS hb).keyCollisionBound + (T.model kS hb).searchFailure +
+        t / 2 ^ (8 * kS)
   /-- Part (1): completeness in the QROM against adversaries choosing the statement, at uniform
   coins `ω`, honest coins, Merkle salts and salt. -/
   completeQROM : NARG.QROM.Complete queryEncoding
     (T.prover kS hb hf (RealizedProgram.ProofSystem.IOP.coinHonest Hc inp)) (PMF.uniformOfFintype _)
     (T.verifier kS hb kq) (fun x π => Claim.mk x π.val) relJ fun t =>
-      (errc : ℝ≥0∞) + (T.setting kS hb).model.overrun +
-        (T.setting kS hb).model.keyCollisionBound + 2 * t / 2 ^ (4 * kS)
+      (errc : ℝ≥0∞) + (T.model kS hb).overrun +
+        (T.model kS hb).keyCollisionBound + (T.model kS hb).searchFailure +
+        2 * t / 2 ^ (4 * kS)
   /-- Part (2): knowledge soundness and soundness. -/
   knowledge : T.KnowledgeGuarantees kS hb Sd rel' g hkq
   /-- Part (3): everlasting zero knowledge. -/
-  zeroKnowledge : (T.setting kS hb).model.PrivacyGuarantees (T.setting kS hb).encoder
+  zeroKnowledge : SPBCS.PrivacyGuarantees (T.grinding kS hb) (T.setting kS hb).encoder
     (T.setting kS hb).queries (T.setting kS hb).viewEncoder hf (T.setting kS hb).layout
-    (RealizedProgram.ProofSystem.IOP.coinHonest Hc inp) id (RealizedProgram.ProofSystem.IOP.simulator SD) (T.preimages kS hb) relJ errc
+    (RealizedProgram.ProofSystem.IOP.coinHonest Hc inp) id (RealizedProgram.ProofSystem.IOP.simulator SD) (T.preimages kS hb)
+    relJ errc
   /-- Part (4): unconditional witness indistinguishability. -/
   witnessIndist : ∀ (eX : SPBCS.BitEncoding Stmt) (eW : SPBCS.BitEncoding J) (Q ℓ : ℕ),
-    WitnessIndistinguishableOfLength ((T.setting kS hb).model.proverProofLaw
+    WitnessIndistinguishableOfLength ((T.model kS hb).proverProofLaw
         (T.prover kS hb hf (RealizedProgram.ProofSystem.IOP.coinHonest Hc inp))
         (PMF.uniformOfFintype _))
       eX eW relJ Q ℓ
-      (Q * (T.setting kS hb).model.wiError errc (SPBCS.choiceCount ℓ))
+      (Q * (T.grinding kS hb).wiError errc (SPBCS.choiceCount ℓ))
 
 variable {T kS hb}
 
@@ -297,29 +304,32 @@ open Classical in
 /-- **Weak online simulation extractability at the setting with merges in the QROM, joint form**
 (`SPBCS.weak_online_simulation_extractability_qrom`, paper `def:bcs-se`, `thm:bcs-se`(1)) with the
 simulator of the setting (`simulator`) run through `queryEncoding` and the database extractor at the IOP's extractor
-mapped by `g`, at the verifier's query budget `kq` (`hkq`), with `q = 2 |Pos| + t.size n + Σ_d nb d`
+mapped by `g`, at the verifier's query budget `kq` (`hkq`), with `q = 2 |Pos| + keyCount + Σ_d nb d`
 simulator queries per proof query (`RealizedProgram.ProofSystem.IOP.card_site`). -/
 theorem simOnlineExtractability [Inhabited W] [DecidableEq Stmt] (Sd : C.Sound) {W' : Type}
     {rel' : Set (Stmt × W')} {g : Stmt → W → W'} (hg : ∀ x w, (x, w) ∈ rel → (x, g x w) ∈ rel')
     {kq : ℕ} (hkq : T.QueryBudget kS hb kq) {pB : ℕ} (hf : T.ProofFormat kS hb pB) {I' : Type}
     {relI : Set (Stmt × I')} {SD : C.SimData} (Hc : C.Honest SD I' relI) :
-    (T.setting kS hb).model.WeakOnlineSimulationExtractable pB
-      (T.setting kS hb).queries rel' (C.extractor.mapWit g) kq
+    (T.model kS hb).WeakOnlineSimulationExtractable pB
+      (T.queries kS hb) rel' (C.extractor.mapWit g) kq
       ((T.simulator kS hb hf SD).encode queryEncoding)
-      ((T.setting kS hb).model.simExtractionError kq (maxError Sd.error)
-        (2 * Fintype.card (T.setting kS hb).model.Pos + C.shape.term.size C.rounds +
+      ((T.model kS hb).simExtractionError kq (maxError Sd.error)
+        (2 * Fintype.card (T.model kS hb).Pos + (T.model kS hb).keyCount +
           ∑ d, C.shape.nb d)) := by
   have hk : 0 < (T.setting kS hb).k := hb.k_pos
-  have h := SPBCS.weak_online_simulation_extractability_qrom (M := (T.setting kS hb).model)
-    (B := pB) (T.setting kS hb).queries hkq (Sd.causal_rbr.mapWit hg)
-    ((T.setting kS hb).model.niJointSimulatorProg (T.setting kS hb).layout
-      (T.setting kS hb).viewEncoder.toViewRead pB id (RealizedProgram.ProofSystem.IOP.simulator SD)
+  have h := SPBCS.weak_online_simulation_extractability_qrom (M := (T.model kS hb))
+    (B := pB) (T.queries kS hb) hkq (Sd.causal_rbr.mapWit hg)
+    ((T.model kS hb).niGrindSimulatorProg (T.setting kS hb).layout
+      (T.viewEncoder kS hb).toViewRead pB (T.grindSearch kS hb) id
+      (RealizedProgram.ProofSystem.IOP.simulator SD)
       (T.preimages kS hb))
-    (SPBCS.simAssignsAtKeys_niJointSimulatorProg hk (T.setting kS hb).layout
-      (T.setting kS hb).viewEncoder pB id (RealizedProgram.ProofSystem.IOP.simulator SD)
-      (T.preimages kS hb))
-  rw [simulator, (T.setting kS hb).model.encode_niSimulator (T.setting kS hb).layout
-    (T.setting kS hb).encoder (T.setting kS hb).viewEncoder hf, ← C.card_site]
+    (SPBCS.simAssignsAtKeys_niGrindSimulatorProg hk (T.setting kS hb).layout
+      (T.viewEncoder kS hb) pB (T.grindSearch kS hb) id
+      (RealizedProgram.ProofSystem.IOP.simulator SD) (T.preimages kS hb))
+  rw [simulator, (T.model kS hb).encode_niGrindSimulatorBounded (T.setting kS hb).layout
+    (T.encoders kS hb) (T.viewEncoder kS hb)
+    (hf.withGrinding C.grind (T.grinding kS hb)) (T.grindSearch kS hb) id (RealizedProgram.ProofSystem.IOP.simulator SD)
+    (T.preimages kS hb), ← C.card_site]
   exact h
 
 open Classical in
@@ -331,26 +341,29 @@ theorem simOnlineExtractability_slot [Inhabited W] [DecidableEq Stmt] (Sd : C.So
     {rel' : Set (Stmt × W')} {g : Stmt → W → W'} (hg : ∀ x w, (x, w) ∈ rel → (x, g x w) ∈ rel')
     {kq : ℕ} (hkq : T.QueryBudget kS hb kq) {pB : ℕ} (hf : T.ProofFormat kS hb pB) {I' : Type}
     {relI : Set (Stmt × I')} {SD : C.SimData} (Hc : C.Honest SD I' relI) :
-    (T.setting kS hb).model.WeakOnlineSimulationExtractable pB
-      (T.setting kS hb).queries rel' (C.extractor.mapWit g) kq
+    (T.model kS hb).WeakOnlineSimulationExtractable pB
+      (T.queries kS hb) rel' (C.extractor.mapWit g) kq
       ((T.simulator kS hb hf SD).encode queryEncoding) fun tq Q =>
         knowledgeError T.k (Configurations.fsExtraBytes + T.maxGrant)
           (kq + Q * T.simQueries kS hb)
           (tq + Q * T.simQueries kS hb + (kq + Q * T.simQueries kS hb))
           C.m 0 (maxError Sd.error) := by
   have hk : 0 < (T.setting kS hb).k := hb.k_pos
-  have h := SPBCS.weak_online_simulation_extractability_qrom_slot (M := (T.setting kS hb).model)
-    (B := pB) (T.setting kS hb).queries hkq (Sd.causal_rbr.mapWit hg)
-    ((T.setting kS hb).model.niJointSimulatorProg (T.setting kS hb).layout
-      (T.setting kS hb).viewEncoder.toViewRead pB id (RealizedProgram.ProofSystem.IOP.simulator SD)
+  have h := SPBCS.weak_online_simulation_extractability_qrom_slot (M := (T.model kS hb))
+    (B := pB) (T.queries kS hb) hkq (Sd.causal_rbr.mapWit hg)
+    ((T.model kS hb).niGrindSimulatorProg (T.setting kS hb).layout
+      (T.viewEncoder kS hb).toViewRead pB (T.grindSearch kS hb) id
+      (RealizedProgram.ProofSystem.IOP.simulator SD)
       (T.preimages kS hb))
-    (SPBCS.simAssignsAtKeys_niJointSimulatorProg hk (T.setting kS hb).layout
-      (T.setting kS hb).viewEncoder pB id (RealizedProgram.ProofSystem.IOP.simulator SD)
-      (T.preimages kS hb))
+    (SPBCS.simAssignsAtKeys_niGrindSimulatorProg hk (T.setting kS hb).layout
+      (T.viewEncoder kS hb) pB (T.grindSearch kS hb) id
+      (RealizedProgram.ProofSystem.IOP.simulator SD) (T.preimages kS hb))
   rw [card_treeSig_eq T kS hb] at h
   unfold simQueries
-  rw [simulator, (T.setting kS hb).model.encode_niSimulator (T.setting kS hb).layout
-    (T.setting kS hb).encoder (T.setting kS hb).viewEncoder hf, ← C.card_site]
+  rw [simulator, (T.model kS hb).encode_niGrindSimulatorBounded (T.setting kS hb).layout
+    (T.encoders kS hb) (T.viewEncoder kS hb)
+    (hf.withGrinding C.grind (T.grinding kS hb)) (T.grindSearch kS hb) id (RealizedProgram.ProofSystem.IOP.simulator SD)
+    (T.preimages kS hb), ← C.card_site]
   exact h
 
 /-- **The simulation-extraction guarantees at the setting with merges** (`SimGuarantees`) for the
@@ -379,26 +392,25 @@ theorem guarantees [Inhabited W] [DecidableEq Stmt] (Sd : C.Sound) {W' : Type} {
     {relI : Set (Stmt × I')} {SD : C.SimData} (Hc : C.Honest SD I' relI) {errc : ℝ≥0}
     (hE : Hc.app.ErrorBound fun _ => errc) :
     T.Guarantees kS hb Sd rel' g hkq hf Hc errc :=
-  have hzk := (T.setting kS hb).model.privacyGuarantees (T.setting kS hb).viewEncoder hf
+  have hzk := SPBCS.privacyGuarantees (T.grinding kS hb) (T.setting kS hb).viewEncoder hf
     (T.setting kS hb).layout id (RealizedProgram.ProofSystem.IOP.simulator SD) (T.preimages kS hb)
     (RealizedProgram.ProofSystem.IOP.hvzk_of_errorBound Hc hE)
-  { completeness := fun c => (T.setting kS hb).model.completenessGuarantees fun x y hy =>
-      (ROM.probUniform_unit_prod _).trans_le (RealizedProgram.ProofSystem.IOP.completeness_of_errorBound Hc hE c x y hy)
+  { completeness := fun c => SPBCS.completenessGuarantees (T.grinding kS hb)
+      fun x y hy => (ROM.probUniform_unit_prod _).trans_le
+        (RealizedProgram.ProofSystem.IOP.completeness_of_errorBound Hc hE c x y hy)
     completeROM := by
-      have h := (T.setting kS hb).model.complete_rom _ (T.setting kS hb).encoder
-        (T.setting kS hb).queries relI (T.setting kS hb).layout
-        (T.setting kS hb).viewEncoder hf
+      have h := complete_rom (T.grinding kS hb) (T.setting kS hb).layout
+        (T.setting kS hb).viewEncoder hf (prv := RealizedProgram.ProofSystem.IOP.honest Hc) (rel := relI)
         (fun x y hy => ROM.probUniform_prod_le fun c =>
           RealizedProgram.ProofSystem.IOP.completeness_of_errorBound Hc hE c x y hy) kq
-      simp only [SPBCS.completenessError] at h
+      simp only [Grinding.completenessError, SPBCS.completenessError] at h
       exact h
     completeQROM := by
-      have h := (T.setting kS hb).model.complete_qrom _ (T.setting kS hb).encoder
-        (T.setting kS hb).queries relI (T.setting kS hb).layout
-        (T.setting kS hb).viewEncoder hf
+      have h := complete_qrom (T.grinding kS hb) (T.setting kS hb).layout
+        (T.setting kS hb).viewEncoder hf (prv := RealizedProgram.ProofSystem.IOP.honest Hc) (rel := relI)
         (fun x y hy => ROM.probUniform_prod_le fun c =>
           RealizedProgram.ProofSystem.IOP.completeness_of_errorBound Hc hE c x y hy) kq
-      simp only [SPBCS.completenessError] at h
+      simp only [Grinding.completenessError, SPBCS.completenessError] at h
       exact h
     knowledge := knowledgeGuarantees Sd hg hkq
     zeroKnowledge := hzk
@@ -419,24 +431,22 @@ theorem coinGuarantees [Inhabited W] [DecidableEq Stmt] (Sd : C.Sound) {W' : Typ
     [DecidableEq Ω] [Nonempty Ω] {relJ : Set (Stmt × J)} {inp : J → Ω → I'}
     {errc : ℝ≥0} (hE : Hc.app.CoinErrorBound relJ inp fun _ => errc) :
     T.CoinGuarantees kS hb Sd rel' g hkq hf Hc relJ inp errc :=
-  have hzk := (T.setting kS hb).model.privacyGuarantees (T.setting kS hb).viewEncoder hf
+  have hzk := SPBCS.privacyGuarantees (T.grinding kS hb) (T.setting kS hb).viewEncoder hf
     (T.setting kS hb).layout id (RealizedProgram.ProofSystem.IOP.simulator SD) (T.preimages kS hb)
     (RealizedProgram.ProofSystem.IOP.hvzk_coins Hc hE)
-  { completeness := fun c => (T.setting kS hb).model.completenessGuarantees
+  { completeness := fun c => SPBCS.completenessGuarantees (T.grinding kS hb)
       (RealizedProgram.ProofSystem.IOP.completeness_coins Hc hE c)
     completeROM := by
-      have h := (T.setting kS hb).model.complete_rom _ (T.setting kS hb).encoder
-        (T.setting kS hb).queries relJ (T.setting kS hb).layout
-        (T.setting kS hb).viewEncoder hf
+      have h := complete_rom (T.grinding kS hb) (T.setting kS hb).layout
+        (T.setting kS hb).viewEncoder hf (prv := RealizedProgram.ProofSystem.IOP.coinHonest Hc inp) (rel := relJ)
         (fun x y hy => RealizedProgram.ProofSystem.IOP.completeness_coinHonest Hc hE x y hy) kq
-      simp only [SPBCS.completenessError] at h
+      simp only [Grinding.completenessError, SPBCS.completenessError] at h
       exact h
     completeQROM := by
-      have h := (T.setting kS hb).model.complete_qrom _ (T.setting kS hb).encoder
-        (T.setting kS hb).queries relJ (T.setting kS hb).layout
-        (T.setting kS hb).viewEncoder hf
+      have h := complete_qrom (T.grinding kS hb) (T.setting kS hb).layout
+        (T.setting kS hb).viewEncoder hf (prv := RealizedProgram.ProofSystem.IOP.coinHonest Hc inp) (rel := relJ)
         (fun x y hy => RealizedProgram.ProofSystem.IOP.completeness_coinHonest Hc hE x y hy) kq
-      simp only [SPBCS.completenessError] at h
+      simp only [Grinding.completenessError, SPBCS.completenessError] at h
       exact h
     knowledge := knowledgeGuarantees Sd hg hkq
     zeroKnowledge := hzk

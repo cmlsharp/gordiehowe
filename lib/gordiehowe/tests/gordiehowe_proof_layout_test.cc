@@ -97,7 +97,7 @@ void check_layout(const M &m) {
   const std::vector<Part> parts = parts_of(p.pb);
   const auto at = layout.locate(p.proof);
   ASSERT_TRUE(at.has_value());
-  EXPECT_EQ(at->late, p.pb.seed);
+  EXPECT_EQ(at->late, p.pb.seed + p.pb.grind_total());
   EXPECT_EQ(at->seal, p.proof.size() - p.pb.seal);
   ASSERT_EQ(at->domains.size(), p.pb.domains.size());
   for (size_t d = 0; d < at->domains.size(); ++d) {

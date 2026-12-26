@@ -19,8 +19,7 @@ selector from a named object, and emits the facts the frontends read at the fiel
 
 Both arms share their statement, member table, random-point relation, domain `A` readings and
 crossing (`MldsaRingNames`, bundled by component); the native ring's objects are exactly these
-(`MldsaRingNNames`; a native ring that draws SampleInBall twice adds the challenges of both draws,
-`MldsaRingNSecondDrawNames`), the carrier adds the integer quotient of its relation and the ranges it checks
+(`MldsaRingNNames`), the carrier adds the integer quotient of its relation and the ranges it checks
 (`MldsaRingCNames`). Objects the ring holds from the single-signature programs are read through
 those programs' schemas (`MldsaNNames`, `Emulated.MldsaENames`) at the embeddings' renamings; the
 fields here are the ring program's own positions. Shared expressions, index maps and constants
@@ -188,22 +187,6 @@ class MldsaRingNames (program : RealizedProgram) extends MldsaRingTableNames, Ml
 /-- **The naming schema of a native ML-DSA-44 ring program**: the common objects, which are all
 the native ring frontend reads. -/
 class MldsaRingNNames (program : RealizedProgram) extends MldsaRingNames program
-
-/-- **The naming schema of a native ML-DSA-44 ring program that draws SampleInBall's challenges
-twice** (the V2 profile): the native ring's objects, and the ring program's own challenges of
-SampleInBall's two draws (the ring's images of the native program's first draws and of their
-redraws); a ring program with one draw has none of them. -/
-class MldsaRingNSecondDrawNames (program : RealizedProgram) extends MldsaRingNNames program where
-  /-- `h2c.sample.select.delta`, the ring's image of the native first draw of the selection's
-  challenge. -/
-  sampleSelectDelta : ChalId
-  /-- `h2c.sample.mem.delta`, the ring's image of the native first draw of the memory check's
-  challenge. -/
-  sampleMemDelta : ChalId
-  /-- `h2c.sample.select#2.delta`, the redraw of `sampleSelectDelta`. -/
-  sampleSelectDeltaCopy : ChalId
-  /-- `h2c.sample.mem#2.delta`, the redraw of `sampleMemDelta`. -/
-  sampleMemDeltaCopy : ChalId
 
 /-- **The naming schema of an ML-DSA-44 ring carrier**: the common objects, the integer quotient
 of the signature relation and the ranges the carrier checks. -/

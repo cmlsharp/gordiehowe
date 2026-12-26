@@ -60,31 +60,29 @@ abbrev ringArgument (C : R.ProofSystem) {Inp : Type}
 /-- **The oracle inputs of the configuration's sealed argument**: `queryBits` of the sealed
 setting's digest, Merkle-salt and Fiat–Shamir-salt lengths and input bound. -/
 abbrev ringQueryBits (C : R.ProofSystem) : ℕ :=
-  queryBits (Sealed.setting R F C).k (Sealed.setting R F C).kN (Sealed.setting R F C).kS
-    (Sealed.setting R F C).L
+  queryBits (Sealed.baseSetting R F C).k (Sealed.baseSetting R F C).kN (Sealed.baseSetting R F C).kS
+    (Sealed.baseSetting R F C).L
 
 /-- **The digest length of the configuration's sealed argument.** -/
 abbrev ringDigestLen (C : R.ProofSystem) : ℕ :=
-  (Sealed.setting R F C).k
+  (Sealed.baseSetting R F C).k
 
 /-- **The extra answer bytes of the configuration's sealed argument.** -/
 abbrev ringAnswerExtra (C : R.ProofSystem) : ℕ :=
-  (Sealed.setting R F C).e
+  (Sealed.baseSetting R F C).e
 
 /-- **The completeness error of the configuration's sealed argument** at the strategy `H` against
-programs of `t` queries: the strategy's error, the setting's overrun, the key collisions of
-`rounds + 1` rounds and `t / 2^(8 kS)`. -/
+programs of `t` queries (`SPBCS.ringCompletenessError` of the sealed setting at the strategy's error
+`err H`): `err H + overrun + keyCollisionBound + searchFailure + t / 2^(8 kS)`. -/
 noncomputable abbrev ringCompletenessError (C : R.ProofSystem) {Inp : Type}
-    {relH : Set (Valuation R F × Inp)} (H : HonestStrategy R F relH) (t : ℕ) : ℝ≥0∞ :=
-  (R.err H : ℝ≥0∞) + (setting R F C).model.overrun +
-    SPBCS.keyCollision ((∑ q : (R.iop C).shape.term.Leaf, (R.iop C).rounds q.label) + 1)
-      (R.T C).k + t / 2 ^ (8 * R.kS)
+    {relH : Set (Valuation R F × Inp)} (H : HonestStrategy R F relH) : ℕ → ℝ≥0∞ :=
+  (Sealed.setting R F C).model.ringCompletenessError (R.err H)
 
 /-- **The database bound of the configuration's sealed argument** at `b` queries (the slot form):
 `6 b² (maxError + (max 2 m + 1) b / 2^(8 k))` at the largest sealed round error. -/
 noncomputable abbrev ringDbBound (C : R.ProofSystem) (b : ℕ) : ℝ≥0∞ :=
   6 * (b : ℝ≥0∞) ^ 2 * (maxError (R.sound C).sealedError +
-    (((max 2 (R.iop C).m + 0 + 1) * b : ℕ) : ℝ≥0∞) / 2 ^ (8 * (Sealed.setting R F C).k))
+    (((max 2 (R.iop C).m + 0 + 1) * b : ℕ) : ℝ≥0∞) / 2 ^ (8 * (Sealed.baseSetting R F C).k))
 
 /-- **The decision of the sealed argument's acceptance** (`SPBCS.decAcceptedQSealed` at the seal
 leaf, which has a round, and the query budget `Sealed.queryBudget`). -/
@@ -100,7 +98,7 @@ namespace RingArgument
 facts** (`ProofSystemTranscript.sealedRingArgumentFacts` at the query budget
 `Sealed.queryBudget`, the honest prover's completeness error `SealedFacts.errorBound` and the
 soundness data `sound C`): completeness for the honest inputs of `H` at `ringCompletenessError`
-(`err H + overrun + keyCollision (rounds + 1) k + T / 2^(8 kS)`), zero knowledge with
+(`err H + overrun + keyCollisionBound + searchFailure + T / 2^(8 kS)`), zero knowledge with
 `Sealed.simulatorQROM` at `zkError (err H)`, simulation-sound extractability at the simulator
 aborting on `isNil` with `p₀` and the knowledge bound for `rel` at the extractor
 `Sealed.extractor` at the slot constant (`Sealed.simExtractionErrorQROM`, `ringDbBound`), and witness

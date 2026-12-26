@@ -249,13 +249,4 @@ class MldsaENamesV1 (program : RealizedProgram) extends MldsaENames program wher
   /-- `mac`. -/
   mac : PredId
 
-/-- **The names of SampleInBall's second draw**: the redraws of an emulated program that draws
-SampleInBall's two challenges twice (the V2 profile); the frontend reads the copies through the
-native program. -/
-class MldsaESecondDrawNames (program : RealizedProgram) extends MldsaENames program where
-  /-- `h2c.sample.select#2.delta`, the redraw of `sampleSelectDelta`. -/
-  sampleSelectDeltaCopy : ChalId
-  /-- `h2c.sample.mem#2.delta`, the redraw of `sampleMemDelta`. -/
-  sampleMemDeltaCopy : ChalId
-
 end GordieHowe.MLDSA44.Emulated

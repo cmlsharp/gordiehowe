@@ -55,18 +55,19 @@ def FieldReady.npAt : Bool → ℕ
   | true => npOf R.Pk R.rsFree
 
 /-- **The charges of domain `d`'s opening test** at whether it has the Frobenius response: the
-commit rounds' and the proof phase's charges of the tree domain's opening test
-(`FieldReady.openingSound`) or the product-free domain's (`FieldReady.openingSoundFree`). -/
+commit rounds' charges of the tree domain's opening test (`FieldReady.openingSound`) or the
+product-free domain's (`FieldReady.openingSoundFree`), and the proof phase's charges with grinding
+at the arm's prefix cells (`OpeningNumbers.groundCharges`, `npAt`). -/
 noncomputable def FieldReady.openingChargesOf :
     (b : Bool) → frobB R.forms.commitment R.Pk.p R.forms.chain = b → List (PartCharges ℝ≥0)
-  | false, hb => [(R.openingSound src hb).commitCharges, (R.openingSound src hb).charges]
+  | false, hb => [(R.openingSound src hb).commitCharges, R.numbers.groundCharges (R.npAt false)]
   | true, hb => [(R.openingSoundFree src (R.frobOk hb)).commitCharges,
-      (R.openingSoundFree src (R.frobOk hb)).charges]
+      R.numbers.groundCharges (R.npAt true)]
 
 /-- **The charges of domain `d`'s opening test are its certificate's fractions' values**
 (`OpeningFig.commitFrac`, `OpeningFig.proofFracs` at the arm's prefix cells `npAt`; Ligero's at
 the mask test), on a field of `q` elements, at both arms (`FieldReady.commitCharges_numbers`,
-`FieldReady.charges_numbers`). -/
+`FieldReady.groundCharges_numbers`). -/
 theorem FieldReady.openingChargesOf_eq {q : ℕ} (hq : Fintype.card (I (ir.domainField d)).K = q)
     (hs : R.cert.fig.split = true) :
     ∀ (b : Bool) (hb : frobB R.forms.commitment R.Pk.p R.forms.chain = b),
@@ -74,11 +75,37 @@ theorem FieldReady.openingChargesOf_eq {q : ℕ} (hq : Fintype.card (I (ir.domai
         [.diag [(R.cert.fig.commitFrac q).val], (R.cert.fig.proofFracs q (R.npAt b)).map Frac.val]
   | false, hb => by
     rw [FieldReady.openingChargesOf]
-    exact congrArg₂ (fun x y => [x, y]) (R.commitCharges_numbers _ hq) (R.charges_numbers _ hq hs)
+    exact congrArg₂ (fun x y => [x, y]) (R.commitCharges_numbers _ hq)
+      (R.groundCharges_numbers hq hs _)
   | true, hb => by
     rw [FieldReady.openingChargesOf, FieldReady.openingSoundFree, TreeSpec.frobSound,
-      R.commitCharges_numbers _ hq, R.charges_numbers _ hq hs]
+      R.commitCharges_numbers _ hq, R.groundCharges_numbers hq hs]
+
+/-- **The column query's grind bits are the certificate's ground column point's**
+(`OpeningCert.columnGrind`). -/
+theorem FieldReady.columnBits_of_some {n : EvalNums} (h : R.cert.columnGrind = some n) :
+    R.numbers.columnBits = n.w := by
+  rcases hc : R.cert with l | n'
+  · rw [hc] at h
+    cases h
+  · rw [hc] at h
+    simp only [OpeningCert.columnGrind] at h
+    split_ifs at h
+    cases h
+    rw [R.numbers_eval hc]
     rfl
+
+/-- **Without a ground column point the column query has no grind bits.** -/
+theorem FieldReady.columnBits_of_none (h : R.cert.columnGrind = none) : R.numbers.columnBits = 0 := by
+  rcases hc : R.cert with l | n
+  · rw [R.numbers_ligero hc]
+    rfl
+  · rw [hc] at h
+    simp only [OpeningCert.columnGrind] at h
+    split_ifs at h with hw
+    rw [R.numbers_eval hc]
+    show n.w = 0
+    omega
 
 /-! ### The covered batches' phase errors as numerators over the field's size -/
 

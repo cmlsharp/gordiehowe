@@ -64,18 +64,6 @@ theorem hPredCorr : ∀ k, (Generated.MLDSA44.Ring.Native.V2QParams.NativeSource
   intro k hlo hhi
   exact holds.equals_at rfl rfl rfl (hl k (RealizedProgram.IdRange.mem_toList.2 ⟨hlo, hhi⟩))
 
-/-- **Native predicate `k` of SampleInBall's second draw is ring predicate `heldPred k`**,
-renamed, a source predicate (the native source program draws once: none). -/
-theorem copyCorr : ∀ k ∈ Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.Names.names.secondDrawPreds.map RealizedProgram.Id.val,
-    nat.equalCorrB program σ embedData.V embedData.R (nat.predicate k).body
-      (program.predicate (heldPred k)).body = true ∧
-      heldPred k < program.predicates.length ∧
-      program.inSource (program.predicate (heldPred k)) = true := by
-  have hl : ∀ k ∈ Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.Names.names.secondDrawPreds.map RealizedProgram.Id.val,
-      (k, heldPred k) ∈ embedData.equals := by
-    decide +kernel
-  exact fun k hk => holds.equals_at rfl rfl rfl (hl k hk)
-
 /-- **Native predicate `k` of domain `A`'s gadget source predicates is ring predicate
 `heldPred k`**, renamed. -/
 theorem aPredCorr : ∀ k ∈ Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.Names.names.aGadgetSourcePreds,
@@ -130,7 +118,6 @@ instance : MldsaRingEmbed program where
   pred := heldPred
   embedding := embedding
   hPredCorr := hPredCorr
-  copyCorr := copyCorr
   aPredCorr := aPredCorr
   aSourceCorr := aSourceCorr
   chalPhase := chalPhase

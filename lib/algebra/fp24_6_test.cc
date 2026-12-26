@@ -11,7 +11,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-// Modified 2026 by Chad Sharp and Paul Grubbs: test modulus changed from 16777213 to 8380417, and products against a schoolbook reference at reduction boundaries
+// Modified 2026 by Chad Sharp and Paul Grubbs: test modulus changed from 16777213 to 8380417, products against a schoolbook reference at reduction boundaries, and batched products and lazy sums (mul_batch, mac_batch) against it
 
 #include "algebra/fp24_6.h"
 
@@ -19,8 +19,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <random>
+#include <vector>
 
 #include "algebra/fp24.h"
+#include "algebra/mul_batch.h"
 #include "algebra/nat.h"
 #include "benchmark/benchmark.h"
 #include "gtest/gtest.h"
@@ -275,6 +277,105 @@ TEST(Fp24_6, MacMatchesMulAdd) {
       if (i % 5 == 4) x = ext.addf(x, small);
     }
     EXPECT_EQ(ext.reduce(acc), want) << n;
+  }
+}
+
+// Coefficient vectors for the batch tests: random ones, ones at the top of
+// the range (m - 1 and m - 2), zero, and the reduction-boundary pairs of
+// MulAtReductionBoundaries (folded coefficients D mod m, D in {0, 1, m - 1}).
+std::vector<std::array<uint64_t, 6>> batch_operands(size_t n, uint64_t seed,
+                                                    bool left) {
+  std::mt19937_64 g(seed);
+  std::vector<std::array<uint64_t, 6>> v(n);
+  for (size_t t = 0; t < n; ++t) {
+    auto& y = v[t];
+    switch (t % 5) {
+      case 0:
+        for (auto& c : y) c = kP - 1 - g() % 2;
+        break;
+      case 1:
+        y = {};
+        break;
+      case 2: {
+        if (left) {
+          y.fill(t % 3 == 0 ? kP - 1 : kP / 2);
+          break;
+        }
+        const size_t k = (t / 5) % 6;
+        const uint64_t d = (t / 30) % 3 == 0 ? 0 : (t / 30) % 3 == 1 ? 1 : kP - 1;
+        for (size_t j = 0; j < 6; ++j) y[j] = g() % kP;
+        uint64_t s = 0;
+        for (size_t j = 0; j < 6; ++j)
+          if (j != k) s = (s + (j < k ? 1 : kBeta) * y[j]) % kP;
+        y[k] = (d + kP - s) % kP;
+        break;
+      }
+      default:
+        for (auto& c : y) c = g() % kP;
+    }
+  }
+  return v;
+}
+
+// mul_batch(a, y, n) and mul_batch(a, y0, n) leave a[i] = a[i] y[i] (or
+// a[i] y0) for i < n, the schoolbook products, and a[n] unchanged; also
+// with a and y the same array. Lengths around whole batches of eight.
+TEST(Fp24_6, MulBatchMatchesSchoolbook) {
+  for (size_t n : {0, 1, 7, 8, 9, 15, 16, 17, 64, 333}) {
+    const auto a = batch_operands(n + 1, 31 + n, true);
+    const auto y = batch_operands(n + 1, 37 + n, false);
+    std::vector<Elt> x(n + 1), z(n + 1), s(n + 1), c(n + 1);
+    for (size_t i = 0; i <= n; ++i) {
+      x[i] = s[i] = c[i] = ext.of_scalar_field(a[i]);
+      z[i] = ext.of_scalar_field(y[i]);
+    }
+    mul_batch(ext, x.data(), z.data(), n);
+    mul_batch(ext, s.data(), s.data(), n);
+    scale_batch(ext, c.data(), z[n], n);
+    for (size_t i = 0; i < n; ++i) {
+      ASSERT_EQ(x[i], ext.of_scalar_field(schoolbook(a[i], y[i]))) << n << " " << i;
+      ASSERT_EQ(s[i], ext.of_scalar_field(schoolbook(a[i], a[i]))) << n << " " << i;
+      ASSERT_EQ(c[i], ext.of_scalar_field(schoolbook(a[i], y[n]))) << n << " " << i;
+    }
+    EXPECT_EQ(x[n], ext.of_scalar_field(a[n])) << n;
+    EXPECT_EQ(s[n], ext.of_scalar_field(a[n])) << n;
+    EXPECT_EQ(c[n], ext.of_scalar_field(a[n])) << n;
+  }
+}
+
+// mac_batch adds the sum of the schoolbook products (summed mod m in
+// 128-bit arithmetic) to a lazy sum, from empty and from one that already
+// holds nearly kLazy products, at the largest coefficients and past several
+// of its reductions.
+TEST(Fp24_6, MacBatchMatchesSchoolbookSum) {
+  const size_t lazy = Fp24_6::kLazy;
+  for (size_t n : {size_t(0), size_t(5), size_t(8), size_t(13), lazy - 1, lazy,
+                   lazy + 9, 3 * lazy + 13}) {
+    for (size_t pre : {size_t(0), lazy - 3}) {
+      const auto a = batch_operands(n, 41 + n, true);
+      const auto y = batch_operands(n, 43 + n, false);
+      std::vector<Elt> x(n), z(n);
+      std::array<unsigned __int128, 6> want{};
+      for (size_t i = 0; i < n; ++i) {
+        x[i] = ext.of_scalar_field(a[i]);
+        z[i] = ext.of_scalar_field(y[i]);
+        const auto p = schoolbook(a[i], y[i]);
+        for (size_t k = 0; k < 6; ++k) want[k] += p[k];
+      }
+      // PRE products of (m - 1, ..., m - 1) squared first.
+      const std::array<uint64_t, 6> top{kP - 1, kP - 1, kP - 1,
+                                        kP - 1, kP - 1, kP - 1};
+      const auto tt = schoolbook(top, top);
+      Fp24_6::Accum acc{};
+      for (size_t i = 0; i < pre; ++i) {
+        ext.mac(acc, ext.of_scalar_field(top), ext.of_scalar_field(top));
+        for (size_t k = 0; k < 6; ++k) want[k] += tt[k];
+      }
+      mac_batch(ext, acc, x.data(), z.data(), n);
+      std::array<uint64_t, 6> w;
+      for (size_t k = 0; k < 6; ++k) w[k] = uint64_t(want[k] % kP);
+      EXPECT_EQ(ext.reduce(acc), ext.of_scalar_field(w)) << n << " " << pre;
+    }
   }
 }
 

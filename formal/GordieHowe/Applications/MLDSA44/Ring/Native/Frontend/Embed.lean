@@ -46,8 +46,7 @@ namespace GordieHowe.MLDSA44.Ring.Native
 /-- **A ring program holds the native program's domain `H` core and domain `A` gadgets**: the
 embedding under its renaming `σ` of the part's values `V` and shared expressions `R`
 (`RealizedProgram.Embedding`), each read from the program's checked embedding data; native
-predicate `k` of domain `H`'s core is ring predicate `pred k`, renamed and a source predicate, and
-so is each predicate of SampleInBall's second draw (none at the V1 profiles); native predicate `k`
+predicate `k` of domain `H`'s core is ring predicate `pred k`, renamed and a source predicate; native predicate `k`
 of domain `A`'s gadget source predicates (`MldsaNNames.aGadgetSourcePreds`) is ring predicate
 `pred k`, renamed (`RealizedProgram.bodyCorrB`) and a source predicate; the renamed challenges
 have the native ones' phases, in order. Each ring program instantiates it from
@@ -79,12 +78,6 @@ class MldsaRingEmbed (program : RealizedProgram) where
   embedding : nat.Embedding program σ V R
   /-- Native predicate `k` of domain `H`'s core is ring predicate `pred k`. -/
   hPredCorr : ∀ k, (natNames.corePreds.lo : ℕ) ≤ k → k ≤ natNames.corePreds.hi →
-    nat.equalCorrB program σ V R (nat.predicate k).body
-      (program.predicate (pred k)).body = true ∧
-      pred k < program.predicates.length ∧ program.inSource (program.predicate (pred k)) = true
-  /-- Native predicate `k` of SampleInBall's second draw (`MldsaNNames.secondDrawPreds`; none at
-  the V1 profiles) is ring predicate `pred k`, renamed and a source predicate. -/
-  copyCorr : ∀ k ∈ natNames.secondDrawPreds.map RealizedProgram.Id.val,
     nat.equalCorrB program σ V R (nat.predicate k).body
       (program.predicate (pred k)).body = true ∧
       pred k < program.predicates.length ∧ program.inSource (program.predicate (pred k)) = true

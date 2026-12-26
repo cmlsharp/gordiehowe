@@ -31,6 +31,7 @@
 #include "ec/p256.h"
 #include "gf2k/gf2_128.h"
 #include "gf2k/gf2_256.h"
+#include "gordiehowe/compiler/ligero_choice.h"
 #include "gordiehowe/compiler/placement_rates.h"
 #include "util/crypto.h"
 #include "util/panic.h"
@@ -111,15 +112,11 @@ inline constexpr Targets kPostQuantumTargets{472, false, 236};
 
 // One domain's per-round target and strengthening policy where its
 // application names them:
-//   target_half          the target in half bits (0: the set's)
-//   allow_second_lookup  the compiler may draw a range lookup's challenge a
-//                        second time in this domain, where the set's policy
-//                        does not allow it already
-//   min_skip_width       the narrowest skip width a batch of this domain may
-//                        take (0: the set's)
+//   target_half     the target in half bits (0: the set's)
+//   min_skip_width  the narrowest skip width a batch of this domain may take
+//                   (0: the set's)
 struct DomainRounds {
   uint16_t target_half = 0;
-  bool allow_second_lookup = false;
   unsigned min_skip_width = 0;
 };
 // An application's: its hash domain's (the binary field) and its odd
@@ -163,17 +160,16 @@ struct ApplicationRounds {
 //                      test it replaces by the environment variable
 //                      GH_EVALUATION_TEST
 //                      (gordiehowe/compiler/compile_options.h)
-//   allow_second_lookup, min_skip_width
-//                      the strengthening policy of the set's domains
-//                      (gordiehowe/domain.h's DomainProfile): whether the
-//                      compiler may draw a range lookup's challenge a
-//                      second time (a second fraction tree), and the
+//   min_skip_width     the strengthening policy of the set's domains
+//                      (gordiehowe/domain.h's DomainProfile): the
 //                      narrowest skip width a batch may take (16: none
 //                      narrows, and no zerocheck point is drawn by
 //                      coordinates), to bring a domain's rounds to its
-//                      target. A target the policy does not reach fails
-//                      the compile. The published sets allow everything
-//                      (their targets ask for none of it)
+//                      target; a phase's challenges are brought to it by
+//                      the phase's grind (gordiehowe/compiler/
+//                      round_target.h). A target the policy does not reach
+//                      fails the compile. The published sets allow
+//                      everything (their targets ask for none of it)
 //   mdoc_target_half   the per-round target, in half bits, of the ECDSA mDL
 //                      presentation's domains where it is not the set's
 //                      (Targets::ligero_half; 0: the set's). An explicit
@@ -201,6 +197,14 @@ struct ApplicationRounds {
 //                      signature takes mldsa_native (its ECDSA domain the
 //                      hash domain's target) and the post-quantum mdoc its
 //                      arm's (mldsa_native, lattice_emulated)
+//   column_grind_bits  under the evaluation test, the column round's grind
+//                      w (ligero/ligero_param.h's LigeroMode::grind_bits;
+//                      0: none): the prover searches a nonce whose point's
+//                      stream begins with w zero bits, and the column
+//                      round's bound is divided by 2^w
+//   column_grind_gain  what the tableau search spends that grind on
+//                      (gordiehowe/compiler/ligero_choice.h's GrindGain):
+//                      a smaller proof or a faster prover
 //   selector_free      the batches' zerochecks keep the selector-free
 //                      claim in their multilinear rounds
 //                      (gordiehowe/compiler/field_skip.h): the verifier's
@@ -218,11 +222,13 @@ struct ProofFormat {
   bool product_free;
   bool mac_modular_tail;
   bool evaluation_test = false;
-  bool allow_second_lookup = true;
   unsigned min_skip_width = 1;
   uint16_t mdoc_target_half = 0;
   uint16_t falcon_native_field_target_half = 0;
   bool selector_free = false;
+  unsigned column_grind_bits = 0;
+  gordiehowe::compiler::GrindGain column_grind_gain =
+      gordiehowe::compiler::GrindGain::kSmallerProof;
   // Per application, as the targets are: whether its equalities between
   // the hash domain and the odd domain lower to the link in the exponent
   // (gordiehowe/link.h, gordiehowe/compiler/mac.h's link;
@@ -258,6 +264,14 @@ struct ProofFormat {
 // of the everlasting zero-knowledge theorem applies. 1 is the digest-length
 // salt, which that bound does not cover.
 inline constexpr unsigned kV2LeafSaltDigests = 2;
+// The V2 parameters' column-round grind (ProofFormat::column_grind_bits,
+// column_grind_gain): w = 8 at both sizes, the w within 0.06 ms of the
+// prover's best at the measured attempt cost (one Keccak-f and one or two
+// compressions per attempt, about 0.6 us with SHA-256 and 0.9 us with
+// SHA-384), spent on a smaller proof.
+inline constexpr unsigned kV2ColumnGrindBits = 8;
+inline constexpr gordiehowe::compiler::GrindGain kV2ColumnGrindGain =
+    gordiehowe::compiler::GrindGain::kSmallerProof;
 // The published format, the ROM and QROM parameter sets', and the V2
 // parameters'.
 inline constexpr ProofFormat kPublishedFormat{false, false, false, 2,
@@ -272,18 +286,16 @@ inline constexpr ProofFormat kPublishedFormat{false, false, false, 2,
 // The lattice proofs of possession at 2^-123 (ROM-sized) and 2^-251
 // (QROM-sized), the highest half-bit targets at which the hash domain's
 // bit-sliced batch keeps its skip of width 16 (30 / |K| within 32 / |K|).
-// Each application's policy is the least that reaches the target:
-//   - the emulated ones (ML-DSA and Falcon, every parameter set): a second
-//     draw of the lookup challenge in the odd domain (its numerator, 7305
-//     to 29697, is above the target's 31);
-//   - ML-DSA native, ROM-sized: the set's policy (the lookup challenge of
-//     F_q^6, at most 16385, is within the target's 32576);
+// A phase whose challenges' sum in a field exceeds the target's numerator
+// is ground (compiler/round_target.h: the least w with the sum at most the
+// numerator times 2^w), the emulated ones' lookup phase among them (its
+// numerator, 7305 to 29697, is above the target's 31). Each application's
+// skip policy is the least that reaches the target:
 //   - ML-DSA native, QROM-sized: in the odd domain, over F_q^11 of 2^252.98
-//     elements (the target's numerator is 3), a second draw of the lookup
-//     challenge and the Boolean batch's skip at width 2 with its zerocheck
-//     point by coordinates (width 4 is 6 / |K|); the hash domain keeps the
-//     set's policy;
-//   - Falcon native, QROM-sized: the set's policy (F_q^20).
+//     elements (the target's numerator is 3), the Boolean batch's skip at
+//     width 2 with its zerocheck point by coordinates (width 4 is 6 / |K|);
+//     the hash domain keeps the set's policy;
+//   - every other: the set's policy.
 // A domain over a field too small for the common target takes the highest
 // half-bit target it reaches with the choices it has at the set's policy
 // and no costlier tableau: Falcon native's odd domain, ROM-sized, over F_q^9
@@ -311,14 +323,15 @@ inline constexpr ProofFormat kPublishedFormat{false, false, false, 2,
 constexpr ProofFormat v2_format() {
   ProofFormat f{true, true, true, kV2LeafSaltDigests, true, true, true};
   f.evaluation_test = true;
-  f.allow_second_lookup = false;
   f.min_skip_width = 16;
   f.mdoc_target_half = 246;
   f.falcon_native_field_target_half = 212;
   f.selector_free = true;
   f.mdoc_exponent_link = true;
   f.independent_mac_keys = true;
-  f.lattice_emulated = {{246}, {246, true}};
+  f.column_grind_bits = kV2ColumnGrindBits;
+  f.column_grind_gain = kV2ColumnGrindGain;
+  f.lattice_emulated = {{246}, {246}};
   f.mldsa_native = {{246}, {246}};
   f.falcon_native[0] = {{246}, {216}};
   f.falcon_native[1] = {{246}, {214}};
@@ -332,12 +345,13 @@ constexpr ProofFormat v2_format() {
 constexpr ProofFormat v2q_format() {
   ProofFormat f{true, true, true, kV2LeafSaltDigests, true, true, true};
   f.evaluation_test = true;
-  f.allow_second_lookup = false;
   f.min_skip_width = 16;
   f.selector_free = true;
   f.independent_mac_keys = true;
-  f.lattice_emulated = {{502}, {502, true}};
-  f.mldsa_native = {{502}, {502, true, 2}};
+  f.column_grind_bits = kV2ColumnGrindBits;
+  f.column_grind_gain = kV2ColumnGrindGain;
+  f.lattice_emulated = {{502}, {502}};
+  f.mldsa_native = {{502}, {502, 2}};
   f.falcon_native[0] = {{502}, {502}};
   f.falcon_native[1] = {{502}, {502}};
   f.mldsa_ring_native[0] = {{478}, {478}};

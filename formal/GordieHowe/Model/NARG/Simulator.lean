@@ -188,6 +188,22 @@ theorem abortOn_comap {Stmt' : Type*} (S : Simulator X Y Stmt Proof SimCoins) (Z
     (S.abortOn Z p₀).comap fx = (S.comap fx).abortOn (Z ∘ fx) p₀ :=
   rfl
 
+/-- **The simulator on coins read through the map `f`**: on coins `c` it runs the program on the
+coins `f c`, with the same query bound.
+
+Running time: one evaluation of `f`, then one run of `S`. This running time is argued here, not
+proved in Lean. -/
+def comapCoins {SimCoins' : Type*} [Nonempty SimCoins'] (S : Simulator X Y Stmt Proof SimCoins)
+    (f : SimCoins' → SimCoins) : Simulator X Y Stmt Proof SimCoins' where
+  prog x c := S.prog x (f c)
+  coins_nonempty := inferInstance
+  q := S.q
+  prog_queries x c := S.prog_queries x (f c)
+
+@[simp] theorem q_comapCoins {SimCoins' : Type*} [Nonempty SimCoins']
+    (S : Simulator X Y Stmt Proof SimCoins) (f : SimCoins' → SimCoins) :
+    (S.comapCoins f).q = S.q := rfl
+
 end Simulator
 
 end NARG

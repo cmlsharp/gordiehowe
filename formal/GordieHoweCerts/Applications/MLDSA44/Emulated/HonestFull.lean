@@ -216,7 +216,6 @@ section Exec
 variable (i : HonestInput) {c : ∀ k, (program.layout interp).Ch k} {π : (program.layout interp).Pads}
   {nodes : List (ℕ × String)} {S : RealizedProgram.Structure}
 
-variable [MldsaHCopies nat] in
 /-- **The source program holds at the source environment of the honest values**: its predicates
 (`source_holds`) and its node-typed values' types (`RealizedProgram.HonestRoles.sourceSatAt` at the
 honest cells' nodes, `honest_cell_mem`). -/
@@ -237,7 +236,6 @@ theorem source_crossBits :
 
 end Exec
 
-variable [MldsaHCopies nat] in
 variable (program F0 FH) in
 /-- **The execution of an emulated ML-DSA program's source program** (`RealizedProgram.SourceExecution`): at the
 key's statement, the honest values `honestVal` read off by `execOf` (a value bound to its digits
@@ -273,7 +271,6 @@ noncomputable def sourceExecution {Gn : RealizedProgram.Gens} (R : program.Commi
       (by rw [RealizedProgram.srcEnvL_zero]; exact source_crossBits i)
   fieldEqs _ _ _ _ _ := RealizedProgram.fieldEqsAt_of_none hff _
 
-variable [MldsaHCopies nat] in
 /-- **The execution of an emulated ML-DSA program's source program has no completeness error.** -/
 theorem sourceExecution_δ {Gn : RealizedProgram.Gens} (R : program.CommittedFacts interp Gn)
     (hbc : program.BoundNoCopy) {nodes : List (ℕ × String)} {S : RealizedProgram.Structure}

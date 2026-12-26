@@ -124,8 +124,6 @@ instance : MldsaRingEmbed program where
   pred := heldPred
   embedding := embedding
   hPredCorr := hPredCorr
-  copyCorr k hk := by
-    simp [Generated.MLDSA44.Native.ROMParams.Names.secondDrawPreds_val] at hk
   aPredCorr k hk := aPredCorr k (aGadgetSource_sub k hk)
   aSourceCorr := aSourceCorr
   chalPhase := chalPhase

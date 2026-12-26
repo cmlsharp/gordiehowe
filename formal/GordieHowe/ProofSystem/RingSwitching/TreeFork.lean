@@ -307,6 +307,23 @@ theorem Sound.sum_toFork_εj_le :
     ∑ j, S.toFork.εj j ≤ ∑ i, S.closing.error S.εj i + S.cpSound.charges.sumList.sum :=
   (S.joinCS.sum_error).trans_le (add_le_add le_rfl S.cpSound.bounds.sum_le)
 
+/-- **The join's weighted round errors are each within `δ`** (weights `w ≤ 1`, the grind's pass
+probabilities): the closing's errors, and the opening test's errors weighted at their rounds
+(`ProtocolSpec.appendError_mul_le`). -/
+theorem Sound.toFork_εj_mul_le {w : S.joinProof.spec.ChallengeIdx → ℝ≥0} (hw : ∀ i, w i ≤ 1)
+    {δ : ℝ≥0} (hcl : ∀ i, S.closing.error S.εj i ≤ δ)
+    (hcp : ∀ j, S.cpSound.error j * w (ProtocolSpec.ChallengeIdx.inr j) ≤ δ) (j) :
+    S.toFork.εj j * w j ≤ δ :=
+  ProtocolSpec.appendError_mul_le hw hcl hcp j
+
+/-- **The join's weighted round errors sum to at most** the closing's summed errors and the
+opening test's weighted errors (weights `w ≤ 1`; `ProtocolSpec.sum_appendError_mul_le`). -/
+theorem Sound.sum_toFork_εj_mul_le {w : S.joinProof.spec.ChallengeIdx → ℝ≥0}
+    (hw : ∀ i, w i ≤ 1) :
+    ∑ j, S.toFork.εj j * w j ≤
+      ∑ i, S.closing.error S.εj i + ∑ j, S.cpSound.error j * w (ProtocolSpec.ChallengeIdx.inr j) :=
+  ProtocolSpec.sum_appendError_mul_le hw
+
 /-! ### The honest prover -/
 
 variable (T) in

@@ -114,7 +114,7 @@ theorem chalPhase : ∀ j, (program.challenge (σ.chal j)).phase = (nat.challeng
 /-- **The emulated program at the V2 parameters holds the native program's domain `H`.** -/
 instance : Emulated.MldsaEmbed program where
   nat := nat
-  natNames := Generated.MLDSA44.Native.V2Params.Names.names.toMldsaNNames
+  natNames := Generated.MLDSA44.Native.V2Params.Names.names
   σ := σ
   V := embedData.V
   R := embedData.R
@@ -258,6 +258,11 @@ instance : MLDSA44.MldsaHSample (Emulated.MldsaEmbed.nat program) :=
 instance : MLDSA44.MldsaHConsts (Emulated.MldsaEmbed.nat program) RealizedProgram.gf128 :=
   inferInstanceAs (MLDSA44.MldsaHConsts nat RealizedProgram.gf128)
 
+/-- **The round errors of SampleInBall's challenges** over `GF(2^128)`: `264/2^128` and
+`295/2^128` at `h2c.sample.select.delta` and `h2c.sample.mem.delta` (`MLDSA44.sampleEpsOf`). -/
+noncomputable def sampleEps (j : ℕ) : NNReal :=
+  MLDSA44.sampleEpsOf names.sampleSelectDelta names.sampleMemDelta 128 j
+
 /-- **The statement holds a key's preprocessing** (`Emulated.KeyOf`). -/
 abbrev KeyOf (pk : MLDSA44.PublicKey44) (x : program.Valuation interp) : Prop :=
   Emulated.KeyOf pk x
@@ -298,5 +303,28 @@ theorem crossSound : CrossSound := Emulated.crossSound
 
 /-- **Domain `A`'s obligation** (`Emulated.algebraSound`). -/
 theorem algebraSound : AlgebraSound := Emulated.algebraSound
+
+/-- **SampleInBall's events** (`Emulated.sampleEvent`). -/
+abbrev sampleEvent (j : ℕ) (e : program.Env interp) : Prop :=
+  Emulated.sampleEvent j e
+
+/-- **The challenge-use rule** (`Emulated.sampleEvent_use`). -/
+theorem sampleEvent_use : RealizedProgram.ChallengeUseAt program interp sampleEvent :=
+  Emulated.sampleEvent_use
+
+/-- **The relation from the source program without an event** (`Emulated.sound_of_views`). -/
+theorem sound_of_views (hx : CrossSound) (hA : AlgebraSound) :
+    ∀ e : program.Env interp, program.StatementOk interp e.stmt → program.SourceSatAt e →
+      (∀ j, program.IsSourceChal j → ¬ sampleEvent j e) → (e.stmt, proj e.stmt e.asg) ∈ rel :=
+  Emulated.sound_of_views hx hA
+
+/-- **Round-by-round knowledge soundness of `Π_P₀` for `MLDSA44.Emulated.V2Params`**, given the
+crossing and the algebra (`Emulated.rbr_of_views`): SampleInBall's events with errors
+`264/2^128` and `295/2^128`. -/
+theorem rbr_of_views (hx : CrossSound) (hA : AlgebraSound) :
+    RBRKnowledgeSound rel (program.sourceVerifier interp) sourceExtractor
+      (program.eventState interp rel proj sampleEvent sampleEvent_use (sound_of_views hx hA))
+      (program.roundError interp sampleEps) :=
+  Emulated.rbr_of_views hx hA
 
 end GordieHowe.MLDSA44.Emulated.V2Params

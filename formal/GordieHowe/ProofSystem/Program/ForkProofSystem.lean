@@ -216,7 +216,10 @@ theorem FieldBranches.causal_rbr_knowledge_soundness [Inhabited W] (FS : F.Sound
     CausalRBRKnowledgeSound rel F.verifier (F.causalExtractor proj) (F.stateFn FS hS)
       (F.roundError FS ε) := by
   rw [← F.extractor_soundAt hS]
-  exact (F.soundAt FS hS).causal_rbr.mapWit (rel' := rel) (g := fun x g => g x) fun _ _ hg => hg
+  have h := (F.soundAt FS hS).causal_rbr.mapWit (rel' := rel) (g := fun x g => g x) fun _ _ hg => hg
+  have he : (F.soundAt FS hS).error = F.roundError FS ε := errWithGrinding_off _
+  rw [he] at h
+  exact h
 
 /-! ## The honest prover -/
 
@@ -314,8 +317,9 @@ theorem FieldBranches.completeness {DS : B.DomainSims} (HD : B.HonestDomains DS)
     (H : ir.HonestCore I relH)
     {errc : ir.Valuation I → ℝ≥0} (hc : H.Complete errc) (c : (F.honest HD FH H).Coins) :
     CausalCompleteStmt relH F.protocol.verifier
-      (fun y => IOP.honest (F.honest HD FH H) y c) errc := fun x y hy =>
-  IOP.completeness_of_errorBound _ (F.errorBound_honestAt _ HD FH H hc) c x y hy
+      (fun y => IOP.honest (F.honest HD FH H) y c) errc := by
+  rw [show F.protocol.verifier = F.protocol.baseVerifier from withGrindingV_off _]
+  exact fun x y hy => IOP.completeness_of_errorBound _ (F.errorBound_honestAt _ HD FH H hc) c x y hy
 
 /-- **The plan-level theorem, honest-verifier zero knowledge, in the series–parallel order of
 `prot:backend`** (the paper's `thm:backend` (1)): if the honest prover `H` has
@@ -351,8 +355,9 @@ theorem FieldBranches.completeness_coins {DS : B.DomainSims} (HD : B.HonestDomai
     (H : ir.HonestCore I relH)
     {errc : ir.Valuation I → ℝ≥0} (hc : H.CoinComplete relJ inp errc) (c : (F.honest HD FH H).Coins) :
     CausalCompleteCoins relJ F.protocol.verifier
-      (fun y ω => IOP.honest (F.honest HD FH H) (inp y ω) c) errc :=
-  IOP.completeness_coins _ (F.coinErrorBound_honestAt _ HD FH H hc) c
+      (fun y ω => IOP.honest (F.honest HD FH H) (inp y ω) c) errc := by
+  rw [show F.protocol.verifier = F.protocol.baseVerifier from withGrindingV_off _]
+  exact IOP.completeness_coins _ (F.coinErrorBound_honestAt _ HD FH H hc) c
 
 /-- **The plan-level theorem, honest-verifier zero knowledge, for an honest prover with coins, in
 the series–parallel order of `prot:backend`** (the paper's `thm:backend` (1)): for

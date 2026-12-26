@@ -190,15 +190,11 @@ theorem source_holds (hx : x = hN.stmtOfKey i.y.key) {q : ℕ} (hq : q < program
     (hsrc : program.inSource (program.predicate q) = true) :
     program.HoldsWith (program.reader E) (program.predicate q).body := by
   rw [predicates_length (program := program)] at hq
-  rcases MldsaNativeHonest.preds_cover (program := program) q hq with hh | rfl | hr | ha | hs
+  rcases MldsaNativeHonest.preds_cover (program := program) q hq with hh | rfl | hr | ha
   · exact hPreds_holds i (readsCells_honest i x c π) (htr_honest i hx) hh.1 hh.2
   · exact cross_holds i hx
   · rw [MldsaNativeHonest.realPreds (program := program) q hr] at hsrc
     cases hsrc
-  rotate_left
-  · haveI := MldsaNativeHonest.copies (program := program) (F0 := F0) (FH := FH)
-    obtain ⟨k, hk, rfl⟩ := List.mem_map.1 hs
-    exact copies_holds i (readsCells_honest i x c π) hk
   rw [MldsaNNamesFacts.aSourcePreds_eq (program := program),
     MldsaNNamesFacts.aGadgetSourcePreds_eq (program := program)] at ha
   simp only [List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil, or_false] at ha

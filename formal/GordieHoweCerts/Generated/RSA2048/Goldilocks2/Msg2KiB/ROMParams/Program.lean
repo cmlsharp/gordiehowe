@@ -5,7 +5,7 @@ module
 
 public import GordieHowe.Language.RealizedProgram.Encoding
 
-gh_format 7
+gh_format 8
 
 @[expose] public section
 
@@ -5818,7 +5818,7 @@ def «c.H» : Circuit :=
 
 /-- A GKR circuit of the program. -/
 def «c.A» : Circuit :=
-  { name := "A", domain := 1, predicates := [732, 733], entries := [.typeCheck 732, .typeCheck 733, .realization (.logup 0 0 none)], inputs := [.pub 59 1 128, .pub 60 129 128, .pub 65 257 512, .pub 66 769 1, .realizationPub (.weights 0 none) 770 512, .committed 48 1282 256, .committed 50 1538 3876, .committed 51 5414 3910, .committed 54 9324 128, .committed 61 9452 4352, .committed 62 13804 1921, .committed 63 15725 1921, .committed 64 17646 1921, .pad 60 19567 128, .pad 65 19695 512, .batchPads 1 20207 29], publicInputs := 1282, inputCount := 20236, layers := 16, wires := 69934 }
+  { name := "A", domain := 1, predicates := [732, 733], entries := [.typeCheck 732, .typeCheck 733, .realization (.logup 0 0)], inputs := [.pub 59 1 128, .pub 60 129 128, .pub 65 257 512, .pub 66 769 1, .realizationPub (.weights 0) 770 512, .committed 48 1282 256, .committed 50 1538 3876, .committed 51 5414 3910, .committed 54 9324 128, .committed 61 9452 4352, .committed 62 13804 1921, .committed 63 15725 1921, .committed 64 17646 1921, .pad 60 19567 128, .pad 65 19695 512, .batchPads 1 20207 29], publicInputs := 1282, inputCount := 20236, layers := 16, wires := 69934 }
 
 /-- The program's exprs, chunk 1. -/
 def exprsChunk1 : List Expr :=
@@ -8403,10 +8403,9 @@ def exprsChunk0 : List Expr :=
     circuits := [
       «c.H»,
       «c.A»],
-    realizationCircuits := [((.logup 0 0 none), 1)],
+    realizationCircuits := [((.logup 0 0), 1)],
     convs := [{ source := 1748, read := 1749, products := 730, blocks := 17, left := 114, right := 114, length := 256, root := 1803076106186727246, direct := false }],
     rangeMessages := [],
-    redraws := [],
     sealing := .unsealed }
 
 end GordieHowe.Generated.RSA2048.Goldilocks2.Msg2KiB.ROMParams.Program

@@ -74,6 +74,42 @@ theorem Setup.bounds_error (S : Setup C P products Lin nL np Ch₁) :
       ((bounds_none (fun _ : (one .P_to_V (EvalResponse K C.k)).ChallengeIdx => (0 : ℝ≥0))).append
         (bounds_verifier _ S.columnError)))
 
+/-- **The column query** of the proof phase: its last challenge, the evaluation test's column
+point (`lib/gordiehowe/domain.h:758-763`). -/
+def Setup.columnIdx (S : Setup C P products Lin nL np Ch₁) :
+    (proofSpec K Ch₁ N S.nW nL C.k S.t S.ν).ChallengeIdx :=
+  ChallengeIdx.inr (ChallengeIdx.inr (ChallengeIdx.inr ((verifierIndex _).symm ())))
+
+/-- **The column query is the proof phase's last round.** -/
+theorem Setup.columnIdx_last (S : Setup C P products Lin nL np Ch₁) :
+    (S.columnIdx.1 : ℕ) + 1 = proofLength S.ν := by
+  simp only [Setup.columnIdx, ChallengeIdx.val_inr, Fin.val_natAdd, proofLength]
+  rfl
+
+/-- **The column query follows a prover round**: the response `E` (`Tail`). -/
+theorem Setup.columnIdx_afterProver (S : Setup C P products Lin nL np Ch₁) :
+    (proofSpec K Ch₁ N S.nW nL C.k S.t S.ν).AfterProver S.columnIdx.1 :=
+  AfterProver.natAdd (AfterProver.natAdd (AfterProver.natAdd_zero ⟨Nat.one_pos, rfl⟩ rfl))
+
+/-- **The errors of the proof phase with the column query apart** (`PartCharges.BoundsAt`): the
+head's and the rounds' within `proofCharges` without the column error, and the column error at
+the column query (`Setup.bounds_error` is this with the column charged,
+`PartCharges.BoundsAt.bounds`). -/
+theorem Setup.boundsAt_error (S : Setup C P products Lin nL np Ch₁) :
+    (diag ((2 : ℝ≥0) / Fintype.card K :: (1 : ℝ≥0) / Fintype.card K ::
+      roundsCharges K Ch₁ S.ν)).BoundsAt S.columnIdx S.columnError S.error :=
+  BoundsAt.of_eq (by
+    simp only [PartCharges.diag, PartCharges.append, List.append_nil, List.nil_append,
+      List.cons_append]
+    rfl)
+    (BoundsAt.append_left ((bounds_verifier _ (Commit.testError K)).append
+      ((bounds_none (fun _ : (one .P_to_V K).ChallengeIdx => (0 : ℝ≥0))).append
+        (bounds_verifier K (1 / Fintype.card K))))
+      (BoundsAt.append_left (bounds_roundError K Ch₁ S.ν)
+        (BoundsAt.append_left
+          (bounds_none (fun _ : (one .P_to_V (EvalResponse K C.k)).ChallengeIdx => (0 : ℝ≥0)))
+          (boundsAt_subsingleton (e := fun _ => S.columnError) _ le_rfl))))
+
 end Setup
 
 end GordieHowe.PolyTest.Eval

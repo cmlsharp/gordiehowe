@@ -83,6 +83,12 @@ def split : OpeningFig → Bool
   | .ligero t => t.split
   | .eval _ => true
 
+/-- **The column point's numbers**: the evaluation numbers when their column point is ground
+(`0 < w`), none at Ligero (`OpeningCert.columnGrind`, `lib/gordiehowe/domain.h:758-763`). -/
+def columnGrind : OpeningFig → Option EvalNums
+  | .ligero _ => none
+  | .eval n => if 0 < n.w then some n else none
+
 /-- **The leaves**: the code length. -/
 def leaves : OpeningFig → Nat
   | .ligero t => t.N
@@ -182,11 +188,11 @@ def ligeroColumn (t : TableauNums) (np : Nat) : Frac :=
       (if np = 0 then 0 else descFac (t.block - 1) t.nreq),
     descFac t.N t.nreq⟩
 
-/-- **The evaluation test's column fraction** `((a − 1)_t + [np ≠ 0] (k − 1 + s)_t) / (N)_t`
-(`PolyTest.columnErrorOf`). -/
+/-- **The evaluation test's column fraction**
+`((a − 1)_t + [np ≠ 0] (k − 1 + s)_t) / ((N)_t · 2^w)` (`PolyTest.columnErrorOf`). -/
 def evalColumn (n : EvalNums) (np : Nat) : Frac :=
   ⟨descFac (n.a - 1) n.t + (if np = 0 then 0 else descFac (n.k - 1 + n.s) n.t),
-    descFac n.N n.t⟩
+    descFac n.N n.t * 2 ^ n.w⟩
 
 /-- **The proof phase's fractions** on a field of `q` elements with `np` prefix cells. -/
 def proofFracs (q np : Nat) : OpeningFig → PartCharges Frac

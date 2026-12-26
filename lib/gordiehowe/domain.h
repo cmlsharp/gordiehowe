@@ -75,34 +75,24 @@ struct CompilePlan {
   // terms the fallback reads (compiled_domain.h's choose_tableau). EXACT is
   // PlanRecords::Charge's exact numerator, else its degree: EXACT over the
   // field's order never exceeds the Lean's error of the challenge.
-  // COPIES is the number of independent draws of the challenge's gadget
-  // in the phase (PlanRecords::Charge::copies; 1: the challenge alone):
-  // every copy tests the same committed values, so a violated identity
-  // passes only if it vanishes at each draw, with probability at most
-  // (EXACT / (|K| - EXCLUDED))^COPIES, EXCLUDED the size of the set the
-  // challenge avoids (0 for a uniform challenge).
+  // EXCLUDED is the size of the set the challenge avoids (0 for a uniform
+  // challenge): its event has probability at most EXACT / (|K| - EXCLUDED).
   struct PhaseCharge {
     std::string label;
     size_t phase = 0, field = 0;
     const void *fobj = nullptr;
     Bound exact = 0;
-    unsigned copies = 1;
     Bound excluded = 0;
   };
   std::vector<PhaseCharge> charges;
-  // Report only (no part of any key or digest): per field, the least
-  // numerator its phases reach with every strengthening taken
-  // (FLOOR_ALL) and with every one but a costly second draw (FLOOR_CHEAP:
-  // SystemCore::Amplifier::costly), each with the round that sets it; MAC
-  // keys counted as independent. system.h's compile fills it; a domain's
-  // highest reachable target reads it (compiled_domain.h's reach).
-  struct PhaseReach {
-    size_t field = 0;
-    const void *fobj = nullptr;
-    Bound floor_all = 0, floor_cheap = 0;
-    std::string round_all, round_cheap;
-  };
-  std::vector<PhaseReach> reach;
+  // The round target's grinds (PlanRecords::phase_grinds,
+  // compiler/round_target.h): phase -> its point's grind bits w (1 to
+  // kMaxGrindBits). A phase not listed has no grind. The
+  // prover writes a nonce of grind_nonce_bytes(w, digest) bytes before the
+  // phase's challenge point (random/transcript.h's grind) and every
+  // field's error at the phase is its challenges' sum times 2^-w
+  // (compiled_domain.h's own_rounds).
+  std::map<size_t, unsigned> phase_grind;
   // Each MAC's key form (PlanRecords::mac_keys).
   std::vector<PlanRecords::MacKeys> mac_keys;
   // Phase-0 advice whose storage is an affine view of later cells
@@ -328,6 +318,9 @@ struct DomainPlan {
   bool evaluation = false;
   size_t eval_rounds = 0;
   bool eval_first_restricted = false;
+  // The evaluation test's column-round grind w (LigeroMode::grind_bits; 0:
+  // none): COLUMN_BITS includes its w bits.
+  unsigned column_grind_bits = 0;
   // The evaluation test's rounds between the batching and the column round
   // (compiled_domain.h's opening_rounds), each checked against the
   // tableau's target on its own as the domain's own rounds are: COUNT
@@ -343,12 +336,11 @@ struct DomainPlan {
     }
   };
   std::vector<OpeningRound> opening_rounds;
-  // The strengthening policy (DomainProfile::allow_second_lookup,
-  // ::min_skip_width), and, report only, the highest per-round target the
-  // domain reaches under it: REACH_HALF in half bits (0: none computed),
-  // the numerator REACH_NUM over |K| of the round REACH_ROUND that binds
-  // it.
-  bool allow_second_lookup = true;
+  // The strengthening policy (DomainProfile::min_skip_width), and, report
+  // only, the highest per-round target the domain reaches under it and the
+  // phases' grinds up to kMaxGrindBits: REACH_HALF in half
+  // bits (0: none computed), the numerator REACH_NUM over |K| of the round
+  // REACH_ROUND that binds it.
   unsigned min_skip_width = 1;
   size_t reach_half = 0;
   uint64_t reach_num = 0;
@@ -404,24 +396,26 @@ struct DomainPlan {
   size_t stage_messages = 0;
   // The domain's own rounds besides the opening test's (compiled_domain.h's
   // OwnRounds::rounds), each checked against the tableau's target on its
-  // own: COUNT rounds of error NUM / |K| + NONZERO / (|K| - 1) each (NUM
-  // saturated).
+  // own: COUNT rounds of error (NUM / |K| + NONZERO / (|K| - 1)) 2^-GRIND
+  // each (NUM saturated; GRIND, a phase's grind bits, CompilePlan::
+  // phase_grind, 0 for every other round).
   struct OwnRound {
     std::string name;
     size_t count = 0;
     uint64_t num = 0, nonzero = 0;
+    unsigned grind = 0;
     bool operator==(const OwnRound &o) const {
       return name == o.name && count == o.count && num == o.num &&
-             nonzero == o.nonzero;
+             nonzero == o.nonzero && grind == o.grind;
     }
   };
   std::vector<OwnRound> own_rounds;
   // The round target's record (compiler/round_target.h): the numerator B
   // of the per-round target B / |K| the compiler strengthened the domain's
   // rounds to (0: none, a domain without a target or under its fallback);
-  // each bounded challenge of the domain's field with its phase, its
-  // numerator NUM at one draw over |K| - EXCLUDED (EXCLUDED the size of the
-  // set it avoids) and its independent draws COPIES; and each
+  // each bounded challenge of the domain's field with its phase and its
+  // numerator NUM over |K| - EXCLUDED (EXCLUDED the size of the set it
+  // avoids); and each
   // MAC whose key is drawn in the domain, with its chunks and whether its
   // chunk keys are independent. The batches' skip widths and point forms
   // are in BATCHES.
@@ -455,7 +449,6 @@ struct DomainPlan {
     std::string label;
     size_t phase = 0;
     uint64_t num = 0, excluded = 0;
-    unsigned copies = 1;
   };
   std::vector<Challenge> challenges;
   struct MacKey {
@@ -742,31 +735,32 @@ struct DomainProfile {
   // place of the low-degree, linear and quadratic tests. Unread without a
   // target.
   bool polynomial_test = false;
-  // The strengthening policy: which costly strengthenings the compiler may
-  // take to bring the domain's rounds to its target (round_budget; unread
-  // without a target or under its fallback). There is no search for a
-  // target: the target is the profile's number, and a target the policy
-  // does not reach fails the compile, naming the round, its numerator and
-  // the smallest per-round error the policy reaches.
-  //   ALLOW_SECOND_LOOKUP  a second draw of a range lookup's challenge (a
-  //                        second fraction tree per group in the domain's
-  //                        circuit; compiler/round_target.h);
-  //   MIN_SKIP_WIDTH       the narrowest skip width a batch may take, a
-  //                        power of two (a batch never takes a wider one
-  //                        than its own); below kNoNarrowSkip a zerocheck
-  //                        point may also be drawn by coordinates.
+  // The strengthening policy: which strengthenings the compiler may take to
+  // bring the domain's rounds to its target (round_budget; unread without a
+  // target or under its fallback). There is no search for a target: the
+  // target is the profile's number, and a target the policy does not reach
+  // fails the compile, naming the round, its numerator and the smallest
+  // per-round error the policy reaches.
+  //   MIN_SKIP_WIDTH  the narrowest skip width a batch may take, a power of
+  //                   two (a batch never takes a wider one than its own);
+  //                   below kNoNarrowSkip a zerocheck point may also be
+  //                   drawn by coordinates.
   // The strengthenings that cost the prover nothing measurable are always
-  // taken as the target asks: second draws of the multiset, memory and
-  // selection challenges, independent MAC keys, the batches' round-by-round
-  // charges. The defaults allow everything. In the domain's key when it
-  // departs from them.
+  // taken as the target asks: a phase's grind (compiler/round_target.h),
+  // independent MAC keys, the batches' round-by-round charges. The default
+  // allows everything. In the domain's key when it departs from it.
   static constexpr unsigned kNoNarrowSkip = 16;
-  bool allow_second_lookup = true;
   unsigned min_skip_width = 1;
   // Under the polynomial opening test: the domain runs the evaluation test (LigeroMode::poly_evaluation; the V2
   // parameters' opening test). CompileOptions::evaluation_test forces
   // either test for every domain of a system (a measurement).
   bool evaluation_test = false;
+  // Under the evaluation test: the column round's grind w (LigeroMode::
+  // grind_bits, 0 to kMaxGrindBits; 0: none), and what the tableau search
+  // spends it on (compiler::GrindGain). Unread without the evaluation test.
+  // In the domain's key when nonzero.
+  unsigned column_grind_bits = 0;
+  compiler::GrindGain column_grind_gain = compiler::GrindGain::kSmallerProof;
   // The polynomial opening test's tableau search (params/param_sets.h's
   // TableauSearch; compiler/compiled_domain.h's choose_tableau_polynomial):
   // the inverse rates from RATE to RATE_MAX (RATE alone when RATE_MAX is no
@@ -3779,7 +3773,6 @@ class DomainImpl final : public Domain<F>, public DomainBase<S> {
     g.half = compiler::RoundGoal::half_below(g.num, g.den);
     return g;
   }
-  bool allow_second_lookup() const override { return p_.allow_second_lookup; }
   uint64_t budget_at(size_t half) const override {
     return compiler::power_budget(compiler::field_order(*p_.f), half, 1);
   }
@@ -3827,9 +3820,14 @@ class DomainImpl final : public Domain<F>, public DomainBase<S> {
       put_str(out, "ligero.polynomial_test");
     if (p_.target && p_.polynomial_test && p_.evaluation_test)
       put_str(out, "ligero.evaluation_test");
-    if (p_.target && (!p_.allow_second_lookup || p_.min_skip_width > 1)) {
+    if (p_.target && p_.polynomial_test && p_.evaluation_test &&
+        p_.column_grind_bits != 0) {
+      put_str(out, "ligero.column_grind");
+      put_u64(out, p_.column_grind_bits);
+      put_u64(out, uint64_t(p_.column_grind_gain));
+    }
+    if (p_.target && p_.min_skip_width > 1) {
       put_str(out, "round-target.policy");
-      put_u64(out, p_.allow_second_lookup ? 1 : 0);
       put_u64(out, p_.min_skip_width);
     }
     if (p_.target && p_.polynomial_test && p_.rate_max > p_.rate) {

@@ -57,9 +57,6 @@ instance : MLDSA44.MldsaHHonest (Emulated.MldsaEmbed.nat Pg) :=
 instance : MLDSA44.MldsaHSelHonest (Emulated.MldsaEmbed.nat Pg) :=
   inferInstanceAs (MLDSA44.MldsaHSelHonest Generated.MLDSA44.Ring.Carrier.V2QParams.NativeSource.Program.program)
 
-/-- The native source program draws SampleInBall's challenges once: no second-draw bodies. -/
-instance : MLDSA44.MldsaHCopies (Emulated.MldsaEmbed.nat Pg) := .of_nil rfl
-
 /-! ## The program's instance of the honest strategy's class -/
 
 /-- Each digit of the layout is a committed cell with the witness's size and field. -/
@@ -181,7 +178,5 @@ noncomputable instance honest :
       Generated.MLDSA44.Ring.Carrier.V2QParams.EmulatedSource.ShapeFacts.value_signature_2ew_kind
       Generated.MLDSA44.Ring.Carrier.V2QParams.EmulatedSource.ShapeFacts.value_hint_2eoffset_kind
       Generated.MLDSA44.Ring.Carrier.V2QParams.EmulatedSource.ShapeFacts.value_hint_2eslack_kind)
-  secondDrawCorr _ _ h := by
-    simp [show (Emulated.MldsaEmbed.natNames (program := Pg)).secondDrawPreds = [] from rfl] at h
 
 end GordieHowe.MLDSA44.Emulated.V2QCarrierSource

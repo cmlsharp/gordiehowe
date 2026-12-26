@@ -39,13 +39,13 @@ def moduleText (root ns : String) (G : ProgramFigures) : String :=
   "# The figures of `" ++ root ++ "`\n\n" ++
   "Printed by `scripts/print_figures.sh` from the program's data and its figure choices\n" ++
   "(`GordieHowe.ProgramData.figuresComputed`); do not edit.\n\n" ++
-  "The figures (`figures`): at most `" ++ n G.rounds ++ "` rounds, trees of at most `" ++ n G.N ++
+  "The figures (`figures`): at most `" ++ n G.rounds ++ "` rounds, `" ++ n G.keys ++
+  "` chain inputs, trees of at most `" ++ n G.N ++
   "` leaves, `" ++ n G.nq ++ "` queried\nleaves, `" ++ n G.kq ++ "` verifier queries, `" ++
   n G.pos ++ "` positions, `" ++ n G.k ++
   "`-byte\ndigests, every round error at most `" ++ n G.errorMax ++ " / 2^" ++ n G.errorExp ++
   "`, every load passing the Chernoff test\n`2^-" ++ n G.chernoff ++ "` at `z = " ++ n G.zNum ++
   " / " ++ n G.zDen ++ "`, " ++
-  (if G.doubledSources then "some" else "no") ++ " doubled source challenge, " ++
   (if G.defaultLoads then "every" else "not every") ++
   " domain's loads passing on the default stream, " ++
   (if G.sealing = .sealed then "sealed" else "unsealed") ++
@@ -56,6 +56,7 @@ def moduleText (root ns : String) (G : ProgramFigures) : String :=
   "/-- **The figures of the program.** -/\n" ++
   "def figures : ProgramFigures where\n" ++
   "  rounds := " ++ n G.rounds ++ "\n" ++
+  "  keys := " ++ n G.keys ++ "\n" ++
   "  N := " ++ n G.N ++ "\n" ++
   "  nq := " ++ n G.nq ++ "\n" ++
   "  kq := " ++ n G.kq ++ "\n" ++
@@ -66,14 +67,14 @@ def moduleText (root ns : String) (G : ProgramFigures) : String :=
   "  chernoff := " ++ n G.chernoff ++ "\n" ++
   "  zNum := " ++ n G.zNum ++ "\n" ++
   "  zDen := " ++ n G.zDen ++ "\n" ++
-  "  doubledSources := " ++ toString G.doubledSources ++ "\n" ++
   "  defaultLoads := " ++ toString G.defaultLoads ++ "\n" ++
   "  sealing := " ++ sealStr G.sealing ++ "\n\n" ++
   "/-- **The figures as numerals**, for the statements that evaluate them. -/\n" ++
-  "theorem figures_eq : figures = ⟨" ++ n G.rounds ++ ", " ++ n G.N ++ ", " ++ n G.nq ++ ", " ++
+  "theorem figures_eq : figures = ⟨" ++ n G.rounds ++ ", " ++ n G.keys ++ ", " ++ n G.N ++ ", " ++
+  n G.nq ++ ", " ++
   n G.kq ++ ", " ++ n G.pos ++ ", " ++ n G.k ++ ", " ++ n G.errorMax ++ ", " ++
   n G.errorExp ++ ", " ++ n G.chernoff ++ ", " ++ n G.zNum ++ ", " ++ n G.zDen ++ ", " ++
-  toString G.doubledSources ++ ", " ++ toString G.defaultLoads ++ ", " ++ sealStr G.sealing ++
+  toString G.defaultLoads ++ ", " ++ sealStr G.sealing ++
   "⟩ :=\n" ++
   "  rfl\n\n" ++
   "end " ++ ns ++ "\n"
@@ -89,8 +90,8 @@ def computed (program : RealizedProgram) (params : ProofParams) (fieldTable : Fi
     (choices : FigureChoices) : ProgramFigures :=
   let d : ProgramData :=
     { inputs := { program, params, fieldTable,
-                  figures := some ⟨choices, ⟨0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, false, false,
-                      .unsealed⟩⟩ },
+                  figures := some ⟨choices,
+                    ⟨0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, false, .unsealed⟩⟩ },
       completion := default, hints := default, circuits := [], shapes := [] }
   @ProgramData.figuresComputed d (CellsReader.ofCtx d.program (CellsCtx.build d.program))
 

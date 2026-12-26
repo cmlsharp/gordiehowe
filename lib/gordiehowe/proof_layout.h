@@ -9,8 +9,9 @@
 // the system fixes, exactly, and the shape of the two that vary with the
 // proof, the opened columns' run coding and the Merkle path's digests.
 //
-// A proof is, in order (BasicPrepared::prove): the seed; the late values'
-// messages, phase by phase; each domain's section (its batches' messages,
+// A proof is, in order (BasicPrepared::prove): the seed; the ground
+// phases' nonces, phase by phase; the late values' messages, phase by
+// phase; each domain's section (its batches' messages,
 // its link's messages and its link circuit's sumcheck messages where it
 // has them, then its ZkProof: zk/zk_proof.h's ZkProofLayout); and the seal
 // of a system that has one.
@@ -90,6 +91,8 @@ struct ProofSectionsAt {
 struct ProofLayout {
   // The seed's bytes.
   size_t seed = 0;
+  // The nonce of phase k's grind at index k, as ProofBytes::grind.
+  std::vector<size_t> grind;
   // The late values' messages of phase k at index k (index 0 stays 0), as
   // ProofBytes::late.
   std::vector<size_t> late;
@@ -100,6 +103,11 @@ struct ProofLayout {
   // How the verifier takes the opened columns' runs.
   ColumnCoding coding = ColumnCoding::kPublished;
 
+  size_t grind_total() const {
+    size_t n = 0;
+    for (size_t x : grind) n += x;
+    return n;
+  }
   size_t late_total() const {
     size_t n = 0;
     for (size_t x : late) n += x;
@@ -111,7 +119,8 @@ struct ProofLayout {
   // opened columns' elements and run words consistent with their count and
   // widths, and the path's digests within the bounds.
   bool admits(const ProofBytes &pb) const {
-    if (pb.seed != seed || pb.late != late || pb.seal != seal ||
+    if (pb.seed != seed || pb.grind != grind || pb.late != late ||
+        pb.seal != seal ||
         pb.domains.size() != domains.size() || pb.bytes != pb.total())
       return false;
     for (size_t d = 0; d < domains.size(); ++d) {
@@ -123,7 +132,8 @@ struct ProofLayout {
           z.sumcheck != f.sumcheck || z.packed_m != f.packed_m ||
           z.extension_m != f.extension_m || z.y_ldt != f.y_ldt ||
           z.y_dot != f.y_dot || z.y_quad_0 != f.y_quad_0 ||
-          z.y_quad_2 != f.y_quad_2 || z.nonces != f.nonces ||
+          z.y_quad_2 != f.y_quad_2 || z.grind != f.grind ||
+          z.nonces != f.nonces ||
           z.path_count != f.path_count)
         return false;
       if (!columns_fit(l.zk, z.columns) || z.column_runs % 4 != 0 ||
@@ -164,7 +174,7 @@ struct ProofLayout {
       w = u32_of_le(proof.data() + cursor - 4);
       return true;
     };
-    if (!skip(seed)) return std::nullopt;
+    if (!skip(seed) || !skip(grind_total())) return std::nullopt;
     at.late = cursor;
     if (!skip(late_total())) return std::nullopt;
     for (size_t d = 0; d < domains.size(); ++d) {

@@ -556,10 +556,6 @@ struct RealRef {
   };
   Kind kind = kUnmodeled;
   Id a = 0, b = 0;
-  // A lookup's second draw (round_target.h): the challenge, by index, at
-  // which this circuit states the group's LogUp sum, or this input holds
-  // the table's weights; kNone for the table's own challenge.
-  Id redraw = kNone;
   // The C++ name.
   std::string name;
 };
@@ -978,11 +974,6 @@ struct Program {
   // the printer refuses a program with any. Elements with no description
   // carry their own (Value::unmodeled, Predicate::unmodeled).
   std::vector<std::string> unmodeled;
-  // The round target's second draws (round_target.h): each challenge drawn
-  // again with the challenge of its second copy, by index. The second
-  // copy's challenge is another challenge of the program, of its first
-  // copy's field, phase, sampler and size.
-  std::vector<std::pair<Id, Id>> redraws;
   // Whether the proof ends in the seal (Lean `sealing := .sealed`).
   bool sealed = false;
 

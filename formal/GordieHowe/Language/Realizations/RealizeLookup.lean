@@ -293,27 +293,6 @@ theorem alpha_notMem_tableValues {t : ℕ} (hv : ir.TableOk t) (hr : ir.IsRange 
   exact fun h => samplerVal_notMem_tableValues hv.sampler hv.char x
     (tableValues_mono (hv.tmax hr) h)
 
-/-- **A second draw of a range table's challenge lies outside the table values**, read in the
-challenge's field, where it is drawn as `α` is (`RedrawOk`). -/
-theorem redraw_notMem_tableValues {t j : ℕ} (hv : ir.TableOk t) (hr : ir.IsRange t)
-    (hI : I.Registered ir) {e : ir.Env I} (he : Env.Sampled ir e)
-    (hj : ir.RedrawOk (ir.alphaOf t) j) :
-    (castElt (e.chal j 0) : (I (ir.chalField (ir.alphaOf t))).K) ∉
-      tableValues (ir.tableSize t) := by
-  have := charP_field hI hv.field
-  obtain ⟨x, hx⟩ := he _ hj.phaseChal 0 (by rw [hj.size]; omega)
-  rw [hx]
-  clear hx
-  have hs := hj.sampler.trans hv.sampler
-  revert x
-  generalize (ir.challenge j).sampler = s at hs
-  have hf := hj.field
-  generalize ir.chalField j = f at hf
-  subst hf
-  intro x
-  rw [castElt_self]
-  exact fun h => samplerVal_notMem_tableValues hs hv.char x (tableValues_mono (hv.tmax hr) h)
-
 /-- **A group's LogUp identity at a point `α`**: its needles are rows of the table, or `α` is a
 root of its lookup polynomial: for a range by `Range.rangeArgument_sound`, `α` outside the table
 values (`hα`); for any other table (committed columns, an expression's coordinates) by
@@ -345,22 +324,11 @@ lookup polynomial (`needlesIn_or_logupBad_at`; a range's `α` avoids its values,
 `alpha_notMem_tableValues`). -/
 theorem needlesIn_or_logupBad {t g : ℕ} (hv : ir.TableOk t)
     (hg : g < ir.groupCountOf t) (hI : I.Registered ir) {e : ir.Env I} (he : Env.Sampled ir e)
-    (h : ir.LogupHolds e t g none) :
+    (h : ir.LogupHolds e t g) :
     ir.NeedlesIn (ir.reader e) t g ∨
       (ir.groupEvent (ir.reader e) (ir.chalField (ir.alphaOf t)) t g).BadAt
         (e.chal (ir.alphaOf t) 0) :=
   needlesIn_or_logupBad_at hv hg hI _ (fun hr => alpha_notMem_tableValues hv hr hI he) h
-
-/-- **A group's LogUp identity at the second draw `j` of its table's challenge**: its needles are
-rows of the table, or coordinate `0` of `j` is a root of its lookup polynomial
-(`needlesIn_or_logupBad_at`; the redraw avoids a range's values, `redraw_notMem_tableValues`). -/
-theorem needlesIn_or_logupBad_redraw {t g j : ℕ} (hv : ir.TableOk t)
-    (hg : g < ir.groupCountOf t) (hI : I.Registered ir) {e : ir.Env I} (he : Env.Sampled ir e)
-    (hj : ir.RedrawOk (ir.alphaOf t) j) (h : ir.LogupHolds e t g (some j)) :
-    ir.NeedlesIn (ir.reader e) t g ∨
-      (ir.groupEvent (ir.reader e) (ir.chalField (ir.alphaOf t)) t g).BadAt
-        (castElt (e.chal j 0)) :=
-  needlesIn_or_logupBad_at hv hg hI _ (fun hr => redraw_notMem_tableValues hv hr hI he hj) h
 
 /-! ## The bad `α` -/
 

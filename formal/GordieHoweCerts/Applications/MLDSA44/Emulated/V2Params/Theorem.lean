@@ -4,7 +4,7 @@
 module
 
 public import GordieHoweCerts.Generated.MLDSA44.Emulated.V2Params.Certified
-public import GordieHoweCerts.Applications.MLDSA44.Emulated.V2Params.Frontend.Redraw
+public import GordieHoweCerts.Applications.MLDSA44.Emulated.V2Params.Frontend.Basic
 public import GordieHowe.ProofSystem.Program.Headlines
 public import GordieHowe.Applications.Configuration.Certified
 public import GordieHoweCerts.Applications.MLDSA44.Emulated.HonestFull
@@ -12,16 +12,20 @@ public import GordieHoweCerts.Applications.MLDSA44.Emulated.HonestFull
 @[expose] public section
 
 /-!
-# GordieHowe: the source program's soundness at `MLDSA44.Emulated.V2Params`
+# GordieHowe: the theorem at the realized program of `MLDSA44.Emulated.V2Params`
 
-The source program of the emulated ML-DSA-44 proof of possession at the V2 parameters is sound
-(`source`, `Configuration.SourceFront`) at SampleInBall's squared errors (`sampleEpsSq`):
-`(264/2^128)²` at `h2c.sample.select.delta`, `(295/2^128)²` at `h2c.sample.mem.delta`, `0` at their
-redraws (`sourceSound`,
-`GordieHoweCerts/Applications/MLDSA44/Emulated/V2Params/Frontend/Redraw.lean`).
-The errors are within the generated bounds (`SourceFront.eps_le_of_frac_sq`): at the first draws,
-which the program draws again, within the generated fractions' numerators over `2^128`, squared; at
-the redraws, `0`.
+The frontend's round-by-round knowledge soundness of `Π_P₀` at the ML-DSA-44 proof-of-possession
+relation (`GordieHowe.MLDSA44.Emulated.V2Params.rbr_of_views`: the relation `rel` at every key whose preprocessing
+the statement holds, the extractor `proj`) at its obligations, all proved: the hash view and
+SampleInBall's view are those of `MLDSA44.Native.V2Params`, read through the renaming of domain `H`
+(`GordieHoweCerts/Applications/MLDSA44/Emulated/V2Params/Frontend/Basic.lean`; SampleInBall's errors `264/2^128` at `h2c.sample.select.delta` and
+`295/2^128` at `h2c.sample.mem.delta`), the crossing (`crossSound`, `mac.equal`) and domain `A`'s
+algebra (`algebraSound`, over Goldilocks² with the signature relation a source `mod_q`); composed
+with the proof system (`GordieHowe.RealizedProgram.ProofSystem.FieldBranches.causal_rbr_knowledge_soundness` at the forked domains of `proofSystem`) in
+`iop_rbr_knowledge_soundness`, at the proof system `proofSystem` of the certificates (no
+compiler-trust hypothesis). The
+program declares the statement bounds `key.a < q`, `key.t1 < 2^10`, which the verifier checks before
+the proof.
 -/
 
 namespace GordieHowe.MLDSA44.Emulated.V2Params
@@ -30,50 +34,48 @@ open Generated.MLDSA44.Emulated.V2Params.Names
 
 open RealizedProgram.Export RealizedProgram.ProofSystem.PhaseLayout IOP
 open Generated.MLDSA44.Emulated.V2Params.Program (program)
-open Generated.MLDSA44.Emulated.V2Params (interp certified choices)
+open Generated.MLDSA44.Emulated.V2Params (interp ProofSystems certified choices)
 open scoped NNReal
 
 /-- **The proof system of `MLDSA44.Emulated.V2Params`**
 (`GordieHowe.Generated.MLDSA44.Emulated.V2Params.proofSystem`): the generic per-field proof system
-at the certificates' sources. -/
-abbrev proofSystem : Generated.MLDSA44.Emulated.V2Params.ProofSystems :=
+at the certificates' sources, whose circuits enforce their entries and accept the honest inputs by
+the certificates. -/
+abbrev proofSystem : ProofSystems :=
   Generated.MLDSA44.Emulated.V2Params.proofSystem
 
-/-- **The errors at the source challenges the program does not draw again are within their
-fractions**: they are the redraws, whose errors are `0`
-(`Emulated.sampleEpsSq_le_of_redrawOf_none`). -/
-theorem sampleEpsSq_le_of_none (j : ℕ) (_ : program.IsSourceChal j)
-    (hr : program.redrawOf j = none) :
-    sampleEpsSq j ≤ ((choices.src j).1 : ℝ≥0) / (choices.src j).2 :=
-  Emulated.sampleEpsSq_le_of_redrawOf_none
-    ⟨_, Generated.MLDSA44.Emulated.V2Params.NameFacts.redrawOf_sampleSelectDelta⟩
-    ⟨_, Generated.MLDSA44.Emulated.V2Params.NameFacts.redrawOf_sampleMemDelta⟩ hr _
+/-- **The state function of `Π_P₀`'s round-by-round knowledge soundness** (`RealizedProgram.eventState`)
+at the relation, the extractor's projection and the source challenges' event, the frontend's soundness
+proofs as its argument. -/
+abbrev sourceState :=
+  program.eventState interp rel proj sampleEvent sampleEvent_use (sound_of_views crossSound algebraSound)
 
-/-- **The errors at the first draws are within their fractions' numerators over `2^128`,
-squared**; `0` elsewhere (`Emulated.sampleEpsSq_le_sq`). -/
-theorem sampleEpsSq_le_sq (j j' : ℕ) (_ : program.IsSourceChal j)
-    (_ : program.redrawOf j = some j') :
-    sampleEpsSq j ≤
-      (((choices.src j).1 : ℝ≥0) / Fintype.card (interp (program.chalField j)).K) ^ 2 :=
-  Emulated.sampleEpsSq_le_sq (F0 := RealizedProgram.gold2)
-    Generated.MLDSA44.Emulated.V2Params.NameFacts.sampleSelectDelta_field
-    Generated.MLDSA44.Emulated.V2Params.NameFacts.sampleMemDelta_field
-    (num := fun j => (choices.src j).1)
-    (by norm_num [GordieHowe.FigureChoices.src, choices, List.getD_cons_zero,
-      sampleSelectDelta_val])
-    (by norm_num [GordieHowe.FigureChoices.src, choices, List.getD_cons_zero, List.getD_cons_succ,
-      sampleMemDelta_val]) j
+/-- **Round-by-round knowledge soundness of `Π_P₀` for `MLDSA44.Emulated.V2Params`** at the relation
+`rel`, the extractor `sourceExtractor` and SampleInBall's errors (`rbr_of_views` at `crossSound` and
+`algebraSound`). -/
+theorem source_rbr_knowledge_soundness :
+    RBRKnowledgeSound rel (program.sourceVerifier interp) sourceExtractor
+      sourceState
+      (program.roundError interp sampleEps) :=
+  rbr_of_views crossSound algebraSound
 
-/-- **The source program's soundness of `MLDSA44.Emulated.V2Params`** (`Configuration.SourceFront`):
-the source program sound at SampleInBall's squared errors (`sourceSound`), within the generated
-bounds (`sampleEpsSq_le_of_none`, `sampleEpsSq_le_sq`), and the honest nodes' `1`. -/
-noncomputable def source : Configuration.SourceFront certified MLDSA44.VarWitness sourceState where
+/-- **The source challenges' errors are within their fractions** (`FigureChoices.src`). -/
+theorem sampleEps_le (j : ℕ) (_ : program.IsSourceChal j) :
+    sampleEps j ≤ ((choices.src j).1 : ℝ≥0) / (choices.src j).2 := by
+  unfold sampleEps MLDSA44.sampleEpsOf
+  split_ifs <;> subst_vars <;> norm_num [FigureChoices.src, choices, List.getD_cons_zero,
+      List.getD_cons_succ, sampleSelectDelta_val, sampleMemDelta_val]
+
+/-- **The source program's soundness of `MLDSA44.Emulated.V2Params`** (`Configuration.SourceFront`): the frontend's
+round-by-round knowledge soundness (`source_rbr_knowledge_soundness`) at the source challenges'
+errors, within their generated fractions (`sampleEps_le`), and the honest nodes' `1`. -/
+noncomputable def source : Configuration.SourceFront certified MLDSA44.VarWitness
+    sourceState where
   rel := rel
   proj := proj
-  eps := sampleEpsSq
-  sound := sourceSound
-  eps_le := Configuration.SourceFront.eps_le_of_frac_sq certified sampleEpsSq_le_of_none
-    sampleEpsSq_le_sq
+  eps := sampleEps
+  sound := .of_rbr source_rbr_knowledge_soundness (program.roundError_final interp sampleEps)
+  eps_le := Configuration.SourceFront.eps_le_of_frac certified sampleEps_le
   oneNodes := Emulated.oneNodes
 
 instantiate_config GordieHowe.MLDSA44.Emulated.V2Params

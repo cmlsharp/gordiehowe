@@ -41,7 +41,6 @@ public import GordieHoweCheck.MDL.ECDSA.V2Params.GKR.H.E34
 public import GordieHoweCheck.MDL.ECDSA.V2Params.GKR.H.E35
 public import GordieHoweCheck.MDL.ECDSA.V2Params.GKR.H.E36
 public import GordieHoweCheck.MDL.ECDSA.V2Params.GKR.H.E37
-public import GordieHoweCheck.MDL.ECDSA.V2Params.GKR.H.E38
 public import GordieHoweCheck.MDL.ECDSA.V2Params.GKR.H.Header
 meta import GordieHoweCerts.Generated.MDL.ECDSA.V2Params.GKR.H
 import all GordieHoweCerts.Generated.MDL.ECDSA.V2Params.Program

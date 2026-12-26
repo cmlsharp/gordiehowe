@@ -5,7 +5,7 @@ module
 
 public import GordieHowe.Language.RealizedProgram.Encoding
 
-gh_format 7
+gh_format 8
 
 @[expose] public section
 
@@ -1639,7 +1639,7 @@ def «c.H» : Circuit :=
 
 /-- A GKR circuit of the program. -/
 def «c.A» : Circuit :=
-  { name := "A", domain := 1, predicates := [275, 277], entries := [.pred 275, .pred 277, .realization (.logup 0 0 none), .realization (.logup 1 0 none)], inputs := [.pub 608 1 256, .pub 609 257 256, .pub 610 513 256, .pub 632 769 128, .pub 634 897 1, .realizationPub (.weights 0 none) 898 128, .realizationPub (.weights 1 none) 1026 2048, .committed 595 3074 8192, .committed 596 11266 512, .committed 597 11778 512, .committed 599 12290 512, .committed 600 12802 512, .committed 603 13314 256, .committed 612 13570 512, .committed 613 14082 512, .committed 614 14594 512, .committed 615 15106 512, .committed 617 15618 1, .committed 618 15619 1, .committed 619 15620 1, .committed 620 15621 1, .committed 622 15622 1, .committed 623 15623 1, .committed 624 15624 1, .committed 625 15625 1, .committed 626 15626 1, .committed 627 15627 1, .committed 629 15628 512, .committed 630 16140 512, .committed 631 16652 512, .committed 633 17164 2048, .pad 609 19212 256, .pad 610 19468 256, .pad 632 19724 128, .batchPads 1 19852 21, .batchPads 2 19873 29], publicInputs := 3074, inputCount := 19902, layers := 14, wires := 42523 }
+  { name := "A", domain := 1, predicates := [275, 277], entries := [.pred 275, .pred 277, .realization (.logup 0 0), .realization (.logup 1 0)], inputs := [.pub 608 1 256, .pub 609 257 256, .pub 610 513 256, .pub 632 769 128, .pub 634 897 1, .realizationPub (.weights 0) 898 128, .realizationPub (.weights 1) 1026 2048, .committed 595 3074 8192, .committed 596 11266 512, .committed 597 11778 512, .committed 599 12290 512, .committed 600 12802 512, .committed 603 13314 256, .committed 612 13570 512, .committed 613 14082 512, .committed 614 14594 512, .committed 615 15106 512, .committed 617 15618 1, .committed 618 15619 1, .committed 619 15620 1, .committed 620 15621 1, .committed 622 15622 1, .committed 623 15623 1, .committed 624 15624 1, .committed 625 15625 1, .committed 626 15626 1, .committed 627 15627 1, .committed 629 15628 512, .committed 630 16140 512, .committed 631 16652 512, .committed 633 17164 2048, .pad 609 19212 256, .pad 610 19468 256, .pad 632 19724 128, .batchPads 1 19852 21, .batchPads 2 19873 29], publicInputs := 3074, inputCount := 19902, layers := 14, wires := 42523 }
 
 /-- The realized program of `falcon-emulated-wide`. Sealed: importers see the name, not the body; only the modules that check the program import it with `import all`. -/
 @[no_expose, irreducible] def program : RealizedProgram :=
@@ -3136,10 +3136,9 @@ def «c.A» : Circuit :=
     circuits := [
       «c.H»,
       «c.A»],
-    realizationCircuits := [((.logup 0 0 none), 1), ((.logup 1 0 none), 1)],
+    realizationCircuits := [((.logup 0 0), 1), ((.logup 1 0), 1)],
     convs := [],
     rangeMessages := [],
-    redraws := [],
     sealing := .unsealed }
 
 end GordieHowe.Generated.Falcon512.Emulated.QROMParams.Program

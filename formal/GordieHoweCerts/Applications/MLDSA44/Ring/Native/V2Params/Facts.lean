@@ -197,7 +197,7 @@ theorem cell_classes : (List.range program.values.length).all (fun v =>
         (inv := heldInv σ embedData.V)
     (held := heldB σ embedData.V) ?_ rfl (fun _ h => mem_of_heldB h) ?_
   · change Generated.MLDSA44.Ring.Native.V2Params.SourceRoles.roles.all
-      (rowB Generated.MLDSA44.Native.V2Params.Names.names.toMldsaNNames
+      (rowB Generated.MLDSA44.Native.V2Params.Names.names
           Generated.MLDSA44.Native.V2Params.Names.roleSlots
             [(names.ringTr : ℕ), names.ringKeys, names.ringMu, names.z, names.hintOffset,
             names.hintSlack,
@@ -252,7 +252,7 @@ theorem role_coordinates {msgLen : ℕ} (y : RingIn msgLen) {v j : ℕ}
       names.memberTableDigests]) (val := σ.val) (inv := heldInv σ embedData.V)
     (held := heldB σ embedData.V) ?_ rfl (fun _ h => mem_of_heldB h) ?_ hs hc hpad
   · change Generated.MLDSA44.Ring.Native.V2Params.SourceRoles.roles.all
-      (roleRowB Generated.MLDSA44.Native.V2Params.Names.names.toMldsaNNames
+      (roleRowB Generated.MLDSA44.Native.V2Params.Names.names
           Generated.MLDSA44.Native.V2Params.Names.roleSlots
             [(names.ringTr : ℕ), names.ringKeys, names.ringMu, names.memberTablePowers,
       names.memberTableDigests]

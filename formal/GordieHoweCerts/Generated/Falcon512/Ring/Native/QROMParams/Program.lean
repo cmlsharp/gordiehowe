@@ -5,7 +5,7 @@ module
 
 public import GordieHowe.Language.RealizedProgram.Encoding
 
-gh_format 7
+gh_format 8
 
 @[expose] public section
 
@@ -586,7 +586,7 @@ def «p.enc.slack» : Predicate :=
 
 /-- A GKR circuit of the program. -/
 def «c.A» : Circuit :=
-  { name := "A", domain := 0, predicates := [14, 15, 16, 0, 1, 4, 6, 8], entries := [.typeCheck 14, .typeCheck 15, .typeCheck 16, .pred 0, .pred 1, .pred 4, .pred 6, .pred 8, .realization (.logup 0 0 none), .realization (.logup 0 1 none), .realization (.logup 0 2 none), .realization (.logup 1 0 none), .realization (.logup 1 1 none)], inputs := [.pub 4 1 512, .pub 21 513 512, .pub 22 1025 64, .pub 23 1089 512, .pub 24 1601 512, .pub 25 2113 1, .pub 26 2114 512, .pub 37 2626 1, .realizationPub (.weights 0 none) 2627 64, .realizationPub (.weights 1 none) 2691 189, .committed 5 2880 512, .committed 6 3392 6, .committed 8 3398 512, .committed 9 3910 512, .committed 10 4422 511, .committed 12 4933 3072, .committed 13 8005 6144, .committed 14 14149 5120, .committed 15 19269 102, .committed 16 19371 85, .committed 17 19456 6, .committed 18 19462 6, .committed 27 19468 1, .committed 28 19469 1, .committed 29 19470 1, .committed 30 19471 1, .committed 32 19472 64, .committed 33 19536 64, .committed 34 19600 64, .committed 35 19664 189, .committed 36 19853 189, .batchPads 0 20042 24, .batchPads 1 20066 25], publicInputs := 2880, inputCount := 20091, layers := 14, wires := 83766 }
+  { name := "A", domain := 0, predicates := [14, 15, 16, 0, 1, 4, 6, 8], entries := [.typeCheck 14, .typeCheck 15, .typeCheck 16, .pred 0, .pred 1, .pred 4, .pred 6, .pred 8, .realization (.logup 0 0), .realization (.logup 0 1), .realization (.logup 0 2), .realization (.logup 1 0), .realization (.logup 1 1)], inputs := [.pub 4 1 512, .pub 21 513 512, .pub 22 1025 64, .pub 23 1089 512, .pub 24 1601 512, .pub 25 2113 1, .pub 26 2114 512, .pub 37 2626 1, .realizationPub (.weights 0) 2627 64, .realizationPub (.weights 1) 2691 189, .committed 5 2880 512, .committed 6 3392 6, .committed 8 3398 512, .committed 9 3910 512, .committed 10 4422 511, .committed 12 4933 3072, .committed 13 8005 6144, .committed 14 14149 5120, .committed 15 19269 102, .committed 16 19371 85, .committed 17 19456 6, .committed 18 19462 6, .committed 27 19468 1, .committed 28 19469 1, .committed 29 19470 1, .committed 30 19471 1, .committed 32 19472 64, .committed 33 19536 64, .committed 34 19600 64, .committed 35 19664 189, .committed 36 19853 189, .batchPads 0 20042 24, .batchPads 1 20066 25], publicInputs := 2880, inputCount := 20091, layers := 14, wires := 83766 }
 
 /-- The realized program of `falcon-ring-native-wide`. Sealed: importers see the name, not the body; only the modules that check the program import it with `import all`. -/
 @[no_expose, irreducible] def program : RealizedProgram :=
@@ -740,10 +740,9 @@ def «c.A» : Circuit :=
     batches := [{ name := "norm.center", domain := 0, operands := .columns, degree := 2, instances := 1024, width := 4, rounds := 8, pads := 24, skipDomain := "integers", parts := [2], merged := false, terminal := .products }, { name := "norm.column1", domain := 0, operands := .columns, degree := 2, instances := 2048, width := 4, rounds := 9, pads := 25, skipDomain := "integers", parts := [5, 7], merged := false, terminal := .products }],
     circuits := [
       «c.A»],
-    realizationCircuits := [((.logup 0 0 none), 0), ((.logup 0 1 none), 0), ((.logup 0 2 none), 0), ((.logup 1 0 none), 0), ((.logup 1 1 none), 0)],
+    realizationCircuits := [((.logup 0 0), 0), ((.logup 0 1), 0), ((.logup 0 2), 0), ((.logup 1 0), 0), ((.logup 1 1), 0)],
     convs := [],
     rangeMessages := [],
-    redraws := [],
     sealing := .unsealed }
 
 end GordieHowe.Generated.Falcon512.Ring.Native.QROMParams.Program

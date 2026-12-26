@@ -458,7 +458,7 @@ variable (ir : RealizedProgram) [r : CellsReader]
   seqE (guardE (ir.domains.length != 0) ⟨0, 0, .nonempty⟩) <|
   seqE (chalValuesE ir S) <| seqE (batchesE ir) <| seqE (routesE ir S) <|
   seqE (ir.batchRoutesE S) <|
-  seqE (ir.logupHostsE S) <| seqE ir.logupRedrawHostsE <| seqE ir.redrawWeightsE <|
+  seqE (ir.logupHostsE S) <|
   seqE (ir.alphasE S) <|
   seqE (ir.macHostsE S) <| seqE (ir.entriesE S) (typesE ir)
 

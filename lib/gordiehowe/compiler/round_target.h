@@ -10,49 +10,46 @@
 // chosen at that target (compiled_domain.h's choose_tableau), the batches'
 // skip widths and point forms too (kernel_width, batch_coordinate_points),
 // and the MACs' key form (mac.h). This pass, which runs after every
-// lowering, chooses the draws of the phase challenges.
+// lowering, chooses the grind of each phase's challenge point.
 //
-// A phase is one verifier message: the challenges of a field drawn in it
-// are decoded from one challenge point (system.h's challenges), so the
-// phase's error is the sum of its challenges' numerators over |K| (a union
-// bound over the challenges' events). A gadget that registered an amplifier
-// (SystemCore::amplifier) can be drawn again: a second copy of its checks
-// under fresh challenges of the same phase. Its event then has probability
-// at most (n / |K|)^2 for its numerator n, and the strengthened gadgets of
-// a phase together are charged one unit, 1 / |K| (ligero_choice.h's
-// pair_within_unit; compiled_domain.h's own_rounds).
+// A phase is one verifier message: the challenges of every field drawn in
+// it are decoded from one challenge point (system.h's challenges), so a
+// field K's error at the phase is the sum S_K of its challenges'
+// numerators over |K| (a union bound over the challenges' events), and the
+// phase's error is the sum over its fields, sum_K S_K / |K|. A phase may be
+// ground (random/transcript.h, "Grinding"): before its point the prover
+// writes a nonce, the point's first ceil(w / 8) stream bytes pass only when
+// their first w bits are zero, and the phase's challenges are read from
+// the stream after them. A fixed transcript up to the nonce then passes and
+// draws challenges in a field's bad event with probability at most
+// S_K / |K| times 2^-w: the w bits and the challenges are independent parts
+// of one uniform stream. One grind at a phase's point divides every field's
+// sum at that phase.
 //
-// The rule, per field and phase whose plain sum S exceeds B:
-//   1. the candidates are the amplifiers all of whose challenges lie in the
-//      phase, by decreasing numerator (ties by name);
-//   2. while S' + 1 > B, S' the sum of the challenges not yet strengthened:
-//      if strengthening one candidate alone reaches S' - n + 1 <= B, the
-//      candidate of the smallest such n is taken (a second copy's prover
-//      work is its gadget's product or fraction tree over its records,
-//      whose count its numerator bounds, so the smaller numerator is the
-//      cheaper copy by the work model); otherwise the candidate of the
-//      largest numerator is taken, which leaves the fewest copies;
-//   3. a phase that still exceeds B when no candidate is left fails the
-//      compile, naming its largest challenge without a strengthening and
-//      the smallest error the phase reaches.
-// A gadget takes two draws or one: in every field here n^2 <= |K|, so a
-// third draw lowers no charge.
+// The rule, per phase, over its fields K with budgets B_K: the grind is
+// the least w with sum_K S_K / B_K <= 2^w (0 when the sum is at most 1),
+// computed exactly as sum_K S_K prod_{L != K} B_L <= 2^w prod_L B_L, and at
+// most the transcript's kMaxGrindBits (16), the one limit on a grind. Then
+// the phase's error, sum_K S_K 2^-w / |K|, is at most the largest field's
+// round target max_K B_K / |K|, and every field's own share S_K 2^-w / |K|
+// is at most its B_K / |K| (compiled_domain.h's own_rounds, the phase
+// round's grind). A phase that needs more fails the compile, naming the
+// field or the phase's fields. Every challenge with a positive numerator
+// must be of a field with a budget; one that is not fails the compile.
 //
-// The choices are recorded in the system's records
-// (PlanRecords::strengthened, Charge::copies), the lowering's summary
-// (which the system digest and a runtime file's identity hold) and the plan's
-// charges (CompilePlan::PhaseCharge::copies).
+// The prover's search at w bits takes 2^w attempts on average. One attempt
+// took 0.52 to 0.63 us with SHA-256 and 0.63 to 0.82 us with SHA-384 on one
+// thread of an x86-64 server. The largest grinds of the
+// measured programs are ML-DSA-44 emulated's at the highest target: 13
+// bits at v2 (5.19 ms on one thread, 1.50 ms on four) and 14 at v2q (13.47
+// ms and 3.55 ms). The compile report lists every ground phase per domain
+// with its bits w and its expected attempts 2^w (text only: in no key and
+// no digest).
 //
-// The strengthening policy: a costly amplifier (SystemCore::Amplifier::
-// costly: the range lookups' second fraction tree) is a candidate only
-// when every domain of the field allows it (DomainProfile::
-// allow_second_lookup). A phase the target asks more of than the policy
-// allows fails the compile as in step 3, naming the policy.
-//
-// Not covered, a compile error when the target asks for them: a challenge
-// whose gadget registered no amplifier (assert_in's alpha and gamma, a
-// LogUp challenge shared with assert_in, an application's own challenge);
-// a gadget whose challenges fall in different phases.
+// The choices are recorded in the system's records (PlanRecords::
+// phase_grinds), which compile() copies into the plan (CompilePlan::
+// phase_grind), and the lowering's summary (which the system digest and a
+// runtime file's identity hold).
 
 #ifndef PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_COMPILER_ROUND_TARGET_H_
 #define PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_COMPILER_ROUND_TARGET_H_
@@ -61,25 +58,45 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
-#include <set>
 #include <string>
 #include <tuple>
 #include <utility>
 #include <vector>
 
+#include "gordiehowe/compiler/ligero_choice.h"
 #include "gordiehowe/compiler/lowering.h"
 #include "gordiehowe/core.h"
 #include "gordiehowe/expr.h"
 #include "gordiehowe/system_core.h"
+#include "random/transcript.h"
 
 namespace proofs::gordiehowe::compiler {
+
+// The least w with S <= B 2^w (0 when S <= B), or kMaxGrindBits + 1 when no
+// w up to kMaxGrindBits meets it (B = 0 included).
+inline unsigned phase_grind_bits(const Bound &s, const Bound &b) {
+  for (unsigned w = 0; w <= kMaxGrindBits; ++w)
+    if (!(s > bound_mul(b, Bound(uint64_t{1} << w)))) return w;
+  return kMaxGrindBits + 1;
+}
+
+// The least w with sum_K S_K / B_K <= 2^w over the pairs (S_K, B_K) of
+// SUMS, every B_K positive: phase_grind_bits of sum_K S_K prod_{L != K} B_L
+// over prod_L B_L, exactly (bound_mul and bound_add fail on an overflow).
+inline unsigned phase_sum_grind_bits(const std::vector<std::pair<Bound, Bound>> &sums) {
+  Bound prod = 1;
+  for (const auto &sb : sums) prod = bound_mul(prod, sb.second);
+  Bound total = 0;
+  for (const auto &sb : sums) total = bound_add(total, bound_mul(sb.first, prod / sb.second));
+  return phase_grind_bits(total, prod);
+}
 
 template <class S>
 class RoundTargetLowering final : public BasicLowering<S> {
  public:
   std::string name() const override { return "round-target"; }
-  // Whether the pass strengthened a gadget: a system it leaves as it is
-  // records no summary, so its digest does not name the pass.
+  // Whether the pass ground a phase: a system it leaves as it is records
+  // no summary, so its digest does not name the pass.
   bool ran() const { return ran_; }
   LoweringSummary summary() const override { return summary_; }
 
@@ -90,26 +107,22 @@ class RoundTargetLowering final : public BasicLowering<S> {
     // Each field's budget: the least over its domains.
     std::map<FieldKey, uint64_t> budget;
     std::map<FieldKey, std::string> domain;
-    // Whether the field's domains all allow a costly second draw.
-    std::map<FieldKey, bool> costly_ok;
     for (const auto &d : sys.domains()) {
       const auto bd = d->round_budget();
       if (!bd) continue;
       const FieldKey k{d->field_id, d->fobj};
-      costly_ok[k] = (costly_ok.count(k) == 0 || costly_ok[k]) &&
-                     d->allow_second_lookup();
       auto it = budget.find(k);
       if (it == budget.end() || *bd < it->second) budget[k] = *bd;
       domain[k] = d->name;
     }
     if (budget.empty()) return;
 
-    // The challenges' numerators at one draw: a source challenge's summed
-    // degree over the predicates that read it, a realization's declared
-    // charge (its exact numerator when it has one).
+    // The challenges' numerators: a source challenge's summed degree over
+    // the predicates that read it, a realization's declared charge (its
+    // exact numerator when it has one).
     std::map<size_t, Bound> num;
-    std::map<std::string, size_t> by_label;
     {
+      std::map<std::string, size_t> by_label;
       const auto &N = b.graph().nodes;
       for (size_t id = 0; id < N.size(); ++id)
         if (N[id].kind == Kind::kChallenge) by_label[N[id].name] = id;
@@ -132,236 +145,90 @@ class RoundTargetLowering final : public BasicLowering<S> {
       }
     }
     const std::vector<size_t> phase = b.phases();
-    using Key = std::tuple<size_t, const void *, size_t>;
-    std::map<Key, std::vector<size_t>> groups;
+    // Per phase, per field: the challenges.
+    std::map<size_t, std::map<FieldKey, std::vector<size_t>>> groups;
     {
       const auto &N = b.graph().nodes;
       for (const auto &[id, n] : num) {
-        if (budget.count({N[id].field, N[id].fobj}) == 0) continue;
-        groups[Key{N[id].field, N[id].fobj, phase.at(id)}].push_back(id);
-      }
-    }
-    std::set<size_t> used;
-    for (const auto &[key, ids] : groups) {
-      const FieldKey fk{std::get<0>(key), std::get<1>(key)};
-      const Bound B = Bound(budget.at(fk));
-      Bound plain = 0;
-      for (size_t id : ids) plain = bound_add(plain, num.at(id));
-      if (!(plain > B)) continue;
-      const Bound before = plain;
-      const std::set<size_t> in_phase(ids.begin(), ids.end());
-      // The candidates: (numerator, amplifier), largest first.
-      struct Candidate {
-        Bound n;
-        size_t amp;
-      };
-      std::vector<Candidate> cands;
-      const auto &amps = sys.amplifiers();
-      // Whether the policy kept a costly amplifier of the phase out.
-      bool refused = false;
-      for (size_t a = 0; a < amps.size(); ++a) {
-        if (used.count(a) != 0 || amps[a].challenges.empty()) continue;
-        bool all = true;
-        Bound n = 0;
-        for (size_t c : amps[a].challenges) {
-          all = all && in_phase.count(c) != 0;
-          if (all) n = bound_add(n, num.at(c));
-        }
-        if (all && amps[a].costly && !costly_ok.at(fk)) {
-          refused = true;
+        const FieldKey fk{N[id].field, N[id].fobj};
+        if (budget.count(fk) == 0) {
+          // A challenge of a field with no round target: its error would
+          // enter no phase's grind.
+          if (n != 0)
+            fail("phase " + std::to_string(phase.at(id)) + ": the challenge '" +
+                 N[id].name + "' (numerator " + bound_str(n) +
+                 ") is of a field no domain gives a round target");
           continue;
         }
-        if (all) cands.push_back({n, a});
+        groups[phase.at(id)][fk].push_back(id);
       }
-      std::sort(cands.begin(), cands.end(),
-                [&](const Candidate &x, const Candidate &y) {
-                  if (x.n != y.n) return x.n > y.n;
-                  return amps[x.amp].name < amps[y.amp].name;
-                });
-      std::set<size_t> strengthened_ids;
-      bool any = false;
-      std::string chosen;
-      while (bound_add(plain, Bound(1)) > B && !cands.empty()) {
-        // The smallest candidate that reaches the target alone, else the
-        // largest.
-        size_t pick = 0;
-        const char *rule = "largest numerator";
-        for (size_t i = cands.size(); i-- > 0;)
-          if (!(bound_add(plain - cands[i].n, Bound(1)) > B)) {
-            pick = i;
-            rule = "smallest numerator that reaches the target";
-            break;
-          }
-        const Candidate c = cands[pick];
-        cands.erase(cands.begin() + long(pick));
-        const std::string label = strengthen(b, c.amp, c.n);
-        used.insert(c.amp);
-        for (size_t x : sys.amplifiers()[c.amp].challenges)
-          strengthened_ids.insert(x);
-        plain = plain - c.n;
-        any = true;
-        chosen += (chosen.empty() ? "" : ", ") + label + " (" +
-                  bound_str(c.n) + ", by " + rule + ")";
-      }
-      const Bound after = any ? bound_add(plain, Bound(1)) : plain;
-      const auto &N = b.graph().nodes;
-      const std::string where =
-          "domain " + domain.at(fk) + ", phase " +
-          std::to_string(std::get<2>(key)) + ": the round target " +
-          bound_str(B) + "/|K|";
-      if (after > B) {
-        // The largest challenge left at one draw.
-        size_t worst = SIZE_MAX;
-        for (size_t id : ids)
-          if (strengthened_ids.count(id) == 0 &&
-              (worst == SIZE_MAX || num.at(id) > num.at(worst)))
-            worst = id;
-        fail(where + " cannot be met: " +
-             (worst == SIZE_MAX
-                  ? std::string("every challenge of the phase is drawn twice")
-                  : "the challenge '" + N[worst].name + "', of numerator " +
-                        bound_str(num.at(worst)) +
-                        ", has no strengthening the compiler applies" +
-                        (refused ? " under the domain's strengthening policy "
-                                   "(allow_second_lookup = false: no second "
-                                   "draw of a range lookup's challenge)"
-                                 : "")) +
-             ", and the phase's smallest reachable error is " +
-             bound_str(after) + "/|K| (" +
-             (chosen.empty() ? std::string("no gadget")
-                             : "after a second draw of " + chosen) +
-             ")");
-      }
-      summary_.report.push_back(where + ": the challenges' sum " +
-                                bound_str(before) + " becomes " +
-                                bound_str(after) + " with a second draw of " +
-                                chosen);
     }
-    // A copy declares nothing a lowering would have to realize.
-    size_t req = 0;
-    for (const auto &d : sys.domains()) req += d->pending_requests();
-    if (req != 0 || sys.pending_equalities() != 0)
-      fail("the round target's pass: a gadget's second copy declared a "
-           "range request or an equality, which no lowering runs after it "
-           "to realize");
+    const auto &N = b.graph().nodes;
+    for (const auto &[ph, fields] : groups) {
+      unsigned w = 0;
+      // Per field: the report's head (domain, phase, target) and its sum's
+      // text and bits.
+      std::vector<std::tuple<std::string, std::string, unsigned>> shares;
+      // The fields' (S_K, B_K), for the phase's sum.
+      std::vector<std::pair<Bound, Bound>> sums;
+      for (const auto &[fk, ids] : fields) {
+        const Bound B = Bound(budget.at(fk));
+        Bound s = 0;
+        size_t worst = ids.front();
+        for (size_t id : ids) {
+          s = bound_add(s, num.at(id));
+          if (num.at(id) > num.at(worst)) worst = id;
+        }
+        sums.push_back({s, B});
+        const unsigned wk = phase_grind_bits(s, B);
+        const std::string where = "domain " + domain.at(fk) + ", phase " +
+                                  std::to_string(ph) + ": the round target " +
+                                  bound_str(B) + "/|K|";
+        if (wk > kMaxGrindBits)
+          fail(where + " cannot be met: the challenges' sum " + bound_str(s) +
+               " (the largest '" + N[worst].name + "', of numerator " +
+               bound_str(num.at(worst)) + ") needs a grind of more than " +
+               std::to_string(kMaxGrindBits) + " bits, the most a phase takes");
+        shares.emplace_back(where, bound_str(s), wk);
+        w = std::max(w, wk);
+      }
+      // The phase's grind (every B_K is positive: a zero budget failed
+      // above).
+      const unsigned wp = phase_sum_grind_bits(sums);
+      if (wp > kMaxGrindBits)
+        fail("phase " + std::to_string(ph) +
+             ": the round targets cannot be met: the fields' summed error " +
+             "needs a grind of more than " + std::to_string(kMaxGrindBits) +
+             " bits, the most a phase takes");
+      const bool summed = wp > w;
+      w = std::max(w, wp);
+      if (w == 0) continue;
+      // The report: each domain of the phase with its share and the
+      // phase's grind, w bits and 2^w expected attempts.
+      const std::string ground = "; the phase is ground by " +
+                                 std::to_string(w) + " bits, 2^" +
+                                 std::to_string(w) + " = " +
+                                 std::to_string(uint64_t{1} << w) +
+                                 " expected attempts";
+      for (const auto &[where, s, wk] : shares)
+        summary_.report.push_back(
+            where + ": the challenges' sum " + s +
+            (wk == 0 ? " needs no grind" : " needs a grind of " +
+                                               std::to_string(wk) + " bits") +
+            ground);
+      if (summed)
+        summary_.report.push_back("phase " + std::to_string(ph) +
+                                  ": the fields' summed error needs a grind of " +
+                                  std::to_string(wp) + " bits" + ground);
+      put_str(summary_.descr, "phase-grind");
+      put_u64(summary_.descr, ph);
+      put_u64(summary_.descr, w);
+      b.records().phase_grinds.push_back({ph, w});
+      ran_ = true;
+    }
   }
 
  private:
-  // Declares the second copy of amplifier AMP, of numerator N, and records
-  // it; returns its label for the report.
-  std::string strengthen(ConstraintSystemBuilder<S> &b, size_t amp,
-                         const Bound &n) {
-    auto &sys = b.system();
-    // A copy of the amplifier: its closure may register amplifiers of its
-    // own, which moves the list.
-    const auto a = sys.amplifiers()[amp];
-    const unsigned copies = 2;
-    PlanRecords::Strengthened rec;
-    rec.gadget = a.name;
-    rec.copies = copies;
-    rec.numerator = n;
-    {
-      const auto &N = b.graph().nodes;
-      for (size_t c : a.challenges) rec.challenges.push_back(N[c].name);
-    }
-    // Every predicate with a degree in one of the gadget's challenges is
-    // one of the gadget's own, which the copy declares again: a predicate
-    // outside it would be checked at the first draw alone while its degree
-    // is charged as two draws.
-    // Per challenge, the degrees in it of the gadget's predicates, one per
-    // predicate that reads it.
-    std::vector<std::vector<size_t>> own_degrees(a.challenges.size());
-    std::vector<size_t> preds_before;
-    for (const auto &d : sys.domains()) {
-      const auto degs = d->predicate_degrees();
-      preds_before.push_back(degs.size());
-      for (size_t k = 0; k < degs.size(); ++k)
-        for (const auto &[c, deg] : degs[k].second) {
-          const auto at =
-              std::find(a.challenges.begin(), a.challenges.end(), c);
-          if (at == a.challenges.end()) continue;
-          if (d->index != a.own.domain || k < a.own.begin || k >= a.own.end)
-            fail("the round target's pass: the challenge '" +
-                 b.graph().nodes[c].name + "' of '" + a.name +
-                 "' is drawn a second time and the predicate '" +
-                 degs[k].first + "' of domain " + d->name +
-                 ", which is not one of the gadget's own, reads it (degree " +
-                 (deg == kCircuitDegree ? std::string("of a circuit")
-                                        : std::to_string(deg)) +
-                 "): the second copy does not check it again");
-          own_degrees[size_t(at - a.challenges.begin())].push_back(deg);
-        }
-    }
-    const size_t first = b.graph().nodes.size();
-    const std::vector<size_t> fresh = a.again(copies);
-    const auto &N = b.graph().nodes;
-    if (fresh.size() != a.challenges.size())
-      fail("the round target's pass: the second copy of '" + a.name +
-           "' has " + std::to_string(fresh.size()) + " challenges for " +
-           std::to_string(a.challenges.size()));
-    for (size_t i = 0; i < fresh.size(); ++i) {
-      const size_t c = fresh[i];
-      if (c < first || c >= N.size() || N[c].kind != Kind::kChallenge ||
-          N[c].field != N[a.challenges[i]].field ||
-          N[c].fobj != N[a.challenges[i]].fobj ||
-          N[c].n != N[a.challenges[i]].n)
-        fail("the round target's pass: the second copy of '" + a.name +
-             "' does not draw a fresh challenge for '" +
-             N[a.challenges[i]].name + "'");
-      rec.redraws.push_back(N[c].name);
-    }
-    // A committed value among the copy's nodes would be chosen after the
-    // first copy's challenges.
-    for (size_t id = first; id < N.size(); ++id)
-      if (N[id].kind != Kind::kChallenge &&
-          N[id].kind != Kind::kPublicCompute && N[id].kind != Kind::kConstant)
-        fail("the round target's pass: the second copy of '" + a.name +
-             "' declares '" + N[id].name +
-             "', which is no challenge and no public value");
-    // The copy's predicates have, in its challenges, the degrees the
-    // gadget's own have in the first copy's, predicate by predicate: per
-    // challenge, the two lists of degrees are equal up to order.
-    {
-      std::vector<std::vector<size_t>> copy_degrees(fresh.size());
-      size_t di = 0;
-      for (const auto &d : sys.domains()) {
-        const auto degs = d->predicate_degrees();
-        for (size_t k = preds_before.at(di); k < degs.size(); ++k)
-          for (const auto &[c, deg] : degs[k].second) {
-            const auto at = std::find(fresh.begin(), fresh.end(), c);
-            if (at == fresh.end()) continue;
-            copy_degrees[size_t(at - fresh.begin())].push_back(deg);
-          }
-        ++di;
-      }
-      for (size_t i = 0; i < fresh.size(); ++i) {
-        std::sort(copy_degrees[i].begin(), copy_degrees[i].end());
-        std::sort(own_degrees[i].begin(), own_degrees[i].end());
-      }
-      for (size_t i = 0; i < fresh.size(); ++i)
-        if (copy_degrees[i] != own_degrees[i])
-          fail("the round target's pass: the second copy of '" + a.name +
-               "' does not declare the predicates of the first again (the "
-               "degrees in '" + N[fresh[i]].name + "' and in '" +
-               N[a.challenges[i]].name + "' differ)");
-    }
-    for (auto &ch : b.records().charges)
-      if (std::find(rec.challenges.begin(), rec.challenges.end(), ch.label) !=
-          rec.challenges.end())
-        ch.copies = copies;
-    put_str(summary_.descr, "strengthened");
-    put_str(summary_.descr, rec.gadget);
-    put_u64(summary_.descr, rec.copies);
-    put_u64(summary_.descr, rec.challenges.size());
-    for (size_t i = 0; i < rec.challenges.size(); ++i) {
-      put_str(summary_.descr, rec.challenges[i]);
-      put_str(summary_.descr, rec.redraws[i]);
-    }
-    b.records().strengthened.push_back(rec);
-    ran_ = true;
-    return a.name;
-  }
-
   LoweringSummary summary_;
   bool ran_ = false;
 };

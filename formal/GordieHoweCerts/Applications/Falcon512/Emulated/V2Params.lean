@@ -38,9 +38,9 @@ The configuration is `GordieHowe.Configuration.ofCertified` at the generated cer
 (`GordieHowe.Generated.Falcon512.Emulated.V2Params.certified`), the source program's soundness at
 the selection's squared error (`source`) and the frontend (`frontend`).
 
-The figures: at most `1233` rounds, trees of at most `3710` leaves, `81` queried leaves, `3526`
-verifier queries, round errors at most `122880 / 2^140`, summed round errors at most
-`errorSumBound / 2^140`, `6782` positions and `32`-byte digests; the
+The figures: at most `1233` rounds, `16909518` chain inputs, trees of at most `3615` leaves, `76`
+queried leaves, `3461` verifier queries, round errors at most `122880 / 2^140`, summed round errors
+at most `errorSumBound / 2^140`, `6687` positions and `32`-byte digests; the
 loads are checked with granted points (`GordieHowe.Configuration.GrantedFacts`), and the argument
 is sealed.
 

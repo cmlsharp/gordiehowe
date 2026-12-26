@@ -21,15 +21,18 @@ declarations keep their names; their lemmas are in
 
 namespace GordieHowe.RealizedProgram
 
-/-- **The figures of a configuration's program**, as numerals: at most `rounds` rounds, trees of at
-most `N` leaves, `nq` queried leaves, `kq` verifier queries, `pos` positions, `k`-byte digests,
-every round error at most `errorMax / 2^errorExp` and every round's load passing the Chernoff test
-`2^-chernoff` at the point `zNum / zDen`, whether some source challenge is doubled, and whether every domain's loads pass on the default stream. The program's
-generated module `Figures` states them; the part `figuresPartB` of the program's check checks them
-(`ProgramFigures.Check`). -/
+/-- **The figures of a configuration's program**, as numerals: at most `rounds` rounds, `keys`
+chain inputs of the honest prover, trees of at most `N` leaves, `nq` queried leaves, `kq` verifier
+queries, `pos` positions, `k`-byte digests, every round error at most `errorMax / 2^errorExp` and
+every round's load passing the Chernoff test `2^-chernoff` at the point `zNum / zDen`, and whether
+every domain's loads pass on the default stream. The program's generated module `Figures` states them; the part `figuresPartB` of the
+program's check checks them (`ProgramFigures.Check`). -/
 structure ProgramFigures where
   /-- The rounds of the composite. -/
   rounds : Nat
+  /-- The chain inputs of the honest prover: the rounds and, at every grinding point, its nonce
+  candidates past the first (`ProgramFigures.Check.keys_eq`). -/
+  keys : Nat
   /-- The leaves of the largest tree. -/
   N : Nat
   /-- The queried leaves. -/
@@ -50,8 +53,6 @@ structure ProgramFigures where
   zNum : Nat
   /-- The denominator of that point. -/
   zDen : Nat
-  /-- Some source challenge is doubled (`FigCheck.doubledSourcesB`). -/
-  doubledSources : Bool
   /-- Every domain's loads pass on the default stream (`FigCheck.DomainFig.defaultGoodB`): the
   program's facts then include `ProgramFigures.DefaultLoadsOk`. -/
   defaultLoads : Bool

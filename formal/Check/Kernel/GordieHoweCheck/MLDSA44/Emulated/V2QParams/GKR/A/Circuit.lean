@@ -8,7 +8,6 @@ public import GordieHoweCheck.MLDSA44.Emulated.V2QParams.GKR.A.E1
 public import GordieHoweCheck.MLDSA44.Emulated.V2QParams.GKR.A.E2
 public import GordieHoweCheck.MLDSA44.Emulated.V2QParams.GKR.A.E3
 public import GordieHoweCheck.MLDSA44.Emulated.V2QParams.GKR.A.E4
-public import GordieHoweCheck.MLDSA44.Emulated.V2QParams.GKR.A.E5
 public import GordieHoweCheck.MLDSA44.Emulated.V2QParams.GKR.A.Header
 meta import GordieHoweCerts.Generated.MLDSA44.Emulated.V2QParams.GKR.A
 import all GordieHoweCerts.Generated.MLDSA44.Emulated.V2QParams.Program

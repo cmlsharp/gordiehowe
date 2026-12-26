@@ -542,8 +542,8 @@ variable (ir) in
 /-- **The challenge `δ`**: coordinate `0` of the challenge value. -/
 def deltaAt (rd : ir.Valuation I) : (I (s.field ir)).K := ir.evalE rd (s.field ir) (.leaf s.delta) 0
 
-/-- **The selection with `δ` read from the value `v`**: the shape `s` at another challenge value
-(the route's copy at a redraw), every other identifier `s`'s. Reducible, so the selection's field
+/-- **The selection with `δ` read from the value `v`**: the shape `s` at another challenge value,
+every other identifier `s`'s. Reducible, so the selection's field
 and readings at `s.withDelta v` are `s`'s for instance search. -/
 @[reducible] def withDelta (v : ℕ) : SelectShape := { s with delta := v }
 

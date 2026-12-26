@@ -261,7 +261,6 @@ noncomputable instance honest : Native.MldsaNativeHonest Pg RealizedProgram.fq6 
     · exact Pg.inSource_of_realization ho
     · exact Pg.inSource_of_type_not_source hv hs
   preds_cover := Generated.MLDSA44.Ring.Carrier.V2Params.NativeSource.Names.preds_cover
-  copies := .of_nil rfl
   aCells_eq := Generated.MLDSA44.Ring.Carrier.V2Params.NativeSource.Names.aCells_eq
   aCellOf_roles := Generated.MLDSA44.Ring.Carrier.V2Params.NativeSource.Names.aCellOf_roles
   keyKinds := ⟨Generated.MLDSA44.Ring.Carrier.V2Params.NativeSource.ShapeFacts.value_key_2ea_5fhat_kind,

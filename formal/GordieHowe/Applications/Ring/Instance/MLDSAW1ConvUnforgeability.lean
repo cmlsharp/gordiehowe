@@ -49,12 +49,13 @@ variable {T : ℕ} {Msg : Type} {N reps : ℕ}
   {ι : Type} {τ : SPTerm ι} {Mg : Merges τ} {nr : ι → ℕ}
   {P : (j : ι) → ProtocolSpec (nr j)} [∀ j i, Fintype ((P j).Challenge i)]
   [∀ j i, DecidableEq ((P j).Challenge i)] [∀ j i, Nonempty ((P j).Challenge i)]
-  {Sc : SPBCS Mg P (W1ExpStmt (concretePrimitivesKeyGen Pm) Msg N) kh kN kS L e}
+  {γ : GrindRoles nr}
+  {Sc : SPBCS Mg (withGrindingP P γ) (W1ExpStmt (concretePrimitivesKeyGen Pm) Msg N) kh kN kS L e}
   {Λ : SiteLayout Mg} {b : ℕ} [∀ j i, Fintype ((Sc.comp j).MessageWrite i)]
   {E : (j : ι) → (Sc.comp j).Encoder}
   {Vr : W1ExpStmt (concretePrimitivesKeyGen Pm) Msg N → FullTr P τ → Bool}
-  {Qs : ∀ x, Sc.IOPQueries Vr x} {hb : Sc.FormatBounds Qs b b} {R : Type} [Fintype R]
-  [DecidableEq R] [Nonempty R]
+  {Qs : ∀ x, Sc.IOPQueries (withGrindingV Vr γ) x} {hb : Sc.FormatBounds Qs b b}
+  {G : Internal.GrindSearch Sc} {R : Type} [Fintype R] [DecidableEq R] [Nonempty R]
   {honest : RingSignature.RingWitOf (FIPSSignature Pm (concretePrimitivesKeyGen Pm)) → R →
     CausalProver P τ (W1ExpStmt (concretePrimitivesKeyGen Pm) Msg N)}
   {adm : KeyRing (PubKey Pm (concretePrimitivesKeyGen Pm)) N → Prop}
@@ -69,14 +70,14 @@ local notation "Bc" => w1ConcreteBase Pm O MO βmin tol kr D (RMsg := Msg) bmc
 local notation "Bf" => freshBase (concretePrimitivesKeyGen Pm) O MO βmin tol (concreteEnc Pm) kr D bmc
 local notation "X₀f" => W1ExpStmt (concretePrimitivesKeyGen Pm) Msg N
 local notation "PSc" => w1PS sp (concretePrimitivesKeyGen Pm) O βmin tol (concreteEnc Pm) Lh bmc Sc Λ
-  E hb honest
+  E hb G honest
 local notation "PSn" => w1PSNonempty sp (concretePrimitivesKeyGen Pm) O βmin tol (concreteEnc Pm) Lh
-  bmc Sc Λ E hb honest
+  bmc Sc Λ E hb G honest
 local notation "chkN" => fun (x : RingSignature.RingStmt (freshBase (concretePrimitivesKeyGen Pm) O
   MO βmin tol (concreteEnc Pm) kr D bmc)) =>
   decide (Subtype.val (RingSignature.RingStmtOf.ring x) ≠ [])
 local notation "PSh" => w1HPS sp (concretePrimitivesKeyGen Pm) O MO βmin tol (concreteEnc Pm) kr D bmc
-  (Sc) Λ E (hb) (honest) chkN
+  (Sc) Λ E (hb) G (honest) chkN
 local notation "Sf" => freshScheme (concretePrimitivesKeyGen Pm) O MO βmin tol (concreteEnc Pm) kr D
   bmc PSh adm
 attribute [local instance] admDecF
@@ -105,7 +106,8 @@ theorem w1ConvScheme44.insiderForgeProb_le
     {Pub : Type} (pub : X₀f → Pub) {δ : NNReal}
     (sim : SPBCS.RingSimulator Sc E Qs honest (w1ExpRel (concretePrimitivesKeyGen Pm) (concreteEnc
       Pm) bmc adm) pub δ)
-    (X : RBRKnowledgeExtractor (w1ExpRel (concretePrimitivesKeyGen Pm) (concreteEnc Pm) bmc adm) Vr)
+    (X : RBRKnowledgeExtractor (w1ExpRel (concretePrimitivesKeyGen Pm) (concreteEnc Pm) bmc adm)
+      (withGrindingV Vr γ))
     (p₀ : Sc.Response b)
     (f₀ : PubKey Pm (concretePrimitivesKeyGen Pm) × Msg × FIPSSignature Pm (concretePrimitivesKeyGen Pm)) :
     insiderForgeProb A Q ≤
@@ -113,17 +115,18 @@ theorem w1ConvScheme44.insiderForgeProb_le
           (t + Q * ((Bc).qPub + (PSc).q) + 2 * N + kqOf Mg nr b b)
           Sc.senc.digestsPerInput Mg.nJ (maxError X.ε) +
       (ENNReal.ofReal (w1H3HopError (O := O) (MO := MO) (βmin := βmin) (tol := tol) (kr := kr) (D := D)
-          (sp := sp) (Sc := Sc) (Λ := Λ) (E := E) (hb := hb)
+          (sp := sp) (Sc := Sc) (Λ := Λ) (E := E) (hb := hb) (G := G)
           (honest := honest) (adm := adm) (Qs := Qs) (n := n) (Q := Q) t w) +
-        (w1H3CaseError (Λ := Λ) (E := E) (hb := hb) (honest := honest) (Q := Q) h A hS sim.VE pub
-          sim.Sim
-            sim.T p₀ X.Ext f₀ +
+        (w1H3CaseError (Λ := Λ) (E := E) (hb := hb) (G := G)
+          (honest := honest) (Q := Q) h A hS sim.VE pub
+          sim.Sim sim.T p₀ X.Ext f₀ +
           trCollAt (concretePrimitivesKeyGen Pm) n +
           Sc.simExtractionError (kqOf Mg nr b b) (maxError X.ε)
-            (Sc.niJointSimulatorProg Λ sim.VE.toViewRead b pub sim.Sim sim.T).q (t + w * (2 * N) +
+            (Sc.niGrindSimulatorProg Λ sim.VE.toViewRead b G pub sim.Sim sim.T).q
+              (t + w * (2 * N) +
               2 * Q) Q +
           ENNReal.ofReal (Sc.zkError δ (t + w * (2 * N) + 2 * Q) Q))) :=
-  w1ConvConcrete.insiderForgeProb_le isApproved_mldsa44 hk h hq c₀ A hS pub sim X p₀ f₀
+  Internal.w1ConvConcrete.insiderForgeProb_le isApproved_mldsa44 hk h hq c₀ A hS pub sim X p₀ f₀
 
 end Conv44
 
@@ -143,12 +146,13 @@ variable {T : ℕ} {Msg : Type} {N reps : ℕ}
   {ι : Type} {τ : SPTerm ι} {Mg : Merges τ} {nr : ι → ℕ}
   {P : (j : ι) → ProtocolSpec (nr j)} [∀ j i, Fintype ((P j).Challenge i)]
   [∀ j i, DecidableEq ((P j).Challenge i)] [∀ j i, Nonempty ((P j).Challenge i)]
-  {Sc : SPBCS Mg P (W1ExpStmt (concretePrimitivesKeyGen Pm) Msg N) kh kN kS L e}
+  {γ : GrindRoles nr}
+  {Sc : SPBCS Mg (withGrindingP P γ) (W1ExpStmt (concretePrimitivesKeyGen Pm) Msg N) kh kN kS L e}
   {Λ : SiteLayout Mg} {b : ℕ} [∀ j i, Fintype ((Sc.comp j).MessageWrite i)]
   {E : (j : ι) → (Sc.comp j).Encoder}
   {Vr : W1ExpStmt (concretePrimitivesKeyGen Pm) Msg N → FullTr P τ → Bool}
-  {Qs : ∀ x, Sc.IOPQueries Vr x} {hb : Sc.FormatBounds Qs b b} {R : Type} [Fintype R]
-  [DecidableEq R] [Nonempty R]
+  {Qs : ∀ x, Sc.IOPQueries (withGrindingV Vr γ) x} {hb : Sc.FormatBounds Qs b b}
+  {G : Internal.GrindSearch Sc} {R : Type} [Fintype R] [DecidableEq R] [Nonempty R]
   {honest : RingSignature.RingWitOf (FIPSSignature Pm (concretePrimitivesKeyGen Pm)) → R →
     CausalProver P τ (W1ExpStmt (concretePrimitivesKeyGen Pm) Msg N)}
   {adm : KeyRing (PubKey Pm (concretePrimitivesKeyGen Pm)) N → Prop}
@@ -163,14 +167,14 @@ local notation "Bc" => w1ConcreteBase Pm O MO βmin tol kr D (RMsg := Msg) bmc
 local notation "Bf" => freshBase (concretePrimitivesKeyGen Pm) O MO βmin tol (concreteEnc Pm) kr D bmc
 local notation "X₀f" => W1ExpStmt (concretePrimitivesKeyGen Pm) Msg N
 local notation "PSc" => w1PS sp (concretePrimitivesKeyGen Pm) O βmin tol (concreteEnc Pm) Lh bmc Sc Λ
-  E hb honest
+  E hb G honest
 local notation "PSn" => w1PSNonempty sp (concretePrimitivesKeyGen Pm) O βmin tol (concreteEnc Pm) Lh
-  bmc Sc Λ E hb honest
+  bmc Sc Λ E hb G honest
 local notation "chkN" => fun (x : RingSignature.RingStmt (freshBase (concretePrimitivesKeyGen Pm) O
   MO βmin tol (concreteEnc Pm) kr D bmc)) =>
   decide (Subtype.val (RingSignature.RingStmtOf.ring x) ≠ [])
 local notation "PSh" => w1HPS sp (concretePrimitivesKeyGen Pm) O MO βmin tol (concreteEnc Pm) kr D bmc
-  (Sc) Λ E (hb) (honest) chkN
+  (Sc) Λ E (hb) G (honest) chkN
 local notation "Sf" => freshScheme (concretePrimitivesKeyGen Pm) O MO βmin tol (concreteEnc Pm) kr D
   bmc PSh adm
 attribute [local instance] admDecF
@@ -199,7 +203,8 @@ theorem w1ConvScheme65.insiderForgeProb_le
     {Pub : Type} (pub : X₀f → Pub) {δ : NNReal}
     (sim : SPBCS.RingSimulator Sc E Qs honest (w1ExpRel (concretePrimitivesKeyGen Pm) (concreteEnc
       Pm) bmc adm) pub δ)
-    (X : RBRKnowledgeExtractor (w1ExpRel (concretePrimitivesKeyGen Pm) (concreteEnc Pm) bmc adm) Vr)
+    (X : RBRKnowledgeExtractor (w1ExpRel (concretePrimitivesKeyGen Pm) (concreteEnc Pm) bmc adm)
+      (withGrindingV Vr γ))
     (p₀ : Sc.Response b)
     (f₀ : PubKey Pm (concretePrimitivesKeyGen Pm) × Msg × FIPSSignature Pm (concretePrimitivesKeyGen Pm)) :
     insiderForgeProb A Q ≤
@@ -207,17 +212,18 @@ theorem w1ConvScheme65.insiderForgeProb_le
           (t + Q * ((Bc).qPub + (PSc).q) + 2 * N + kqOf Mg nr b b)
           Sc.senc.digestsPerInput Mg.nJ (maxError X.ε) +
       (ENNReal.ofReal (w1H3HopError (O := O) (MO := MO) (βmin := βmin) (tol := tol) (kr := kr) (D := D)
-          (sp := sp) (Sc := Sc) (Λ := Λ) (E := E) (hb := hb)
+          (sp := sp) (Sc := Sc) (Λ := Λ) (E := E) (hb := hb) (G := G)
           (honest := honest) (adm := adm) (Qs := Qs) (n := n) (Q := Q) t w) +
-        (w1H3CaseError (Λ := Λ) (E := E) (hb := hb) (honest := honest) (Q := Q) h A hS sim.VE pub
-          sim.Sim
-            sim.T p₀ X.Ext f₀ +
+        (w1H3CaseError (Λ := Λ) (E := E) (hb := hb) (G := G)
+          (honest := honest) (Q := Q) h A hS sim.VE pub
+          sim.Sim sim.T p₀ X.Ext f₀ +
           trCollAt (concretePrimitivesKeyGen Pm) n +
           Sc.simExtractionError (kqOf Mg nr b b) (maxError X.ε)
-            (Sc.niJointSimulatorProg Λ sim.VE.toViewRead b pub sim.Sim sim.T).q (t + w * (2 * N) +
+            (Sc.niGrindSimulatorProg Λ sim.VE.toViewRead b G pub sim.Sim sim.T).q
+              (t + w * (2 * N) +
               2 * Q) Q +
           ENNReal.ofReal (Sc.zkError δ (t + w * (2 * N) + 2 * Q) Q))) :=
-  w1ConvConcrete.insiderForgeProb_le isApproved_mldsa65 hk h hq c₀ A hS pub sim X p₀ f₀
+  Internal.w1ConvConcrete.insiderForgeProb_le isApproved_mldsa65 hk h hq c₀ A hS pub sim X p₀ f₀
 
 end Conv65
 
@@ -237,12 +243,13 @@ variable {T : ℕ} {Msg : Type} {N reps : ℕ}
   {ι : Type} {τ : SPTerm ι} {Mg : Merges τ} {nr : ι → ℕ}
   {P : (j : ι) → ProtocolSpec (nr j)} [∀ j i, Fintype ((P j).Challenge i)]
   [∀ j i, DecidableEq ((P j).Challenge i)] [∀ j i, Nonempty ((P j).Challenge i)]
-  {Sc : SPBCS Mg P (W1ExpStmt (concretePrimitivesKeyGen Pm) Msg N) kh kN kS L e}
+  {γ : GrindRoles nr}
+  {Sc : SPBCS Mg (withGrindingP P γ) (W1ExpStmt (concretePrimitivesKeyGen Pm) Msg N) kh kN kS L e}
   {Λ : SiteLayout Mg} {b : ℕ} [∀ j i, Fintype ((Sc.comp j).MessageWrite i)]
   {E : (j : ι) → (Sc.comp j).Encoder}
   {Vr : W1ExpStmt (concretePrimitivesKeyGen Pm) Msg N → FullTr P τ → Bool}
-  {Qs : ∀ x, Sc.IOPQueries Vr x} {hb : Sc.FormatBounds Qs b b} {R : Type} [Fintype R]
-  [DecidableEq R] [Nonempty R]
+  {Qs : ∀ x, Sc.IOPQueries (withGrindingV Vr γ) x} {hb : Sc.FormatBounds Qs b b}
+  {G : Internal.GrindSearch Sc} {R : Type} [Fintype R] [DecidableEq R] [Nonempty R]
   {honest : RingSignature.RingWitOf (FIPSSignature Pm (concretePrimitivesKeyGen Pm)) → R →
     CausalProver P τ (W1ExpStmt (concretePrimitivesKeyGen Pm) Msg N)}
   {adm : KeyRing (PubKey Pm (concretePrimitivesKeyGen Pm)) N → Prop}
@@ -257,14 +264,14 @@ local notation "Bc" => w1ConcreteBase Pm O MO βmin tol kr D (RMsg := Msg) bmc
 local notation "Bf" => freshBase (concretePrimitivesKeyGen Pm) O MO βmin tol (concreteEnc Pm) kr D bmc
 local notation "X₀f" => W1ExpStmt (concretePrimitivesKeyGen Pm) Msg N
 local notation "PSc" => w1PS sp (concretePrimitivesKeyGen Pm) O βmin tol (concreteEnc Pm) Lh bmc Sc Λ
-  E hb honest
+  E hb G honest
 local notation "PSn" => w1PSNonempty sp (concretePrimitivesKeyGen Pm) O βmin tol (concreteEnc Pm) Lh
-  bmc Sc Λ E hb honest
+  bmc Sc Λ E hb G honest
 local notation "chkN" => fun (x : RingSignature.RingStmt (freshBase (concretePrimitivesKeyGen Pm) O
   MO βmin tol (concreteEnc Pm) kr D bmc)) =>
   decide (Subtype.val (RingSignature.RingStmtOf.ring x) ≠ [])
 local notation "PSh" => w1HPS sp (concretePrimitivesKeyGen Pm) O MO βmin tol (concreteEnc Pm) kr D bmc
-  (Sc) Λ E (hb) (honest) chkN
+  (Sc) Λ E (hb) G (honest) chkN
 local notation "Sf" => freshScheme (concretePrimitivesKeyGen Pm) O MO βmin tol (concreteEnc Pm) kr D
   bmc PSh adm
 attribute [local instance] admDecF
@@ -293,7 +300,8 @@ theorem w1ConvScheme87.insiderForgeProb_le
     {Pub : Type} (pub : X₀f → Pub) {δ : NNReal}
     (sim : SPBCS.RingSimulator Sc E Qs honest (w1ExpRel (concretePrimitivesKeyGen Pm) (concreteEnc
       Pm) bmc adm) pub δ)
-    (X : RBRKnowledgeExtractor (w1ExpRel (concretePrimitivesKeyGen Pm) (concreteEnc Pm) bmc adm) Vr)
+    (X : RBRKnowledgeExtractor (w1ExpRel (concretePrimitivesKeyGen Pm) (concreteEnc Pm) bmc adm)
+      (withGrindingV Vr γ))
     (p₀ : Sc.Response b)
     (f₀ : PubKey Pm (concretePrimitivesKeyGen Pm) × Msg × FIPSSignature Pm (concretePrimitivesKeyGen Pm)) :
     insiderForgeProb A Q ≤
@@ -301,17 +309,18 @@ theorem w1ConvScheme87.insiderForgeProb_le
           (t + Q * ((Bc).qPub + (PSc).q) + 2 * N + kqOf Mg nr b b)
           Sc.senc.digestsPerInput Mg.nJ (maxError X.ε) +
       (ENNReal.ofReal (w1H3HopError (O := O) (MO := MO) (βmin := βmin) (tol := tol) (kr := kr) (D := D)
-          (sp := sp) (Sc := Sc) (Λ := Λ) (E := E) (hb := hb)
+          (sp := sp) (Sc := Sc) (Λ := Λ) (E := E) (hb := hb) (G := G)
           (honest := honest) (adm := adm) (Qs := Qs) (n := n) (Q := Q) t w) +
-        (w1H3CaseError (Λ := Λ) (E := E) (hb := hb) (honest := honest) (Q := Q) h A hS sim.VE pub
-          sim.Sim
-            sim.T p₀ X.Ext f₀ +
+        (w1H3CaseError (Λ := Λ) (E := E) (hb := hb) (G := G)
+          (honest := honest) (Q := Q) h A hS sim.VE pub
+          sim.Sim sim.T p₀ X.Ext f₀ +
           trCollAt (concretePrimitivesKeyGen Pm) n +
           Sc.simExtractionError (kqOf Mg nr b b) (maxError X.ε)
-            (Sc.niJointSimulatorProg Λ sim.VE.toViewRead b pub sim.Sim sim.T).q (t + w * (2 * N) +
+            (Sc.niGrindSimulatorProg Λ sim.VE.toViewRead b G pub sim.Sim sim.T).q
+              (t + w * (2 * N) +
               2 * Q) Q +
           ENNReal.ofReal (Sc.zkError δ (t + w * (2 * N) + 2 * Q) Q))) :=
-  w1ConvConcrete.insiderForgeProb_le isApproved_mldsa87 hk h hq c₀ A hS pub sim X p₀ f₀
+  Internal.w1ConvConcrete.insiderForgeProb_le isApproved_mldsa87 hk h hq c₀ A hS pub sim X p₀ f₀
 
 end Conv87
 

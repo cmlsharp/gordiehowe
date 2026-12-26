@@ -1037,8 +1037,7 @@ structure Env.EqUpTo (j : ℕ) (e e' : ir.Env I) : Prop where
     (ir.rangeMessage m).phase < (ir.challenge j).phase → e.ranges m = e'.ranges m
 
 /-- **Two environments agree on what is fixed when challenge `j` is drawn, and on every challenge
-of `j`'s phase**: `Env.EqUpTo j` and every challenge of `j`'s phase (a redraw of `j` is one of
-them). -/
+of `j`'s phase**: `Env.EqUpTo j` and every challenge of `j`'s phase. -/
 structure Env.EqThroughPhase (j : ℕ) (e e' : ir.Env I) : Prop extends Env.EqUpTo j e e' where
   /-- The challenges of `j`'s phase agree. -/
   phase : ∀ j', (ir.challenge j').phase = (ir.challenge j).phase → e.chal j' = e'.chal j'

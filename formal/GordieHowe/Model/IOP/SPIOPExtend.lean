@@ -159,23 +159,19 @@ theorem extend_queries_iff (ch : Chs (sumSpec P Q) (t.map Sum.inl)) (x : (t.map 
       Entry.leaf (a.pull Sum.inl (I.extendComp K) x).tree
           (a.pull Sum.inl (I.extendComp K) x).leaf ∈
         ((I.views.relabel (P' := sumSpec P Q) Sum.inl).msg x a.msg).queries ch := by
-  change _ ∈ CausalIOPViews.queries (I.extend K) x a.msg ch ↔
+  change _ ∈ CausalIOPViews.queries (I.extend K).pos x a.msg ch ↔
     _ ∈ ((I.views.relabel (P' := sumSpec P Q) Sum.inl).msg x a.msg).queries ch
   rw [CausalViews.queries_relabel (P' := sumSpec P Q) Sum.inl I.views x a.msg ch]
-  have hL : Entry.leaf a.tree a.leaf ∈ CausalIOPViews.queries (I.extend K) x a.msg ch ↔
+  have hL : Entry.leaf a.tree a.leaf ∈ CausalIOPViews.queries (I.extend K).pos x a.msg ch ↔
       (⟨x, a⟩ : (I.extend K).Pos) ∈ I.extendPos K ch := by
-    refine Finset.mem_filter.trans ?_
-    simp only [decide_eq_true_eq]
-    exact ⟨fun h => h.2, fun h => ⟨Finset.mem_univ _, h⟩⟩
+    exact CausalIOPViews.leaf_mem_queries_iff
   have hR : Entry.leaf (a.pull Sum.inl (I.extendComp K) x).tree
         (a.pull Sum.inl (I.extendComp K) x).leaf ∈
-        CausalIOPViews.queries I (Leaf.pull Sum.inl x) (a.pull Sum.inl (I.extendComp K) x).msg
+        CausalIOPViews.queries I.pos (Leaf.pull Sum.inl x) (a.pull Sum.inl (I.extendComp K) x).msg
           ((Chs.relabel (P' := sumSpec P Q) Sum.inl).symm ch) ↔
       (CausalPos.pull Sum.inl (I.extendComp K) ⟨x, a⟩ : I.Pos) ∈
         I.pos ((Chs.relabel (P' := sumSpec P Q) Sum.inl).symm ch) := by
-    refine Finset.mem_filter.trans ?_
-    simp only [decide_eq_true_eq]
-    exact ⟨fun h => h.2, fun h => ⟨Finset.mem_univ _, h⟩⟩
+    exact CausalIOPViews.leaf_mem_queries_iff
   refine (hL.trans ?_).trans hR.symm
   constructor
   · intro hm
@@ -232,21 +228,17 @@ theorem appendUnread_queries_left (ch : Chs P (node k a b)) (x : a.Leaf)
     ((I.appendUnread k b).views.msg (.left x) i).queries ch =
       (I.views.msg x i).queries ch.left := by
   ext o
-  change o ∈ CausalIOPViews.queries (I.appendUnread k b) (.left x) i ch ↔
-    o ∈ CausalIOPViews.queries I x i ch.left
+  change o ∈ CausalIOPViews.queries (I.appendUnread k b).pos (.left x) i ch ↔
+    o ∈ CausalIOPViews.queries I.pos x i ch.left
   rcases o with _ | ⟨τ, l⟩
   · exact iff_of_true (CausalIOPViews.nonOracle_mem_queries _ _ _ _)
       (CausalIOPViews.nonOracle_mem_queries _ _ _ _)
-  · have hL : Entry.leaf τ l ∈ CausalIOPViews.queries (I.appendUnread k b) (.left x) i ch ↔
+  · have hL : Entry.leaf τ l ∈ CausalIOPViews.queries (I.appendUnread k b).pos (.left x) i ch ↔
         CausalPos.left (k := k) (b := b) (⟨x, ⟨i, τ, l⟩⟩ : I.Pos) ∈ I.appendPos k b ch := by
-      refine Finset.mem_filter.trans ?_
-      simp only [decide_eq_true_eq]
-      exact ⟨fun h => h.2, fun h => ⟨Finset.mem_univ _, h⟩⟩
-    have hR : Entry.leaf τ l ∈ CausalIOPViews.queries I x i ch.left ↔
+      exact CausalIOPViews.leaf_mem_queries_iff
+    have hR : Entry.leaf τ l ∈ CausalIOPViews.queries I.pos x i ch.left ↔
         (⟨x, ⟨i, τ, l⟩⟩ : I.Pos) ∈ I.pos ch.left := by
-      refine Finset.mem_filter.trans ?_
-      simp only [decide_eq_true_eq]
-      exact ⟨fun h => h.2, fun h => ⟨Finset.mem_univ _, h⟩⟩
+      exact CausalIOPViews.leaf_mem_queries_iff
     refine hL.trans (Iff.trans ⟨fun h => ?_, fun h => List.mem_map_of_mem h⟩ hR.symm)
     obtain ⟨q, hq, he⟩ := List.mem_map.1 h
     rwa [CausalPos.left_injective he] at hq

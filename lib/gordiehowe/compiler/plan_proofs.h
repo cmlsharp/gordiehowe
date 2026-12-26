@@ -228,14 +228,6 @@ struct ProofModuleData {
   };
   std::vector<Read> reads;
   std::vector<std::string> reads_kinds;
-  // The shape facts NameFacts reads at each redraw of the schema (in the
-  // order of naming.redraws): its copy's value's kind and header, and its
-  // redraw's full challenge, by name; empty where the redraw names no value
-  // or the export has no shape facts.
-  struct RedrawFacts {
-    std::string kind, header, full;
-  };
-  std::vector<RedrawFacts> redraw_facts;
   // The scalar challenge fields of the schema whose challenge is drawn
   // whole (in field order): the field, its challenge's full-sampler shape
   // fact, and the challenge's field and size, which NameFacts states by name.
@@ -838,12 +830,12 @@ inline const FigureInputs *figure_inputs(const std::string &config) {
        {{"A", 1024, 2400, 2048}, {"H", 1024, 1250, 1250}}},
       // Falcon-512 emulated at the shipped V2 profile, at the narrow sets'
       // Chernoff exponent. Domain H's reads grow past the narrow sets' 563
-      // (its rest reads need 799, and pass 2^-3730 at 800); domain A's
+      // (its rest reads need 812, and pass 2^-3730 at 812); domain A's
       // claims need its largest read at 1158, and its rest reads are at
       // most 1024 elements, since at 1158 its rest load (Goldilocks^2)
       // fails 2^-3730.
       {"falcon-emulated-v2", 3730, 140,
-       {{"H", 16, 800, 800}, {"A", 3, 1158, 1024}}},
+       {{"H", 16, 812, 812}, {"A", 3, 1158, 1024}}},
       // Falcon-512 emulated at the quantum-sized V2 profile, at the wide
       // sets' Chernoff exponent. Domain H's reads grow past the wide sets'
       // 553 (its claims and rest reads fail at 553 and pass at 700); domain
@@ -926,7 +918,7 @@ inline FigureGrants figure_grants(const ProofModuleData &d, const SystemPlan &sp
 // largest challenge read, the reads besides the first combination and the
 // stream grants (FigureGrants); and the source errors, one entry per
 // challenge of the program in index order: a source challenge's plan degree
-// bound over its field's size (a redraw's 0: source_challenges_of), every
+// bound over its field's size (source_challenges_of), every
 // other challenge's (0, 1). The Lean computes the figures from the program's
 // data and these.
 struct FigureChoices {
@@ -2442,8 +2434,6 @@ inline constexpr char kShapeReadsModule[] = "GordieHowe.Language.RealizedProgram
 // strides and counts, a vector's or matrix's entries; a range's
 // membership; each list's distinctness by `decide` where its members are
 // distinct; and the instance of the schema's facts class, when it has one.
-// At the redraw extension the instance holds its fields too, and the facts
-// marked REDRAW are stated.
 inline ProofModule names_module(const ProofModuleData &d) {
   using plan_proofs_internal::config;
   using plan_proofs_internal::header;
@@ -2544,9 +2534,8 @@ inline ProofModule names_module(const ProofModuleData &d) {
       ? "names."
       : "names.to" + schema.schema.substr(schema.schema.rfind('.') + 1) + ".";
   const bool v1 = !schema.schema_v1.empty() && d.naming.cls == schema.schema_v1;
-  const bool redraw = !schema.schema_redraw.empty() && d.naming.cls == schema.schema_redraw;
   for (const NameFact &f : schema.name_facts) {
-    if ((f.v1 && !v1) || (f.redraw && !redraw)) continue;
+    if (f.v1 && !v1) continue;
     std::string st = f.statement;
     for (size_t at = st.find("NN."); at != std::string::npos; at = st.find("NN.", at + own.size()))
       st.replace(at, 3, own);
@@ -2639,52 +2628,13 @@ inline ProofModule predicate_roles_check_module(const ProofModuleData &d, const 
           root};
 }
 
-// The program's redraws as a Lean list of pairs, `[(1, 4), (0, 5)]`.
-inline std::string redraws_term(const ResolvedNaming &n) {
-  std::string s = "[";
-  for (size_t i = 0; i < n.program_redraws.size(); ++i)
-    s += (i ? ", (" : "(") + std::to_string(n.program_redraws[i].first) + ", " +
-         std::to_string(n.program_redraws[i].second) + ")";
-  return s + "]";
-}
-
-// The check leaf Redraws of the export D, where its naming holds the
-// schema's redraws, in the check source tree ROOT (the same text in both
-// trees): the program's redraws are the list the export read, decided by
-// the kernel at the program, which it imports with `import all`.
-inline ProofModule redraws_check_module(const ProofModuleData &d, const char *root) {
-  using plan_proofs_internal::config;
-  using plan_proofs_internal::data_module_text;
-  using plan_proofs_internal::theorem;
-  const ExportMeta &m = d.meta;
-  const std::string title = "# The redraws of `" + config(m) + "`, checked";
-  return {"Redraws", title,
-          plan_proofs_internal::with_import_all(
-              data_module_text(
-                  m, {lean_module_name(m, "Program")}, title,
-                  "The program's redraws (`RealizedProgram.redraws`: each a challenge and the "
-                  "challenge of its second draw) are the list the export read, decided by the "
-                  "kernel in a module of its own.",
-                  check_module_name(m),
-                  "GordieHowe RealizedProgram GordieHowe.Generated." + lean_name(m),
-                  theorem("**The program's redraws**, in order.",
-                          "theorem redrawsOk :\n    (Program.program.redraws == " +
-                              redraws_term(d.naming) + ") = true := by\n  decide +kernel")),
-              {lean_module_name(m, "Program")}),
-          root};
-}
-
 // The module NameFacts of the export D: the facts at the names that read
 // more than the program's text. The program's source challenges are the
 // members of the schema's source-challenge field (from the program's
 // well-formedness, the checked conditions of the module Core, and its source
 // challenges' shape fact), where the export has the modules Certified and
 // ShapeFacts; the realization's predicates are the members of their field
-// (from the roles' check leaf), where the schema has that field. At the
-// redraw extension: the program's redraws (from their check leaf), each of
-// the schema's redrawn challenges drawn again as its copy, and, where the
-// export has the module ShapeFacts, the copy's value its challenge in its
-// field.
+// (from the roles' check leaf), where the schema has that field.
 inline std::optional<ProofModule> name_facts_module(const ProofModuleData &d, bool certified) {
   using plan_proofs_internal::config;
   using plan_proofs_internal::header;
@@ -2696,8 +2646,7 @@ inline std::optional<ProofModule> name_facts_module(const ProofModuleData &d, bo
         if (f.field == d.naming.schema.fields[i].field) sources = &f;
   for (const ResolvedNamingField &f : d.naming.fields)
     if (f.realization) realization = &f;
-  const bool redraws = !d.naming.redraws.empty();
-  if (sources == nullptr && realization == nullptr && !redraws) return std::nullopt;
+  if (sources == nullptr && realization == nullptr) return std::nullopt;
   // The challenge fields' facts read the shape facts, where the export has them.
   const bool chals = certified && !d.chal_facts.empty();
   const ExportMeta &m = d.meta;
@@ -2712,14 +2661,7 @@ inline std::optional<ProofModule> name_facts_module(const ProofModuleData &d, bo
     imports.push_back(lean_module_name(m, "PredicateRoles"));
     imports.push_back(check_module_name(m, "PredicateRoles"));
   }
-  // A redraw's value facts read the shape facts, where the export has them.
-  const bool redraw_values = redraws && certified && d.redraw_facts.size() == d.naming.redraws.size();
-  if (chals && !sources && !redraw_values) imports.push_back(lean_module_name(m, "ShapeFacts"));
-  if (redraws) {
-    if (redraw_values && !sources) imports.push_back(lean_module_name(m, "ShapeFacts"));
-    if (redraw_values) imports.push_back("GordieHowe.Language.RealizedProgram.ValueShape");
-    imports.push_back(check_module_name(m, "Redraws"));
-  }
+  if (chals && !sources) imports.push_back(lean_module_name(m, "ShapeFacts"));
   std::string o = header(m, imports, title, {},
                          "The facts at the names (`" + lean_namespace(m, "Names") +
                              ".names`) that read the program's checked data.",
@@ -2784,32 +2726,6 @@ inline std::optional<ProofModule> name_facts_module(const ProofModuleData &d, bo
                  "  simp only [predicates_length, predicate_role, value_role, "
                  "← realizationRole_iff, h,\n"
                  "    List.mem_filter, List.mem_range]");
-  }
-  if (redraws) {
-    o += theorem("**The program's redraws**, from their check.",
-                 "theorem redraws_eq : Program.program.redraws = " + redraws_term(d.naming) +
-                     " :=\n  eq_of_beq " + check_module_name(m) + ".redrawsOk");
-    for (size_t i = 0; i < d.naming.redraws.size(); ++i) {
-      const ResolvedRedraw &r = d.naming.redraws[i];
-      const std::string chal = "Names.names." + r.spec.chal, copy = "Names.names." + r.spec.copy;
-      o += theorem("**The challenge `" + r.spec.chal + "` is drawn again as `" + r.spec.copy +
-                       "`.**",
-                   "theorem redrawOf_" + r.spec.chal + " :\n    Program.program.redrawOf " + chal +
-                       " = some (" + copy + " : Nat) := by\n"
-                       "  rw [RealizedProgram.redrawOf, redraws_eq]\n  rfl");
-      if (!redraw_values || r.spec.copy_value.empty()) continue;
-      const ProofModuleData::RedrawFacts &f = d.redraw_facts[i];
-      const std::string value = "Names.names." + r.spec.copy_value;
-      o += theorem("**The value `" + r.spec.copy_value + "` is the challenge `" + r.spec.copy +
-                       "`.**",
-                   "theorem " + r.spec.copy_value + "_kind :\n    (Program.program.value " + value +
-                       ").kind = .challenge " + copy + " :=\n  ShapeFacts." + f.kind);
-      o += theorem("**The challenge `" + r.spec.copy + "` lies in the field of its value.**",
-                   "theorem " + r.spec.copy_value + "_field :\n    Program.program.chalField " +
-                       copy + " = Program.program.valueField " + value + " :=\n  ShapeFacts." +
-                       f.full + ".2.2.1.trans\n    (valueShape_field ShapeFacts." + f.header +
-                       ".2).symm");
-    }
   }
   if (chals)
     for (const ProofModuleData::ChalFacts &c : d.chal_facts) {
@@ -2895,10 +2811,6 @@ inline std::vector<ProofModule> proof_modules(const ProofModuleData &d) {
       out.push_back(std::move(*roles));
       out.push_back(predicate_roles_check_module(d, plan_proofs_internal::kKernelCheckRoot));
       out.push_back(predicate_roles_check_module(d, plan_proofs_internal::kNativeCheckRoot));
-    }
-    if (!d.naming.redraws.empty()) {
-      out.push_back(redraws_check_module(d, plan_proofs_internal::kKernelCheckRoot));
-      out.push_back(redraws_check_module(d, plan_proofs_internal::kNativeCheckRoot));
     }
     if (std::optional<ProofModule> facts =
             name_facts_module(d, has("Certified") && has("ShapeFacts")))
@@ -3036,8 +2948,13 @@ void params_data(const BasicCompiledSystem<S> &cs, const ProgramData &p,
         if (!why.empty())
           plan_export_internal::export_fail("domain " + dm.name +
                                             ": the evaluation test's " + why);
+        // The column point (the test's last point) carries the grind bits
+        // and nonce width of the column round's ground point.
+        const unsigned w = e.points.empty() ? 0 : e.points.back().grind;
+        const size_t nb = e.points.empty() ? 0 : e.points.back().nonce_bytes;
         dm.eval = ".eval { N := " + n(e.N) + ", k := " + n(e.k) + ", s := " +
-                  n(e.s) + ", t := " + n(e.t) + " }";
+                  n(e.s) + ", t := " + n(e.t) + ", w := " + n(w) + ", nb := " +
+                  n(nb) + " }";
       }
     }
     for (const auto &x : pl.stream_points) {
@@ -3054,10 +2971,7 @@ void params_data(const BasicCompiledSystem<S> &cs, const ProgramData &p,
 
 // The source challenges of CS with their error fractions' degrees (Lean
 // `sourceErrors`, the figures module), in declaration order: a challenge's
-// degree is the plan's charge recorded under its name, and a redraw's (the
-// second challenge of a pair of the program's redraws) is 0, the Lean's
-// (0, |K|): the round figure charges a redraw nothing, its gadget's error
-// being the first draw's squared.
+// degree is the plan's charge recorded under its name.
 template <class S>
 std::vector<ProofModuleData::SourceChallenge> source_challenges_of(
     const BasicCompiledSystem<S> &cs) {
@@ -3067,12 +2981,8 @@ std::vector<ProofModuleData::SourceChallenge> source_challenges_of(
     const auto &c = p.challenges[j];
     if (c.role != ir::Challenge::Role::kSource) continue;
     Bound degree = 0;
-    bool redraw = false;
-    for (const auto &[first, second] : p.redraws)
-      if (size_t(second) == j) redraw = true;
-    if (!redraw)
-      for (const auto &ch : cs.records().charges)
-        if (ch.label == c.name) degree = ch.degree;
+    for (const auto &ch : cs.records().charges)
+      if (ch.label == c.name) degree = ch.degree;
     out.push_back({j, size_t(c.field), bound_str(degree)});
   }
   return out;
@@ -3331,20 +3241,6 @@ ProofModuleData proof_module_data(const BasicCompiledSystem<S> &cs,
       if (ch.sampler != ir::Challenge::Sampler::kFull) continue;
       d.chal_facts.push_back({f.field, shape_fact_name("challenge", ch.name, "full"), ch.field,
                               ch.size});
-    }
-    // Each redraw's copy value's shape facts, by its requested name.
-    for (const ResolvedRedraw &r : d.naming.redraws) {
-      ProofModuleData::RedrawFacts f;
-      if (r.copy_value != SIZE_MAX) {
-        const auto at = std::find(named.values.begin(), named.values.end(), r.copy_value);
-        if (at == named.values.end())
-          throw std::runtime_error("names: the redraw's value " + std::to_string(r.copy_value) +
-                                   " has no shape facts");
-        const std::string &name = named.names.values.at(size_t(at - named.values.begin()));
-        f = {shape_fact_name("value", name, "kind"), shape_fact_name("value", name, "header"),
-             shape_fact_name("challenge", cs.program().challenges.at(r.copy).name, "full")};
-      }
-      d.redraw_facts.push_back(std::move(f));
     }
   }
   for (const auto &q : p.predicates) {

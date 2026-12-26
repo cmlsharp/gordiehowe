@@ -20,7 +20,7 @@ namespace GordieHowe
 
 /-- **The description format number.** The number is increased in the same commit as any change
 to a description record (a record that a generated `Program.lean` or `Params.lean` prints). -/
-def descriptionFormat : Nat := 7
+def descriptionFormat : Nat := 8
 
 open Lean Elab Command in
 /-- `gh_format n`: the generated file was printed for description format `n`. -/

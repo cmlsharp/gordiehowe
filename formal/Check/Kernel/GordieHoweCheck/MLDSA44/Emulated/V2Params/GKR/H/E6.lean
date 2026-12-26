@@ -13,6 +13,6 @@ import all GordieHoweCerts.Generated.MLDSA44.Emulated.V2Params.Program
 
 namespace GordieHowe.Generated.MLDSA44.Emulated.V2Params.GKR.H
 
-check_entry cert ar 6 [0, 0, 11, 2, 1, 1]
+check_entry cert ar 6 [0, 0, 6, 1, 968, 6, 0, 0, 49, 1, 702, 3, 2, 1, 1]
 
 end GordieHowe.Generated.MLDSA44.Emulated.V2Params.GKR.H

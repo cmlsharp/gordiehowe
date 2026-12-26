@@ -139,11 +139,7 @@ struct ProgramEmbeddingSpec {
 // reaches.
 // V1 marks a field of the published schema's extension only (absent at V2:
 // a V2 program does not resolve it); a list member named in V1_MEMBERS is
-// dropped at V2; a member named in OPTIONAL_MEMBERS is dropped where the
-// program has no object of that name (a list with optional members states
-// its length). REDRAW marks a field of the schema's redraw extension only
-// (NamingSchema::schema_redraw: resolved only at a program that draws the
-// schema's redrawn challenges twice).
+// dropped at V2.
 struct NamingField {
   enum class Kind {
     kValue, kConst, kPred, kExpr, kIndexMap, kChal, kDomain, kField, kCount, kEmbedding, kBound,
@@ -161,25 +157,8 @@ struct NamingField {
   bool v1 = false;
   std::vector<std::string> v1_members = {};
   std::vector<ShapeExprSelector> selector = {};
-  std::vector<std::string> optional_members = {};
   bool bits = false;
   std::string before = {}, domain = {};
-  bool redraw = false;
-};
-
-// A challenge of the schema drawn twice (Lean `RealizedProgram.redrawOf`),
-// by the schema's fields: the first draw's challenge CHAL and its redraw
-// COPY (scalar challenge fields; CHAL's a shared field or the redraw
-// extension's own); optionally the values VALUE and
-// COPY_VALUE holding them (scalar value fields, each a value of kind
-// challenge at its challenge, both drawn whole) and the pairs PREDS of
-// predicate fields (the first draw's predicate, its copy at the redraw),
-// each copy a field equality whose sides are the first's with the leaf
-// VALUE read as COPY_VALUE and nothing else changed. The export checks each
-// against the program before stating it.
-struct NamingRedraw {
-  std::string chal, copy, value = {}, copy_value = {};
-  std::vector<std::pair<std::string, std::string>> preds = {};
 };
 
 // An application's naming schema: the Lean class the compiler instantiates
@@ -198,13 +177,11 @@ struct NamingRedraw {
 // names fields of predicates (ranges, lists, scalars) that together hold
 // every predicate of the program, which the export checks before stating
 // the fact. V1: stated at a published program only (its statement does not
-// hold at V2). REDRAW: stated at the redraw extension only (its statement
-// reads the extension's fields).
+// hold at V2).
 struct NameFact {
   std::string name, doc, statement, proof;
   std::vector<std::string> covers = {};
   bool v1 = false;
-  bool redraw = false;
 };
 
 // A fixed witness slot of the source-role table's format: the source value
@@ -260,13 +237,6 @@ struct NamingSchema {
   std::vector<std::string> fact_imports = {};
   RoleSlotGrid role_slots = {};
   NamingReads reads = {};
-  // The extension of SCHEMA for a program that draws the challenges of
-  // REDRAWS twice (empty: none), declared in MODULE, holding the fields
-  // marked REDRAW too; the redraws it names. A program that draws none of
-  // them again takes SCHEMA (or SCHEMA_V1); one that draws some but not
-  // all fails the export, as does a published program that draws any.
-  std::string schema_redraw = {};
-  std::vector<NamingRedraw> redraws = {};
 };
 
 // Shared by every profile of an application. Names resolve after compilation;
@@ -288,10 +258,6 @@ struct NamedShapeInputs {
   std::vector<ShapeFamilyInput> families = {};
   // The application's naming schema; empty, the export writes no Names.
   NamingSchema naming = {};
-  // Names of VALUES and PREDICATES that a profile's program may lack (the
-  // objects of a gadget's second draw): each is dropped where the program
-  // has no object of that name, and resolves as the others where it has one.
-  std::vector<std::string> optional = {};
 };
 
 // The names of S for a system whose MAC named MAC ends in the tail by

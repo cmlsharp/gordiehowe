@@ -38,9 +38,9 @@ void expect_proof_layout(const C &c, const Prep &prep, const Witness &witness,
   const auto at = layout.locate(proof);
   ASSERT_TRUE(at.has_value()) << pb.line();
   ASSERT_EQ(at->domains.size(), pb.domains.size());
-  EXPECT_EQ(at->late, pb.seed);
+  EXPECT_EQ(at->late, pb.seed + pb.grind_total());
   EXPECT_EQ(at->seal + pb.seal, proof.size());
-  size_t start = pb.seed + pb.late_total();
+  size_t start = pb.seed + pb.grind_total() + pb.late_total();
   for (size_t d = 0; d < pb.domains.size(); ++d) {
     const DomainProofBytes &b = pb.domains[d];
     const DomainSectionAt &s = at->domains[d];

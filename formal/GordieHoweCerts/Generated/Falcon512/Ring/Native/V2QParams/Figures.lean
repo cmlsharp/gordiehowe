@@ -13,10 +13,10 @@ public import GordieHoweNative.Language.ProgramData
 Printed by `scripts/print_figures.sh` from the program's data and its figure choices
 (`GordieHowe.ProgramData.figuresComputed`); do not edit.
 
-The figures (`figures`): at most `612` rounds, trees of at most `3354` leaves, `63` queried
-leaves, `2047` verifier queries, `3354` positions, `48`-byte
-digests, every round error at most `40 / 2^260`, every load passing the Chernoff test
-`2^-4070` at `z = 65 / 64`, no doubled source challenge, not every domain's loads passing on the default stream, sealed. The check of the figures is
+The figures (`figures`): at most `612` rounds, `16777827` chain inputs, trees of at most `2981` leaves, `60` queried
+leaves, `2008` verifier queries, `2981` positions, `48`-byte
+digests, every round error at most `255 / 2^260`, every load passing the Chernoff test
+`2^-4070` at `z = 65 / 64`, not every domain's loads passing on the default stream, sealed. The check of the figures is
 `GordieHowe.ProgramData.FiguresOk`.
 -/
 
@@ -27,22 +27,22 @@ open RealizedProgram
 /-- **The figures of the program.** -/
 def figures : ProgramFigures where
   rounds := 612
-  N := 3354
-  nq := 63
-  kq := 2047
-  pos := 3354
+  keys := 16777827
+  N := 2981
+  nq := 60
+  kq := 2008
+  pos := 2981
   k := 48
-  errorMax := 40
+  errorMax := 255
   errorExp := 260
   chernoff := 4070
   zNum := 65
   zDen := 64
-  doubledSources := false
   defaultLoads := false
   sealing := .sealed
 
 /-- **The figures as numerals**, for the statements that evaluate them. -/
-theorem figures_eq : figures = ⟨612, 3354, 63, 2047, 3354, 48, 40, 260, 4070, 65, 64, false, false, .sealed⟩ :=
+theorem figures_eq : figures = ⟨612, 16777827, 2981, 60, 2008, 2981, 48, 255, 260, 4070, 65, 64, false, .sealed⟩ :=
   rfl
 
 end GordieHowe.Generated.Falcon512.Ring.Native.V2QParams

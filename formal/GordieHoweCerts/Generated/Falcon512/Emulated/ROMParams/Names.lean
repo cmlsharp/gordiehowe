@@ -40,7 +40,6 @@ instance names : GordieHowe.Falcon512.FalconENames Program.program where
   sourceChallenges := [⟨0⟩]
   realizationPreds := [⟨274⟩, ⟨278⟩, ⟨279⟩, ⟨280⟩, ⟨281⟩, ⟨282⟩, ⟨283⟩, ⟨285⟩, ⟨291⟩, ⟨292⟩, ⟨293⟩, ⟨294⟩, ⟨295⟩, ⟨296⟩]
   aSourcePreds := [⟨275⟩, ⟨276⟩, ⟨277⟩, ⟨284⟩, ⟨286⟩, ⟨287⟩, ⟨288⟩, ⟨289⟩, ⟨290⟩, ⟨297⟩, ⟨298⟩]
-  secondDrawPreds := []
   keccakOnesState := ⟨1⟩
   keccakZerosState := ⟨3⟩
   keccakRoundConstants := [⟨2⟩, ⟨4⟩, ⟨5⟩, ⟨6⟩, ⟨7⟩, ⟨8⟩, ⟨9⟩, ⟨10⟩, ⟨11⟩, ⟨12⟩, ⟨13⟩, ⟨14⟩, ⟨15⟩, ⟨16⟩, ⟨17⟩, ⟨18⟩, ⟨19⟩, ⟨20⟩, ⟨21⟩, ⟨22⟩, ⟨9⟩, ⟨23⟩, ⟨8⟩, ⟨24⟩]
@@ -189,9 +188,6 @@ theorem sourceChallenges_nodup : (names.sourceChallenges.map RealizedProgram.Id.
 theorem realizationPreds_nodup : (names.realizationPreds.map RealizedProgram.Id.val).Nodup := by decide
 @[shape_reads] theorem aSourcePreds_val : names.aSourcePreds = [⟨275⟩, ⟨276⟩, ⟨277⟩, ⟨284⟩, ⟨286⟩, ⟨287⟩, ⟨288⟩, ⟨289⟩, ⟨290⟩, ⟨297⟩, ⟨298⟩] := rfl
 theorem aSourcePreds_nodup : (names.aSourcePreds.map RealizedProgram.Id.val).Nodup := by decide
-@[shape_reads] theorem secondDrawPreds_val : names.secondDrawPreds = [] := rfl
-@[shape_reads] theorem secondDrawPreds_length : names.secondDrawPreds.length = 0 := rfl
-theorem secondDrawPreds_nodup : (names.secondDrawPreds.map RealizedProgram.Id.val).Nodup := by decide
 @[shape_reads] theorem keccakOnesState_val : (names.keccakOnesState : Nat) = 1 := rfl
 @[shape_reads] theorem keccakZerosState_val : (names.keccakZerosState : Nat) = 3 := rfl
 @[shape_reads] theorem keccakRoundConstants_val : names.keccakRoundConstants = [⟨2⟩, ⟨4⟩, ⟨5⟩, ⟨6⟩, ⟨7⟩, ⟨8⟩, ⟨9⟩, ⟨10⟩, ⟨11⟩, ⟨12⟩, ⟨13⟩, ⟨14⟩, ⟨15⟩, ⟨16⟩, ⟨17⟩, ⟨18⟩, ⟨19⟩, ⟨20⟩, ⟨21⟩, ⟨22⟩, ⟨9⟩, ⟨23⟩, ⟨8⟩, ⟨24⟩] := rfl

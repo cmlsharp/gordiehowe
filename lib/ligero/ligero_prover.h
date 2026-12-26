@@ -43,25 +43,31 @@ class LigeroProver {
   using Elt = typename Field::Elt;
 
 public:
+  // The tableau [NROW, BLOCK_ENC]: storage on whole 2 MiB pages given the
+  // huge-page advice (parallel::Buffer), every element value-initialized in
+  // chunks under a runner (zeroed), so its pages fault as huge pages on the
+  // threads that write them. The zeros stay: the layout writes every row it
+  // commits, but that rests on each interpolator writing all of a row past
+  // its first K entries, and an entry missed would commit freed memory.
+  using Tableau = parallel::Buffer<Elt>;
   explicit LigeroProver(const LigeroParam<Field, Hash> &p)
-      : p_(p),
-        mc_(p.block_enc - p.dblock, p.salt_bytes()),
-        tableau_(p.nrow * p.block_enc) {}
-  // The tableau in STORAGE's memory: a caller's vector that keeps its
+      : p_(p), mc_(p.block_enc - p.dblock, p.salt_bytes()) {
+    zero_tableau();
+  }
+  // The tableau in STORAGE's memory: a caller's buffer that keeps its
   // capacity from proof to proof (gordiehowe/compiler/prover_scratch.h),
   // so that a proof writes pages the process already holds. The tableau
   // starts as the other constructor's, every element value-initialized;
   // nothing STORAGE held is read.
-  LigeroProver(const LigeroParam<Field, Hash> &p, std::vector<Elt> &&storage)
+  LigeroProver(const LigeroParam<Field, Hash> &p, Tableau &&storage)
       : p_(p),
         mc_(p.block_enc - p.dblock, p.salt_bytes()),
         tableau_(std::move(storage)) {
-    tableau_.clear();
-    tableau_.resize(p.nrow * p.block_enc);
+    zero_tableau();
   }
   // The tableau's memory, for the caller to keep once the proof is done;
   // the prover holds no tableau after.
-  std::vector<Elt> release_tableau() { return std::move(tableau_); }
+  Tableau release_tableau() { return std::move(tableau_); }
 
   // The SUBFIELD_BOUNDARY parameter is kind of a hack.
   //
@@ -147,7 +153,7 @@ public:
   // the layout and the commitment, on the tableau [NROW, BLOCK_ENC] and,
   // with split masks, the two masks [DBLOCK] the responses use (the
   // recombination of the piece rows).
-  using TamperFn = std::function<void(std::vector<Elt> &tableau,
+  using TamperFn = std::function<void(Tableau &tableau,
                                       std::vector<Elt> (&masks)[2])>;
   TamperFn tamper;
   // A test seam (unset for an honest prover): changes the low-degree
@@ -177,7 +183,7 @@ public:
   std::function<void(size_t j, Elt c[2])> tamper_round;
   std::function<void(std::vector<Elt> &e, const std::vector<Elt> &r)>
       tamper_e;
-  std::function<void(std::vector<Elt> &tableau, bool before)> eval_swap;
+  std::function<void(Tableau &tableau, bool before)> eval_swap;
   // The inner-product vector's storage, when set: a caller's buffer that
   // keeps its capacity from proof to proof
   // (gordiehowe/compiler/prover_scratch.h).
@@ -584,6 +590,19 @@ private:
     ts.write(&y[1 + 2 * nk], 1, k, F);
 
     {
+      // P -> V the column round's nonce, when it is ground: the least
+      // counter whose point passes (BasicTranscript::grind), then the
+      // point's test bytes; the leaves follow on the same point.
+      if (p_.mode.grind_bits != 0) {
+        profiling::Scope sg(Field::kCharacteristicTwo ? "bin.ligero.grind"
+                                                      : "odd.ligero.grind");
+        auto nonce = ts.grind(p_.mode.grind_bits);
+        check(nonce.has_value(),
+              "evaluation test: no nonce passes the column round's grind");
+        check(ts.ground(nonce->data(), p_.mode.grind_bits),
+              "evaluation test: the column round's nonce");
+        proof.grind_nonce = std::move(*nonce);
+      }
       std::vector<size_t> idx(p_.nreq);
       // V -> P
       LigeroTranscript<Field>::gen_idx(idx.data(), p_, ts, F);
@@ -597,6 +616,11 @@ private:
 
       mc_.open(proof.merkle, idx.data(), p_.nreq);
     }
+  }
+
+  void zero_tableau() {
+    tableau_.clear();
+    parallel::fill(tableau_, p_.nrow * p_.block_enc, Elt{});
   }
 
   Elt &tableau_at(size_t i, size_t j) {
@@ -1122,7 +1146,7 @@ private:
 
   const LigeroParam<Field, Hash> p_; /* safer to make copy */
   BasicMerkleCommitment<Hash> mc_;
-  std::vector<Elt> tableau_ /*[nrow, block_enc]*/;
+  Tableau tableau_ /*[nrow, block_enc]*/;
   // The commitment's tree is built (commit_compute), and the commit round
   // has run (ldt_commit).
   bool committed_ = false;

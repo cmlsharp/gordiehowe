@@ -208,6 +208,14 @@ def mapEquiv (C : Codec A) (f : B ≃ A) : Codec B :=
     intro a b h
     rw [← Option.some_inj.1 h, Equiv.apply_symm_apply])
 
+/-- **A codec transported along the identity is the codec.** -/
+@[simp] theorem mapEquiv_refl (C : Codec A) : C.mapEquiv (Equiv.refl A) = C := by
+  obtain ⟨ser, parse, _, _⟩ := C
+  simp only [mapEquiv, mapPartial, Equiv.refl_apply, Equiv.refl_symm, Option.map_some]
+  congr
+  funext s
+  cases parse s <;> rfl
+
 /-- Two values written one after the other. -/
 def prod (C : Codec A) (D : Codec B) : Codec (A × B) where
   ser p := C.ser p.1 ++ D.ser p.2
@@ -341,6 +349,11 @@ def mapEquiv (C : WriteCodec A) (f : B ≃ A) : WriteCodec B where
   B := C.B
   head_ser b := by simpa [Codec.mapEquiv, Codec.mapPartial] using C.head_ser (f b)
   length_ser_le b := C.length_ser_le (f b)
+
+/-- **A write codec transported along the identity is the codec.** -/
+@[simp] theorem mapEquiv_refl (C : WriteCodec A) : C.mapEquiv (Equiv.refl A) = C := by
+  obtain ⟨C₀, B, _, _⟩ := C
+  simp only [mapEquiv, Codec.mapEquiv_refl]
 
 end WriteCodec
 

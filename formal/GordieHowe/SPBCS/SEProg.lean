@@ -297,8 +297,7 @@ variable {ι : Type} {n : ι → ℕ} {P : (j : ι) → ProtocolSpec (n j)}
 /-! ### The game -/
 
 variable {V : X → FullTr P t → Bool} (Qs : ∀ x, M.IOPQueries V x)
-  {E₀ : (j : ι) → (M.comp j).Encoder} (VE : M.ViewEncoder E₀ Qs) {Pub : Type} (pub : X → Pub)
-  (S : CausalJointSimulator VE.MV Pub) (T : M.Preimages) {X' : Type} (fx : X' → X)
+  {X' : Type} (fx : X' → X)
 
 /-- The trivial algorithm the game is appended to. -/
 def baseAlg : ROM.Alg (Query k kN kS L) (Out k e) Unit 0 :=
@@ -316,8 +315,7 @@ variable {ι : Type} {n : ι → ℕ} {P : (j : ι) → ProtocolSpec (n j)}
 /-! ### The game -/
 
 variable {V : X → FullTr P t → Bool} (Qs : ∀ x, M.IOPQueries V x)
-  {E₀ : (j : ι) → (M.comp j).Encoder} (VE : M.ViewEncoder E₀ Qs) {Pub : Type} (pub : X → Pub)
-  (S : CausalJointSimulator VE.MV Pub) (T : M.Preimages) {X' : Type} (fx : X' → X)
+  {X' : Type} (fx : X' → X)
 
 /-- A classical adversary of the game: proof queries in `X'`, replies the simulator's proofs, output a
 claim. -/

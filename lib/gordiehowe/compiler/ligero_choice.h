@@ -263,20 +263,6 @@ inline uint64_t power_budget(const FieldOrder &x, size_t half, size_t reps) {
   return lo;
 }
 
-// Whether an event of probability at most N / (|K| - U) at one draw has
-// probability at most 1 / |K| at two independent draws, by the sufficient
-// condition N^2 + 2 U <= |K|: (N / (|K| - U))^2 <= 1 / |K| is N^2 |K| <=
-// (|K| - U)^2, and (|K| - U)^2 >= |K|^2 - 2 U |K|. N sums the numerators of
-// the challenges drawn twice in one phase and U is the largest set one of
-// them avoids: sum_i (n_i / (|K| - U_i))^2 <= (N / (|K| - U))^2. A challenge
-// drawn more than twice is bounded by its first two draws.
-inline bool pair_within_unit(const FieldOrder &order, uint64_t n, uint64_t u) {
-  return FieldOrder::of_u64(n)
-      .times(n)
-      .plus(FieldOrder::of_u64(u).times(2))
-      .le(order);
-}
-
 // Whether N / (|K| - U) <= (N + 1) / |K|, that is (N + 1) U <= |K|: an
 // event of numerator N for a challenge drawn outside a set of U elements,
 // read as a numerator over |K|.
@@ -420,6 +406,10 @@ struct LigeroChoice {
   bool evaluation = false;
   size_t eval_rounds = 0;
   bool eval_first_restricted = false;
+  // The evaluation test's column-round grind w (LigeroMode::grind_bits; 0:
+  // none): the column round's charged error is its bound times 2^-w, which
+  // COLUMN (its -log2) includes.
+  unsigned grind_bits = 0;
 };
 
 namespace ligero_choice_detail {
@@ -946,6 +936,19 @@ constexpr bool target_names_fallback(LigeroTarget t) {
   return t.own_round_fallback != (t.half == 227);
 }
 
+// What the tableau search (compiled_domain.h's choose_tableau_polynomial)
+// spends the evaluation test's column-round grind on (LigeroMode::
+// grind_bits; a profile's choice, params/param_sets.h):
+//   kSmallerProof  the search as without a grind, at the column round's
+//                  relaxed bound: fewer opened columns where the bytes
+//                  allow, the smallest predicted proof (within the
+//                  search's 1% margin, then the fewest cells);
+//   kFasterProver  among the candidates whose predicted bytes are at most
+//                  those of the choice without a grind, the fewest cells
+//                  (then the fewest bytes): the grind's gain is spent on a
+//                  smaller tableau at no larger proof.
+enum class GrindGain { kSmallerProof, kFasterProver };
+
 // The parameters of the tableau (N, k) over a field of order ORDER at the
 // target, with or without subfield rows (the column round's s), at REPS
 // low-degree repetitions, with split masks; none when they do not meet it.
@@ -1056,7 +1059,7 @@ inline std::optional<LigeroChoice> choose_ligero(size_t N, size_t k,
 //   round 1     2 / (q - 1) when kappa is no power of two (its challenge is
 //               drawn from K without 1), 2 / q otherwise
 //   rounds 2..  2 / q      each of the other nu - 1 rounds
-//   column      (C(a - 1, t) + pf C(k - 1 + s, t)) / C(N, t)
+//   column      (C(a - 1, t) + pf C(k - 1 + s, t)) / (C(N, t) 2^w)
 //
 // with a = k + 2s + 1: no bound on the systems and no Johnson condition; E
 // has degree < k (two responses E agree on at most k - 1 columns, and s
@@ -1071,10 +1074,16 @@ inline std::optional<LigeroChoice> choose_ligero(size_t N, size_t k,
 // single hyperplane of numerator 1). Each round's error is the larger of
 // the two cases', not their sum, which the list's entries bound. The case
 // split is machine-checked in the Lean (C22). Without that argument the
-// sumcheck rounds would be charged 3 / q. The rule:
+// sumcheck rounds would be charged 3 / q. With a grind of GRIND_BITS = w
+// bits at the column round (LigeroMode::grind_bits: the leaves' challenge
+// point passes only when the first w bits of its stream are zero, and the
+// leaves are read from the same stream after them), a fixed transcript up
+// to the nonce passes and opens a bad set of leaves with probability at most
+// the bound times 2^-w, the w bits and the leaves being independent parts of
+// one uniform stream; w = 0 is no grind. The rule:
 //   1. s is the least s with mu(s) <= eps;  2 / (q - 1) <= eps;
 //   2. a = k + 2s + 1, at most N;
-//   3. t the least t with the column round at most eps, at most k - 2, and
+//   3. t the least t with the column round (at w) at most eps, at most k - 2, and
 //      one more when k - t would be one more than a power of two (the
 //      layout takes a cube that is a power of two or at least 2^(nu - 1) +
 //      2; k - t - 1 is then a power of two, and a larger t only lowers the
@@ -1130,17 +1139,19 @@ inline std::optional<LigeroChoice> choose_polynomial(size_t N, size_t k,
                                                      uint64_t goal_num = 0,
                                                      bool evaluation = false,
                                                      const FieldOrder *goal_den =
-                                                         nullptr) {
+                                                         nullptr,
+                                                     unsigned grind_bits = 0) {
   namespace d = polynomial_choice_detail;
   using Key = std::tuple<size_t, size_t, std::vector<uint64_t>, size_t, bool,
                          bool, size_t, uint64_t, bool,
-                         std::vector<uint64_t>>;
+                         std::vector<uint64_t>, unsigned>;
   static std::mutex mu_cache;
   static std::map<Key, std::optional<LigeroChoice>> cache;
   const Key key{N, k, order.limbs, half, subfield_rows, products, reps,
                 goal_num, evaluation,
                 goal_den != nullptr ? goal_den->limbs
-                                    : std::vector<uint64_t>{}};
+                                    : std::vector<uint64_t>{},
+                grind_bits};
   {
     std::lock_guard<std::mutex> g(mu_cache);
     auto it = cache.find(key);
@@ -1150,8 +1161,10 @@ inline std::optional<LigeroChoice> choose_polynomial(size_t N, size_t k,
     if (k < 2 || N < k || reps == 0) return std::nullopt;
     const d::Goal goal{half, goal_num, &order, goal_den};
     const FieldOrder one = FieldOrder::of_u64(1);
-    // The evaluation test: one repetition, no products.
+    // The evaluation test: one repetition, no products. A grind needs it.
     if (evaluation && (reps != 1 || products)) return std::nullopt;
+    if (grind_bits != 0 && (!evaluation || grind_bits > kMaxGrindBits))
+      return std::nullopt;
     // Its first round may be the restricted one, 2 / (q - 1).
     if (evaluation &&
         !goal.meets(FieldOrder::of_u64(2), order.minus_one(), 1))
@@ -1230,8 +1243,12 @@ inline std::optional<LigeroChoice> choose_polynomial(size_t N, size_t k,
       if (subfield_rows) x = x.plus(d::binomial(k - 1 + s, t));
       return x;
     };
+    // C(N, t) 2^w: the grind's w bits divide the round's bound.
+    auto column_den = [&](size_t t) {
+      return d::binomial(N, t).shl(grind_bits);
+    };
     auto column_ok = [&](size_t t) {
-      return goal.meets(column_num(t), d::binomial(N, t), 1);
+      return goal.meets(column_num(t), column_den(t), 1);
     };
     if (t_top < 1 || !column_ok(t_top)) return std::nullopt;
     size_t t_lo = 1, t_hi = t_top;
@@ -1270,12 +1287,13 @@ inline std::optional<LigeroChoice> choose_polynomial(size_t N, size_t k,
     r.evaluation = evaluation;
     r.eval_rounds = nk;
     r.eval_first_restricted = restricted;
+    r.grind_bits = grind_bits;
     const double lq = order.log2();
     r.commit = double(reps) * (double(s + 1) * lq -
                                c.plus(qs.times(L)).log2_wide());
     r.test = restricted ? order.minus_one().log2() - 1
                         : lq - std::log2(double(test_num));
-    r.column = d::binomial(N, t).log2_wide() - column_num(t).log2_wide();
+    r.column = column_den(t).log2_wide() - column_num(t).log2_wide();
     return r;
   };
   const std::optional<LigeroChoice> r = solve();

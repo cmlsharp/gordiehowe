@@ -20,8 +20,7 @@ public import GordieHowe.Foundations.Fields.SpreadPowers
 
 The realized program of the native ML-DSA-44 proof of possession at the quantum-sized V2 parameters
 (`GordieHowe.Generated.MLDSA44.Native.V2QParams.Program.program`) has a domain `H` over `GF(2^256)`,
-the field of `MLDSA44.Native.QROMParams`'s, which also draws SampleInBall's two challenges a second
-time (`MldsaHSecondDraw`, `Native/V2QParams/Frontend/Redraw.lean`). This file decides the
+the field of `MLDSA44.Native.QROMParams`'s. This file decides the
 program facts of the generic ML-DSA domain-`H` frontend (`MldsaHBase` … `MldsaHSample`, decided on
 the program's tables) and, over `GF(2^256)` (`gf256`), the program-and-field facts (`MldsaHConsts`:
 the embedding basis constant, and the constant `θ + 1` of `h2c.sample.mem.unit` and of the shared

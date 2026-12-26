@@ -11,7 +11,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-// Modified 2026 by Chad Sharp and Paul Grubbs: templated on transcript hash, unit-coefficient shortcuts, per-phase profiling scopes, optional unsatisfied-witness proving, the circuit evaluation and the hand products in parallel by output, and a GKR kernel trace
+// Modified 2026 by Chad Sharp and Paul Grubbs: templated on transcript hash, unit-coefficient shortcuts, per-phase profiling scopes, optional unsatisfied-witness proving, the circuit evaluation and the hand products in parallel by output, a GKR kernel trace, and the circuit evaluation's products in batches (algebra/mul_batch.h)
 
 #ifndef PRIVACY_PROOFS_ZK_LIB_SUMCHECK_PROVER_LAYERS_H_
 #define PRIVACY_PROOFS_ZK_LIB_SUMCHECK_PROVER_LAYERS_H_
@@ -29,6 +29,7 @@
 #include <string>
 #include <vector>
 
+#include "algebra/mul_batch.h"
 #include "arrays/affine.h"
 #include "arrays/dense.h"
 #include "arrays/eqs.h"
@@ -432,8 +433,63 @@ class ProverLayers {
   //
   // Under a runner and at kParallelEval terms or more, in parallel by
   // output: the terms by gate (Quad::by_gate), each chunk owning its
-  // gates. Field sums are exact, so V is the serial loop's.
+  // gates. Field sums are exact, so V is the serial loop's. Where the field
+  // batches its evaluation (kBatchEvaluation), the terms' products go in
+  // stages (EvalStage).
   static constexpr size_t kParallelEval = size_t(1) << 12;
+
+  // The products of eval_quad's terms in stages of kBatchStage, where the
+  // field batches its evaluation (algebra/mul_batch.h): a term's W[l] W[r]
+  // in one batch, then its coefficient, where it is neither one under the
+  // unit shortcut nor zero (an assertion), in a second; then each product
+  // is added to its output or, for an assertion, checked to be zero. Which
+  // terms take the second batch follows the circuit's constants alone.
+  struct EvalStage {
+    static constexpr size_t kS = kBatchStage<Field>;
+    static constexpr size_t kAssert = ~size_t(0);
+    const Field& F;
+    Elt* v;
+    bool require;
+    Elt p[kS], q[kS], a[kS], b[kS], coef[kS];
+    size_t at[kS], sc[kS];
+    bool scaled[kS];
+    size_t m = 0;
+    // Term (output G, or kAssert) with hands WL, WR and coefficient C (a
+    // copy; null for none); false once an assertion has failed under
+    // REQUIRE.
+    bool push(size_t g, const Elt& wl, const Elt& wr, const Elt* c) {
+      p[m] = wl;
+      q[m] = wr;
+      at[m] = g;
+      scaled[m] = c != nullptr;
+      if (c != nullptr) coef[m] = *c;
+      return ++m < kS || flush();
+    }
+    bool flush() {
+      mul_batch(F, p, q, m);
+      size_t ns = 0;
+      for (size_t k = 0; k < m; ++k) {
+        if (!scaled[k]) continue;
+        sc[ns] = k;
+        a[ns] = p[k];
+        b[ns] = coef[k];
+        ++ns;
+      }
+      mul_batch(F, a, b, ns);
+      for (size_t j = 0; j < ns; ++j) p[sc[j]] = a[j];
+      bool ok = true;
+      for (size_t k = 0; k < m; ++k) {
+        if (at[k] == kAssert) {
+          if (p[k] != F.zero() && require) ok = false;
+        } else {
+          F.add(v[at[k]], p[k]);
+        }
+      }
+      m = 0;
+      return ok;
+    }
+  };
+
   bool eval_quad(const Quad<Field>* quad, Dense<Field>* V,
                  const Dense<Field>* W, const Field& F,
                  bool unit_coefficient_shortcuts) {
@@ -450,6 +506,19 @@ class ProverLayers {
       parallel::for_chunks(
           nch, parallel::grain_for(nch, parallel::kChunks),
           [&](size_t cb, size_t ce) {
+            if constexpr (kBatchEvaluation<Field>) {
+              EvalStage st{F, V->v_.data(), req};
+              bool ok = true;
+              for (size_t i = bg.first[cb]; i < bg.first[ce]; ++i) {
+                const auto& t = bg.terms[i];
+                ok &= stage_term(st, corner_t(t.g), corner_t(t.h0),
+                                 corner_t(t.h1), kv[t.vi], W, n0,
+                                 unit_coefficient_shortcuts);
+              }
+              ok &= st.flush();
+              if (!ok) failed.store(true, std::memory_order_relaxed);
+              return;
+            }
             for (size_t i = bg.first[cb]; i < bg.first[ce]; ++i) {
               const auto& t = bg.terms[i];
               const corner_t g(t.g), r(t.h0), l(t.h1);
@@ -476,6 +545,16 @@ class ProverLayers {
             }
           });
       return !failed.load();
+    }
+    if constexpr (kBatchEvaluation<Field>) {
+      EvalStage st{F, V->v_.data(), require_satisfied};
+      bool ok = true;
+      for (const auto& ec : *quad) {
+        ok &= stage_term(st, corner_t(ec.g), corner_t(ec.h[0]),
+                         corner_t(ec.h[1]), ec.v, W, n0,
+                         unit_coefficient_shortcuts);
+      }
+      return st.flush() && ok;
     }
     for (const auto& ec : *quad) {
       const corner_t g(ec.g);
@@ -504,6 +583,22 @@ class ProverLayers {
       }
     }
     return true;
+  }
+
+  // Term (G, R, L) with coefficient V of eval_quad into ST, copy by copy.
+  static bool stage_term(EvalStage& st, corner_t g, corner_t r, corner_t l,
+                         const Elt& v, const Dense<Field>* W, corner_t n0,
+                         bool unit_coefficient_shortcuts) {
+    const bool assertion = v == st.F.zero();
+    const Elt* c = assertion || (unit_coefficient_shortcuts && v == st.F.one())
+                       ? nullptr
+                       : &v;
+    bool ok = true;
+    for (corner_t k = 0; k < n0; ++k) {
+      ok &= st.push(assertion ? EvalStage::kAssert : size_t(n0 * g + k),
+                    W->v_[n0 * l + k], W->v_[n0 * r + k], c);
+    }
+    return ok;
   }
 
   template <class Hash>

@@ -42,7 +42,6 @@ def prog (bs : List InputBlock) : RealizedProgram where
   realizationCircuits := []
   convs := []
   rangeMessages := []
-  redraws := []
   sealing := .unsealed
 
 /-- The honest layout: `w` committed at input `1`, `u` viewed at inputs `2` to `17`. -/

@@ -4,31 +4,39 @@
 module
 
 public import GordieHoweCerts.Generated.Falcon512.Emulated.V2Params.Certified
+public import GordieHoweCerts.Applications.Falcon512.Frontend.Hash
 public import GordieHoweCerts.Applications.Falcon512.Emulated.V2Params.Frontend.HashFacts
 public import GordieHoweCerts.Applications.Falcon512.Emulated.V2Params.Frontend.AlgebraFacts
-public import GordieHoweCerts.Applications.Falcon512.Emulated.V2Params.Frontend.Redraw
 public import GordieHowe.ProofSystem.Program.Headlines
 public import GordieHowe.Applications.Configuration.Certified
-public import GordieHoweCerts.Applications.Falcon512.Emulated.RedrawSource
+public import GordieHoweCerts.Applications.Falcon512.Emulated.HonestFull
 
 @[expose] public section
 
 /-!
-# GordieHowe: the source program's soundness at `Falcon512.Emulated.V2Params`
+# GordieHowe: the theorem at the realized program for `Falcon512.Emulated.V2Params`
 
-The source program of the emulated Falcon-512 proof of possession at the V2 parameters is
-sound (`source`, the generic `Emulated.redrawSource`) at the selection's squared error
-(`Falcon512.selectEpsSq`): `(717/2^128)²` at `h2p.select.delta`, `0` elsewhere, its redraw
-`h2p.select#2.delta` among them. The program draws `h2p.select.delta` again
-(`NameFacts.redrawOf_selectDelta`) in field `0` (`NameFacts.selectDelta_field`), and its generated
-numerator there is `717`.
+The Falcon frontend's round-by-round knowledge soundness of `Π_P₀` at the Falcon-512
+proof-of-possession relation (`GordieHowe.Falcon512.rbr_of_views`: the relation `rel` at the decoded
+key, the extractor `proj`, the error `717/2^128` at `h2p.select.delta`) composed with the proof
+system (`GordieHowe.RealizedProgram.ProofSystem.FieldBranches.causal_rbr_knowledge_soundness` at the
+forked domains of `proofSystem`): the proof system's protocol is round-by-round knowledge sound for
+`rel` at the proof system's extractor reading `proj`, with the phase errors
+(`GordieHowe.RealizedProgram.phaseError`) and the domain proofs' errors. The frontend's two
+obligations are proved: the hash view (`falconHashView`, the Keccak trace's SHAKE256 call over the
+nonce and the message at the length the in-message flags encode) and domain A's algebra
+(`algebraSound`, `GordieHowe.Falcon512.Emulated.algebraSound`: Falcon's arithmetic modulo `q`
+emulated in Goldilocks, read off the source program at the key `statement.hhat` decodes to).
+
+**Round-by-round knowledge soundness of `Π_P₀`** (`source_rbr_knowledge_soundness`): `rbr_of_views
+falconHashView algebraSound`, with state function `sourceState` and errors `Program.roundError
+selectEps`.
 -/
 
 namespace GordieHowe.Falcon512.Emulated.V2Params
 
 open RealizedProgram.Export RealizedProgram.ProofSystem.PhaseLayout IOP
 open Generated.Falcon512.Emulated.V2Params.Program (program)
-open Generated.Falcon512.Emulated.V2Params.Names (names selectDelta_val)
 open Generated.Falcon512.Emulated.V2Params (interp ProofSystems certified choices)
 open scoped NNReal
 
@@ -39,18 +47,44 @@ inputs by the certificates. -/
 abbrev proofSystem : ProofSystems :=
   Generated.Falcon512.Emulated.V2Params.proofSystem
 
-/-- **The source program's soundness of `Falcon512.Emulated.V2Params`** (`Emulated.redrawSource`):
-the program draws `h2p.select.delta` again, in field `0`, with generated numerator `717`, and its
-honest nodes are `bit`, `GF(2^16)` and `GF(p^1)`. -/
+/-- **The state function of `Π_P₀`'s round-by-round knowledge soundness** (`RealizedProgram.eventState`)
+at the relation, the extractor's projection and the source challenges' event, the frontend's soundness
+proofs as its argument. -/
+abbrev sourceState :=
+  program.eventState interp rel proj selectEvent selectEvent_use (sound_of_views falconHashView algebraSound)
+
+/-- **Round-by-round knowledge soundness of `Π_P₀` for `Falcon512.Emulated.V2Params`** at the relation
+`rel`, the extractor `extractor` and the errors `717/2^128` at `h2p.select.delta`, `0` elsewhere
+(`rbr_of_views` at the hash view `falconHashView` and domain A's `algebraSound`). -/
+theorem source_rbr_knowledge_soundness :
+    RBRKnowledgeSound rel (program.sourceVerifier interp) extractor
+      sourceState
+      (program.roundError interp (selectEps (program := program) (FH := RealizedProgram.gf128))) :=
+  rbr_of_views falconHashView algebraSound
+
+/-- **The source challenges' errors are within their fractions** (`FigureChoices.src`). -/
+theorem sampleEps_le (j : ℕ) (_ : program.IsSourceChal j) :
+    (selectEps (program := program) (FH := RealizedProgram.gf128)) j ≤
+      ((choices.src j).1 : ℝ≥0) / (choices.src j).2 := by
+  unfold selectEps
+  split_ifs with h0
+  · subst h0
+    show (717 : ℝ≥0) / 2 ^ 128 ≤ _
+    norm_num [FigureChoices.src, choices, List.getD_cons_zero, List.getD_cons_succ,
+      Generated.Falcon512.Emulated.V2Params.Names.selectDelta_val]
+  · exact zero_le'
+
+/-- **The source program's soundness of `Falcon512.Emulated.V2Params`** (`Configuration.SourceFront`): the frontend's
+round-by-round knowledge soundness (`source_rbr_knowledge_soundness`) at the source challenges'
+errors, within their generated fractions (`sampleEps_le`), and the honest nodes' `1`. -/
 noncomputable def source : Configuration.SourceFront certified VarWitness
-    (redrawSourceState program RealizedProgram.gf128 RealizedProgram.gold2) :=
-  redrawSource certified
-    ⟨_, Generated.Falcon512.Emulated.V2Params.NameFacts.redrawOf_selectDelta⟩
-    Generated.Falcon512.Emulated.V2Params.NameFacts.selectDelta_field
-    (by
-      show 717 ≤ (choices.src names.selectDelta).1
-      norm_num [GordieHowe.FigureChoices.src, choices, List.getD_cons_zero, selectDelta_val])
-    rfl
+    sourceState where
+  rel := rel
+  proj := proj
+  eps := (selectEps (program := program) (FH := RealizedProgram.gf128))
+  sound := .of_rbr source_rbr_knowledge_soundness (program.roundError_final interp _)
+  eps_le := Configuration.SourceFront.eps_le_of_frac certified sampleEps_le
+  oneNodes := oneNodes (FH := RealizedProgram.gf128) (FA := RealizedProgram.gold2)
 
 instantiate_config GordieHowe.Falcon512.Emulated.V2Params
   from [GordieHowe.Configuration.CertifiedSource] (cp := certified) (src := source) at proofSystem

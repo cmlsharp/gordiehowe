@@ -36,9 +36,9 @@ The configuration is `GordieHowe.Configuration.ofCertified` at the generated cer
 (`GordieHowe.Generated.MLDSA44.Emulated.V2Params.certified`), the source program's soundness at
 SampleInBall's squared errors (`source`) and the frontend (`frontend`).
 
-The figures: at most `1350` rounds, trees of at most `3285` leaves, `81` queried leaves, `3759`
-verifier queries, round errors at most `122880 / 2^140`, summed round errors at most
-`5819160 / 2^140`, `6357` positions and `32`-byte digests; the loads are
+The figures: at most `1350` rounds, `16909635` chain inputs, trees of at most `3710` leaves, `76`
+queried leaves, `3694` verifier queries, round errors at most `126369 / 2^140`, summed round errors
+at most `5935290 / 2^140`, `6782` positions and `32`-byte digests; the loads are
 checked with granted points (`GordieHowe.Configuration.GrantedFacts`), and the argument is sealed.
 
 The honest strategy: `GordieHowe.RealizedProgram.HonestStrategy.ofCompletionReady` at the
@@ -114,11 +114,11 @@ instantiate_config GordieHowe.MLDSA44.Emulated.V2Params
 
 open Generated.MLDSA44.Emulated.V2Params (data packingsOk checked) in
 open RealizedProgram (figErrorSum) in
-/-- **The summed round errors within `5819160 / 2^errorExp`**: the summed round errors rounded up
+/-- **The summed round errors within `5935290 / 2^errorExp`**: the summed round errors rounded up
 (`figErrorSum`) are the numeric calculation (`ProgramData.figErrorSum_eq_errorSumN`), within the
 bound by `errorSumN_le`. -/
 theorem errorSumOk :
-    figErrorSum certified.ready certified.sourceErrors certified.figures.errorExp ≤ 5819160 :=
+    figErrorSum certified.ready certified.sourceErrors certified.figures.errorExp ≤ 5935290 :=
   (le_of_eq (ProgramData.figErrorSum_eq_errorSumN data packingsOk checked.figures
     conditions.toCoreConditions data.figs.errorExp)).trans errorSumN_le
 
@@ -128,7 +128,7 @@ theorem errorSumOk :
 `Configuration.ofCertified`): the ROM parameter set `ParamSet.rom` (`32`-byte salts and the quantum
 query cap `2 ^ 40`). -/
 noncomputable def configuration : Configuration :=
-  .ofCertified certified source frontend .rom (errorSum := 5819160)
+  .ofCertified certified source frontend .rom (errorSum := 5935290)
 
 /-- **The facts of `configuration` with granted points** (`Configuration.ofCertified_grantedFacts`):
 the frontend's (`frontendFacts`) and the summed round errors (`errorSumOk`). -/
@@ -140,7 +140,7 @@ theorem configurationFacts : configuration.GrantedFacts :=
 /-- **The sealed facts of `configuration`** (`Configuration.ofCertified_sealedFacts`): the program's
 figures are sealed. -/
 theorem configurationSealedFacts : configuration.SealedFacts :=
-  Configuration.ofCertified_sealedFacts certified source frontend .rom 5819160 rfl
+  Configuration.ofCertified_sealedFacts certified source frontend .rom 5935290 rfl
 
 /-- **The honest inputs of the paper's relation** (`Configuration.HonestOf` at `keyWitRel`, the
 paper's relation `MLDSA44.PoP.relUpTo 32` at the key): every pair has the honest input

@@ -1017,15 +1017,6 @@ theorem hPreds_core {q : ℕ} (h1 : (N.corePreds.lo : ℕ) ≤ q) (h2 : q ≤ N.
     · exact mem_core y hr hh hJ hm (by simp)
     · exact mem_core y hr hh hJ hm (by simp)
 
-include hr hh hJ hT hm in
-/-- **The second SampleInBall draw's predicates hold at the honest values** (`MldsaHCopies`): a
-route by `selectFingerprint_core`, a memory check by `memChecks_core`, each at its copy's value. -/
-theorem copies_core [MldsaHCopies program] {q : PredId} (hq : q ∈ N.secondDrawPreds) :
-    program.HoldsWith RD (program.predicate q).body := by
-  rcases MldsaHCopies.copy_body q hq with ⟨v, hb⟩ | ⟨v, hb⟩
-  · exact selectRoute_of e hb (selectFingerprint_core y hr hh hJ hT _)
-  · exact memPermutation_of e hb (memChecks_core y hr hh hJ hm _).perm
-
 end Core
 
 end GordieHowe.MLDSA44.Ring.Native

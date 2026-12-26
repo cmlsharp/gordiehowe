@@ -6,7 +6,6 @@ module
 public import GordieHoweCerts.Generated.MLDSA44.Emulated.V2Params.GKR.A
 public import GordieHoweCheck.MLDSA44.Emulated.V2Params.GKR.A.Header.P0
 public import GordieHoweCheck.MLDSA44.Emulated.V2Params.GKR.A.Header.P1
-public import GordieHoweCheck.MLDSA44.Emulated.V2Params.GKR.A.Header.P2
 meta import GordieHoweCerts.Generated.MLDSA44.Emulated.V2Params.GKR.A
 import all GordieHoweCerts.Generated.MLDSA44.Emulated.V2Params.Program
 

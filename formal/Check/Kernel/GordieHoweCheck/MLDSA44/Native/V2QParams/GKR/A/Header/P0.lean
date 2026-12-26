@@ -9,10 +9,10 @@ import all GordieHoweCerts.Generated.MLDSA44.Native.V2QParams.Program
 
 @[expose] public section
 
-/-! The relational check of the header's leaves 0 to 63 of the GKR circuit of domain A (generated; do not edit). -/
+/-! The relational check of the header's leaves 0 to 73 of the GKR circuit of domain A (generated; do not edit). -/
 
 namespace GordieHowe.Generated.MLDSA44.Native.V2QParams.GKR.A
 
-check_header_leaves cert ar 0 64
+check_header_leaves cert ar 0 74
 
 end GordieHowe.Generated.MLDSA44.Native.V2QParams.GKR.A

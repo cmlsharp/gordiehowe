@@ -278,6 +278,23 @@ theorem transcriptLaws : (S.toTranscript rows FR fb).Laws where
       (SpecReaders.append_allLoads (evalRoundsReaders_allLoads r FR h1 hf S.ν)
         (SpecReaders.append_allLoads (SpecReaders.oneP_allLoads _ _)
           (SpecReaders.one_allLoads _ hq)))
+  readers_last r g i hi := by
+    change (i.1 : ℕ) + 1 = (1 + (1 + 1)) + (roundLength S.ν + (1 + 1)) at hi
+    obtain ⟨j, hj, e⟩ := SpecReaders.append_load_of_le
+      (SpecReaders.one (TestChallenge K S.nW nL)
+          (((CReader.pi S.nW r).prod (CReader.pi nL r)).extend (max g (elemsGrant (S.nW + nL) fb))) ++
+        (SpecReaders.oneP K ++ SpecReaders.one K r))
+      (evalRoundsReaders r FR S.ν ++
+        (SpecReaders.oneP (EvalResponse K C.k) ++
+          SpecReaders.one (Ligero.Tableau.Query N S.t) (CReader.choose N S.t S.t_le))) i
+      (by omega)
+    obtain ⟨k, hk, e'⟩ := SpecReaders.append_load_of_le (evalRoundsReaders r FR S.ν)
+      (SpecReaders.oneP (EvalResponse K C.k) ++
+        SpecReaders.one (Ligero.Tableau.Query N S.t) (CReader.choose N S.t S.t_le)) j (by omega)
+    obtain ⟨m, -, e''⟩ := SpecReaders.append_load_of_le (SpecReaders.oneP (EvalResponse K C.k))
+      (SpecReaders.one (Ligero.Tableau.Query N S.t) (CReader.choose N S.t S.t_le)) k (by omega)
+    refine (e.trans (e'.trans e'')).le.trans ?_
+    exact Load.Le.mk (Nat.mul_one _).le le_rfl
   commitReaders_allLoads r
     | ⟨⟨0, _⟩, _⟩ => (CReader.pi_pi_load R (S.s + 1) r).le
     | ⟨⟨1, _⟩, h⟩ => absurd h (by

@@ -22,7 +22,7 @@ signer's oracle is the compiled oracle `Bits (queryBits TD.k (2 TD.k) kS 2^40) �
 `TD`, so `B` is chosen after `TD`.
 
 - `transcriptPST TD kS hb pB R`: the types of the spBCS proof system at the transcript `TD`
-  (`spbcsPST` at the model of `TD.setting kS hb`), its proofs and coins the named types
+  (`spbcsPST` at the compiled model `TD.model kS hb`), its proofs and coins the named types
   `TranscriptProof` and `TranscriptCoins` over the transcript, each with its instances.
 - `BaseVerifiesRing ir I rel relH B adm`: the program verifies base signatures of `B` for the ring
   relation `ringRel B adm H` at every oracle `H`: a map of ring statements to the program's
@@ -48,47 +48,47 @@ variable {X₀ W : Type} {rel₀ : Set (X₀ × W)} {C : RealizedProgram.ProofSy
   (TD : SPBCS.ProofSystemTranscript C) (kS : ℕ) (hb : TD.MergeBounds kS)
 
 /-- **The proofs of the spBCS proof system at a transcript** `TD` of an IOP `C`, at `kS`-byte
-salts under the merge bounds `hb`, in the format `pB`: the responses of the model of the setting
-`TD.setting kS hb`. A named type over the transcript, with its instances registered once: spelled
-through the setting's model, every mention and every instance found by search repeats the setting
+salts under the merge bounds `hb`, in the format `pB`: the responses of the compiled model
+`TD.model kS hb`. A named type over the transcript, with its instances registered once: spelled
+through the compiled model, every mention and every instance found by search repeats the model
 with all its implicit arguments. -/
-def TranscriptProof (pB : ℕ) : Type := (TD.setting kS hb).model.Response pB
+def TranscriptProof (pB : ℕ) : Type := (TD.model kS hb).Response pB
 
 /-- **The coins of the spBCS proof system at a transcript** `TD` with causal-prover coins `R`: the
-Fiat–Shamir salt with the prover's coins of the model of the setting `TD.setting kS hb`. A named
+Fiat–Shamir salt with the prover's coins of the compiled model `TD.model kS hb`. A named
 type over the transcript, as `TranscriptProof`. -/
 def TranscriptCoins (R : Type) : Type :=
-  SaltedCoins (FiatShamirSalt kS) ((TD.setting kS hb).model.ProverCoins R)
+  SaltedCoins (FiatShamirSalt kS) ((TD.model kS hb).ProverCoins R)
 
 variable {TD kS hb}
 
 noncomputable instance TranscriptProof.instFintype {pB : ℕ} :
     Fintype (TranscriptProof TD kS hb pB) :=
-  inferInstanceAs (Fintype ((TD.setting kS hb).model.Response pB))
+  inferInstanceAs (Fintype ((TD.model kS hb).Response pB))
 
 instance TranscriptProof.instDecidableEq {pB : ℕ} : DecidableEq (TranscriptProof TD kS hb pB) :=
-  inferInstanceAs (DecidableEq ((TD.setting kS hb).model.Response pB))
+  inferInstanceAs (DecidableEq ((TD.model kS hb).Response pB))
 
 
 instance TranscriptCoins.instFintype {R : Type} [Fintype R] :
     Fintype (TranscriptCoins TD kS hb R) :=
   inferInstanceAs
-    (Fintype (SaltedCoins (FiatShamirSalt kS) ((TD.setting kS hb).model.ProverCoins R)))
+    (Fintype (SaltedCoins (FiatShamirSalt kS) ((TD.model kS hb).ProverCoins R)))
 
 instance TranscriptCoins.instDecidableEq {R : Type} [DecidableEq R] :
     DecidableEq (TranscriptCoins TD kS hb R) :=
   inferInstanceAs
-    (DecidableEq (SaltedCoins (FiatShamirSalt kS) ((TD.setting kS hb).model.ProverCoins R)))
+    (DecidableEq (SaltedCoins (FiatShamirSalt kS) ((TD.model kS hb).ProverCoins R)))
 
 instance TranscriptCoins.instNonempty {R : Type} [Nonempty R] :
     Nonempty (TranscriptCoins TD kS hb R) :=
   inferInstanceAs
-    (Nonempty (SaltedCoins (FiatShamirSalt kS) ((TD.setting kS hb).model.ProverCoins R)))
+    (Nonempty (SaltedCoins (FiatShamirSalt kS) ((TD.model kS hb).ProverCoins R)))
 
 variable (TD kS hb)
 
 /-- **The types of the spBCS proof system at a transcript** `TD`, proofs in the format `pB` and
-causal-prover coins `R`: `spbcsPST` at the model of the setting `TD.setting kS hb`, with the proofs
+causal-prover coins `R`: `spbcsPST` at the compiled model `TD.model kS hb`, with the proofs
 and coins named over the transcript (`TranscriptProof`, `TranscriptCoins`). -/
 abbrev transcriptPST (pB : ℕ) (R : Type) : PSTypes :=
   ⟨TranscriptProof TD kS hb pB, TranscriptCoins TD kS hb R⟩

@@ -5,11 +5,11 @@ module
 
 public import GordieHoweCerts.Generated.Falcon512.Emulated.V2Params.Certified
 public import GordieHoweCerts.Generated.Falcon512.Emulated.V2Params.SourceRoleFacts
+public import GordieHoweCerts.Generated.Falcon512.Emulated.V2Params.NameFacts
 public import GordieHoweCerts.Applications.Falcon512.Emulated.HonestFull
 public import GordieHowe.Language.Honest.SourceRoles
 public import GordieHoweCerts.Applications.Falcon512.Emulated.V2Params.Frontend.HashFacts
 public import GordieHoweCerts.Applications.Falcon512.Emulated.V2Params.Frontend.AlgebraFacts
-public import GordieHoweCerts.Applications.Falcon512.Emulated.V2Params.Frontend.Redraw
 
 @[expose] public section
 
@@ -183,10 +183,6 @@ noncomputable instance : FalconEHonestFull program
     rw [h]
     simp [shape_reads, Expr.beq]
   realPreds := realPreds
-  secondDraw_routes q hq := by
-    simp only [shape_reads, List.map_cons, List.map_nil, List.mem_singleton] at hq
-    subst hq
-    exact ⟨_, copyMatches⟩
   predicates_length := Generated.Falcon512.Emulated.V2Params.ShapeFacts.predicates_length
   checks_list := statement_checks
   cell_classes := Facts.cell_classes

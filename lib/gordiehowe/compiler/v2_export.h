@@ -13,7 +13,8 @@
 //   commitment  := .productFree { .. }  no product constraint (default
 //                                       .products)
 //   roundTarget := some { .. }          the per-round target and the policy
-//   ownRounds   := [ .. ]               the domain's own rounds, exact
+//   ownRounds   := [ .. ]               the domain's own rounds, exact (a
+//                                       ground phase's with `grind`)
 //   link        := some { .. }          a link's step on its odd domain:
 //                                       eta, mu, the rescalings, and the
 //                                       masked quotients' bytes
@@ -21,8 +22,12 @@
 //                                       binary domain
 //
 // and of the plan: `sealing := .sealed { .. }` (default .none; the field
-// is not named `seal`, a command keyword of Lean) and
-// `canonicalColumns := true` (default false). A domain of the published
+// is not named `seal`, a command keyword of Lean),
+// `canonicalColumns := true` (default false) and `phaseGrinds := [ .. ]`
+// (default []: the ground phases, each `{ phase, bits, nonceBytes }`,
+// CompilePlan::phase_grind). A point of a record with `grind := w` (and
+// `nonceBytes`) is a ground point (v2_record.h's Point), a round with
+// `grind := w` has its error times 2^-w. A domain of the published
 // format has none of them, so its plan's text does not change.
 //
 // and of a batch (v2_batch_fields): `selectorFree := true` (default false,
@@ -183,7 +188,6 @@ V2DomainRecord v2_domain_record(const DomainPlan &p, const Circuit<F> &c,
   r.target_nonzero = p.round_target_nonzero;
   r.target_set_num = p.round_target_set_num;
   r.target_den = p.round_target_den;
-  r.allow_second_lookup = p.allow_second_lookup;
   r.min_skip_width = p.min_skip_width;
   for (const auto &x : p.own_rounds) {
     Round o;
@@ -191,6 +195,7 @@ V2DomainRecord v2_domain_record(const DomainPlan &p, const Circuit<F> &c,
     o.count = x.count;
     o.num = std::to_string(x.num);
     o.nonzero = x.nonzero;
+    o.grind = x.grind;
     r.own_rounds.push_back(o);
   }
 
@@ -256,12 +261,16 @@ V2DomainRecord v2_domain_record(const DomainPlan &p, const Circuit<F> &c,
     cols.choose = lp.nreq;
     cols.of = lp.block_ext;
     cols.element_bytes = kb;
-    cols.stream_bytes = plain;
+    // The column round's grind (LigeroMode::grind_bits): its test's bytes
+    // are granted to the point (BasicTranscript::ground).
+    cols.grind = lp.mode.grind_bits;
+    cols.nonce_bytes = lp.grind_nonce_bytes();
+    cols.stream_bytes = plain + grind_test_bytes(cols.grind);
     e.points.push_back(cols);
     // The rounds: the batching round mu = C(N, k + 2s + 1) / |K|^(s + 1),
     // the test's rounds (DomainPlan::opening_rounds) and the column round
-    // (C(a - 1, t) + [prefix] C(k - 1 + s, t)) / C(N, t)
-    // (ligero_choice.h's choose_polynomial).
+    // (C(a - 1, t) + [prefix] C(k - 1 + s, t)) / C(N, t) 2^-w at its grind
+    // w (ligero_choice.h's choose_polynomial).
     Round mu;
     mu.kind = Round::kPower;
     mu.name = "ligero.batch";
@@ -283,6 +292,7 @@ V2DomainRecord v2_domain_record(const DomainPlan &p, const Circuit<F> &c,
     if (e.subfield_rows) num = in::sum(num, pc::binomial(e.k - 1 + e.s, e.t));
     col.num = in::decimal(num);
     col.den = in::decimal(pc::binomial(e.N, e.t));
+    col.grind = cols.grind;
     e.rounds.push_back(col);
   }
 
@@ -669,6 +679,10 @@ T v2_point_term(const V2DomainRecord::Point &x) {
   if (x.count != 1) t.f("count", std::to_string(x.count));
   t.f("elementBytes", std::to_string(x.element_bytes))
       .f("streamBytes", std::to_string(x.stream_bytes));
+  // A ground point (absent: none).
+  if (x.grind != 0)
+    t.f("grind", std::to_string(x.grind))
+        .f("nonceBytes", std::to_string(x.nonce_bytes));
   return t;
 }
 
@@ -684,6 +698,8 @@ T v2_round_term(const V2DomainRecord::Round &x) {
     t.f("error", ".fieldPower " + x.num + " " + std::to_string(x.power));
   else
     t.f("error", ".ratio " + x.num + " " + x.den);
+  // A ground round's bits (absent: none).
+  if (x.grind != 0) t.f("grind", std::to_string(x.grind));
   return t;
 }
 
@@ -871,7 +887,6 @@ T v2_target_term(const V2DomainRecord &r) {
   t.tag = "some ";
   t.f("halfBits", std::to_string(r.target_half))
       .f("numerator", std::to_string(r.target_num))
-      .f("allowSecondLookup", r.allow_second_lookup ? "true" : "false")
       .f("minSkipWidth", std::to_string(r.min_skip_width))
       .f("nonzeroNumerator", std::to_string(r.target_nonzero));
   // The ladder's last rung: the target is the rational itself (absent: the

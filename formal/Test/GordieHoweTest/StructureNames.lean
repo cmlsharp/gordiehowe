@@ -95,7 +95,7 @@ def twoMembers : RealizedProgram :=
   { phases := 1, fields := [], domains := [], values := [kValue, kValue], predicates := [],
     statement := { checks := [kCheck] }, exprs := [], tables := [], challenges := [],
     messages := [], batches := [], circuits := [], realizationCircuits := [], convs := [],
-    rangeMessages := [], redraws := [], sealing := .unsealed }
+    rangeMessages := [], sealing := .unsealed }
 
 /-- The first member value is accepted. -/
 example : failOf (twoMembers.memberValuesE { Structure.records with memberValues := [(0, 0)] }) =

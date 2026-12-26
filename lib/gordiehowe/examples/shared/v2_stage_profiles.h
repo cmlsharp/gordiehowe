@@ -9,9 +9,8 @@
 // rates, the set's targets and its policy are V2Params'. The emulated
 // lattice applications, whose plans the stages export, are at 2^-113.5
 // (2^-241 QROM-sized) under the set's policy in every stage: at V2Params'
-// own target for them the compiler draws the lookup, the selection and the
-// memory challenges twice (exported at V2StageAStrength and
-// V2StageALookup2). The MAC's keys are independent in every stage, the V2
+// own target for them the compiler grinds the lookup phase (exported at
+// V2StageAStrength). The MAC's keys are independent in every stage, the V2
 // formats' key form. Its kLeanParamSet stays
 // V2Params (the Lean parameter set is the fields, hash and targets; the
 // format is the plan's record); kId and kDigestLabel name the stage, so
@@ -43,8 +42,8 @@
 
 namespace proofs::param_sets {
 
-// F with the lattice applications at targets the set's policy reaches
-// with no second draw: the emulated proofs of possession at
+// F with the lattice applications at the targets the exports of the
+// stages are at: the emulated proofs of possession at
 // EMULATED half bits, the native ones at NATIVE (Falcon native's odd domain
 // at FALCON_ODD; 0: its field's), the rings at the set's.
 constexpr ProofFormat with_export_rounds(ProofFormat f, uint16_t emulated,
@@ -110,9 +109,9 @@ GORDIEHOWE_V2_STAGE_PROFILE(V2SingleProducts, "v2-single-products",
                                            false))
 
 // V2Params' format at the applications' own targets (2^-123 for the
-// lattice applications: the lookup, the selection and the memory challenges
-// drawn twice) with the published MAC tail and no seal: the round target's
-// strengthenings on the stage A format.
+// lattice applications: the lookup phase ground) with the published MAC
+// tail and no seal: the round target's strengthenings on the stage A
+// format.
 constexpr ProofFormat v2_stage_a_strength_format() {
   ProofFormat f = kV2Format;
   f.seal = false;
@@ -121,17 +120,6 @@ constexpr ProofFormat v2_stage_a_strength_format() {
 }
 GORDIEHOWE_V2_STAGE_PROFILE(V2StageAStrength, "v2-stage-a-strength",
                             v2_stage_a_strength_format())
-// V2StageA with the emulated lattice applications' odd domain at 2^-123 and
-// their hash domain at the export's 2^-113.5: the lookup challenge of the
-// odd domain is drawn twice and nothing else is strengthened (no second
-// draw in the hash domain).
-constexpr ProofFormat v2_stage_a_lookup2_format() {
-  ProofFormat f = v2_format_with(true, false, true, true, false);
-  f.lattice_emulated = {{227}, {246, true}};
-  return f;
-}
-GORDIEHOWE_V2_STAGE_PROFILE(V2StageALookup2, "v2-stage-a-lookup2",
-                            v2_stage_a_lookup2_format())
 
 // V2QParams' format without the seal and with the published MAC tail.
 constexpr ProofFormat v2q_stage_a_format() {

@@ -5,7 +5,7 @@ module
 
 public import GordieHowe.Language.RealizedProgram.Encoding
 
-gh_format 7
+gh_format 8
 
 @[expose] public section
 
@@ -62,7 +62,7 @@ def «p.product#2» : Predicate :=
 
 /-- A GKR circuit of the program. -/
 def «c.A» : Circuit :=
-  { name := "A", domain := 0, predicates := [], entries := [.realization (.logup 0 0 none), .realization (.logup 1 0 none)], inputs := [.pub 18 1 1, .realizationPub (.weights 0 none) 2 32, .realizationPub (.weights 1 none) 34 111, .committed 5 145 16, .committed 6 161 16, .committed 7 177 16, .committed 8 193 16, .committed 9 209 31, .committed 10 240 31, .committed 11 271 31, .committed 12 302 31, .committed 14 333 31, .committed 15 364 31, .committed 16 395 32, .committed 17 427 111], publicInputs := 145, inputCount := 538, layers := 10, wires := 1442 }
+  { name := "A", domain := 0, predicates := [], entries := [.realization (.logup 0 0), .realization (.logup 1 0)], inputs := [.pub 18 1 1, .realizationPub (.weights 0) 2 32, .realizationPub (.weights 1) 34 111, .committed 5 145 16, .committed 6 161 16, .committed 7 177 16, .committed 8 193 16, .committed 9 209 31, .committed 10 240 31, .committed 11 271 31, .committed 12 302 31, .committed 14 333 31, .committed 15 364 31, .committed 16 395 32, .committed 17 427 111], publicInputs := 145, inputCount := 538, layers := 10, wires := 1442 }
 
 /-- The realized program of `mod-operator-wide`. Sealed: importers see the name, not the body; only the modules that check the program import it with `import all`. -/
 @[no_expose, irreducible] def program : RealizedProgram :=
@@ -106,10 +106,9 @@ def «c.A» : Circuit :=
     batches := [],
     circuits := [
       «c.A»],
-    realizationCircuits := [((.logup 0 0 none), 0), ((.logup 1 0 none), 0)],
+    realizationCircuits := [((.logup 0 0), 0), ((.logup 1 0), 0)],
     convs := [],
     rangeMessages := [],
-    redraws := [],
     sealing := .unsealed }
 
 end GordieHowe.Generated.ModOperator.QROMParams.Program

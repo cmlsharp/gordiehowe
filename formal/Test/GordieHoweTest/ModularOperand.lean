@@ -53,7 +53,6 @@ constant zero (value `1`), the constant one (value `2`), `x` (value `3`), all in
   realizationCircuits := []
   convs := []
   rangeMessages := []
-  redraws := []
   sealing := .unsealed
 
 /-- **The modular tail's record** (its fields are not read by the operand check). -/

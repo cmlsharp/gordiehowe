@@ -64,6 +64,13 @@ theorem appendN_two {n : Fin 2 → ℕ} (P : (i : Fin 2) → ProtocolSpec (n i))
     appendN 2 P = P 0 ++ P 1 :=
   rfl
 
+/-- **Protocols appended `m`-fold end with a prover round** when there is one and each does. -/
+theorem EndsProver.appendN : (m : ℕ) → {n : Fin m → ℕ} → {P : (i : Fin m) → ProtocolSpec (n i)} →
+    0 < m → (∀ i, (P i).EndsProver) → (appendN m P).EndsProver
+  | 1, _, _, _, h => h 0
+  | m + 2, _, _, _, h => EndsProver.append (EndsProver.appendN (m + 1) (Nat.succ_pos m)
+      fun i => h i.succ)
+
 /-! ### Challenge rounds -/
 
 /-- A pair of an index in `Fin (m + 1)` and a value is a value at index `0` or a pair of an

@@ -73,7 +73,6 @@ def program (role : ValueRole) (node : String) : RealizedProgram :=
     rangeMessages := [
       { name := "mac.quotient", phase := 1, size := 4, half := 3, after := 2,
         reads := [.pad 2] }],
-    redraws := [],
     sealing := .unsealed }
 
 /-- The program with the cells a realization value at their node. -/

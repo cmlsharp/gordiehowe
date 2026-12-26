@@ -42,7 +42,6 @@ def tiny : RealizedProgram where
   realizationCircuits := []
   convs := []
   rangeMessages := []
-  redraws := []
   sealing := .unsealed
 
 /-- Accepted with no unfold: `s · (s + x) = s · s + x · s`, the shared expression `s` an atom. -/

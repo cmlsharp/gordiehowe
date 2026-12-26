@@ -5,7 +5,7 @@ module
 
 public import GordieHowe.Language.RealizedProgram.Encoding
 
-gh_format 7
+gh_format 8
 
 @[expose] public section
 
@@ -1961,7 +1961,7 @@ def «c.H» : Circuit :=
 
 /-- A GKR circuit of the program. -/
 def «c.A» : Circuit :=
-  { name := "A", domain := 1, predicates := [295, 296], entries := [.typeCheck 295, .typeCheck 296, .realization (.logup 0 0 none), .realization (.logup 1 0 none)], inputs := [.pub 611 1 128, .pub 616 129 512, .pub 617 641 1024, .pub 618 1665 512, .pub 624 2177 64, .pub 626 2241 1, .realizationPub (.weights 0 none) 2242 64, .realizationPub (.weights 1 none) 2306 189, .committed 594 2495 8192, .committed 595 10687 512, .committed 596 11199 512, .committed 597 11711 3072, .committed 598 14783 6144, .committed 599 20927 5120, .committed 600 26047 102, .committed 601 26149 85, .committed 602 26234 6, .committed 603 26240 6, .committed 606 26246 128, .committed 619 26374 1, .committed 620 26375 1, .committed 621 26376 1, .committed 622 26377 1, .committed 625 26378 189, .pad 616 26567 512, .pad 617 27079 1024, .pad 624 28103 64, .batchPads 1 28167 24, .batchPads 2 28191 24, .batchPads 3 28215 25, .batchPads 4 28240 25, .batchPads 5 28265 29], publicInputs := 2495, inputCount := 28294, layers := 16, wires := 89265 }
+  { name := "A", domain := 1, predicates := [295, 296], entries := [.typeCheck 295, .typeCheck 296, .realization (.logup 0 0), .realization (.logup 1 0)], inputs := [.pub 611 1 128, .pub 616 129 512, .pub 617 641 1024, .pub 618 1665 512, .pub 624 2177 64, .pub 626 2241 1, .realizationPub (.weights 0) 2242 64, .realizationPub (.weights 1) 2306 189, .committed 594 2495 8192, .committed 595 10687 512, .committed 596 11199 512, .committed 597 11711 3072, .committed 598 14783 6144, .committed 599 20927 5120, .committed 600 26047 102, .committed 601 26149 85, .committed 602 26234 6, .committed 603 26240 6, .committed 606 26246 128, .committed 619 26374 1, .committed 620 26375 1, .committed 621 26376 1, .committed 622 26377 1, .committed 625 26378 189, .pad 616 26567 512, .pad 617 27079 1024, .pad 624 28103 64, .batchPads 1 28167 24, .batchPads 2 28191 24, .batchPads 3 28215 25, .batchPads 4 28240 25, .batchPads 5 28265 29], publicInputs := 2495, inputCount := 28294, layers := 16, wires := 89265 }
 
 /-- The realized program of `falcon-native-narrow`. Sealed: importers see the name, not the body; only the modules that check the program import it with `import all`. -/
 @[no_expose, irreducible] def program : RealizedProgram :=
@@ -3498,10 +3498,9 @@ def «c.A» : Circuit :=
     circuits := [
       «c.H»,
       «c.A»],
-    realizationCircuits := [((.logup 0 0 none), 1), ((.logup 1 0 none), 1)],
+    realizationCircuits := [((.logup 0 0), 1), ((.logup 1 0), 1)],
     convs := [],
     rangeMessages := [],
-    redraws := [],
     sealing := .unsealed }
 
 end GordieHowe.Generated.Falcon512.Native.ROMParams.Program

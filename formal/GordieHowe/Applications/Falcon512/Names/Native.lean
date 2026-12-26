@@ -213,15 +213,4 @@ encoding, and domain `A`'s values. -/
 class FalconNNames (program : RealizedProgram) extends FalconHNames program, FalconNormNames,
     FalconNativeANames
 
-/-- **The names of the selection's second draw**: the objects of a native program that draws
-`h2p.select.delta` twice (the V2 profile), each the copy at the redraw of a first-draw object; a
-program with one draw has none of them. -/
-class FalconNSecondDrawNames (program : RealizedProgram) extends FalconNNames program where
-  /-- `h2p.select#2.route`, the selection's route at the redraw. -/
-  selectRouteCopy : PredId
-  /-- `h2p.select#2.delta`, the redraw of `selectDelta`. -/
-  selectDeltaCopy : ChalId
-  /-- The value `h2p.select#2.delta`. -/
-  selectDeltaCopyValue : ValueId
-
 end GordieHowe.Falcon512

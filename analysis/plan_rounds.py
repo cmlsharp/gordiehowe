@@ -481,14 +481,23 @@ def record_field(record):
     return fd["characteristic"] ** fd["degree"]
 
 
+def round_error(r, F):
+    """The error of one listed round R (front_end.own_rounds or opening_rounds) over the field of
+    order F: (num/|K| + nonzero/(|K| - 1)) 2^-grind, exactly; grind (0 when absent) the w bits of
+    the proof of work at the round's point (lib/random/transcript.h's grind)."""
+    err = Fraction(r["num"], F) + Fraction(r["nonzero"], F - 1)
+    return err / (1 << r.get("grind", 0))
+
+
 def v2_rounds(record):
     """The rounds of one domain of a run at the V2 parameters, from its PQ_PARAMS record (the
     bench hook's half_params.front_end.own_rounds, which is compiled_domain.h's
     OwnRounds::rounds: what the compiler checks against the tableau's target), with their errors.
 
     Returns dict(F, rounds, opening, round_max, sum):
-      rounds     name -> dict(count, error): COUNT rounds of error num/|K| + nonzero/(|K| - 1)
-                 each, exactly. "batches" and "combinations" are sums charged as one round
+      rounds     name -> dict(count, error): COUNT rounds of error (num/|K| + nonzero/(|K| - 1))
+                 2^-grind each, exactly (grind: the w bits a ground phase's round is ground by,
+                 0 elsewhere). "batches" and "combinations" are sums charged as one round
                  (the Lean's batchesError and the join's |edges|/|K|); "gkr.weights", "gkr.point",
                  "gkr.round", "gkr.terminal", "gkr.alpha" are the single-hand sumcheck's challenge
                  points (gkr_errors_single's weights, sumcheck, terminal and input, layer 0's
@@ -519,8 +528,7 @@ def v2_rounds(record):
         name, k = r["name"], 2
         while name in rounds:
             name, k = f"{r['name']}#{k}", k + 1
-        rounds[name] = dict(count=r["count"],
-                            error=Fraction(r["num"], F) + Fraction(r["nonzero"], F - 1))
+        rounds[name] = dict(count=r["count"], error=round_error(r, F))
     check_v2_shape(rounds, fe, hp.get("circuit") or {})
     lg = hp["ligero"]
     opening = {k: lg.get(k + "_bits") for k in ("batching", "constraint", "column")}
@@ -544,13 +552,14 @@ def v2_recompute(record):
       the linear terminal          2/(|K| - 1)
       the opening combination      1/|K|
       the bit phase's rounds       2/|K|
-    Per phase, exactly: the sum over its challenges of (num/(|K| - excluded))^copies.
+    Per phase, exactly: the sum over its challenges of num/(|K| - excluded), before the phase's
+    grind.
 
     Returns dict(F, batches, phases, target):
       batches  (name, num, nonzero) -> count, entries of no error left out
-      phases   phase -> dict(exact, plain, paired): the exact error (a Fraction), the plain
-               challenges' numerators summed (one more for a challenge drawn outside a set, as
-               the compiler lists it), and whether the phase has a strengthened challenge
+      phases   phase -> dict(exact, plain): the exact error (a Fraction) and the challenges'
+               numerators summed (one more for a challenge drawn outside a set, as the
+               compiler lists it)
       target   the round target's numerator over |K| (0: none)
       goal     the round target as an exact number (front_end.round_target: half_bits, or
                num/den at the ladder's last rung), None in a record without it"""
@@ -581,15 +590,12 @@ def v2_recompute(record):
         put("batch.bit", b["bit_phase"], 2)
     phases = {}
     for c in fe["challenges"]:
-        ph = phases.setdefault(c["phase"], dict(exact=Fraction(0), plain=0, paired=False))
-        if c["copies"] < 1 or c["excluded"] >= F:
-            raise ValueError(f"challenge {c['label']}: copies or excluded set out of range")
-        ph["exact"] += Fraction(c["num"], F - c["excluded"]) ** c["copies"]
-        if c["copies"] == 1:
-            # A challenge drawn outside a set is listed n + 1 over |K| for n/(|K| - |U|).
-            ph["plain"] += c["num"] + (1 if c["excluded"] else 0)
-        else:
-            ph["paired"] = True
+        ph = phases.setdefault(c["phase"], dict(exact=Fraction(0), plain=0))
+        if c["excluded"] >= F:
+            raise ValueError(f"challenge {c['label']}: excluded set out of range")
+        ph["exact"] += Fraction(c["num"], F - c["excluded"])
+        # A challenge drawn outside a set is listed n + 1 over |K| for n/(|K| - |U|).
+        ph["plain"] += c["num"] + (1 if c["excluded"] else 0)
     return dict(F=F, batches=batches, phases=phases, target=fe.get("round_target_num", 0),
                 goal=fe.get("round_target"))
 
@@ -644,12 +650,12 @@ def v2_opening_recompute(record):
 
 def check_v2_recompute(record):
     """v2_recompute against the compiler's list in the same record: the batch rounds entry for
-    entry; each phase's listed numerator is the plain challenges' sum plus one unit for the
-    strengthened ones, and bounds the exact error; under a round target every listed round is
-    within it: its error num/|K| + nonzero/(|K| - 1) compared exactly with the target
+    entry; each phase's listed numerator is its challenges' sum and bounds the exact error, and
+    its grind is at most 16 bits (lib/random/transcript.h's kMaxGrindBits); under a round target
+    every listed round is within it: its error (round_error) compared exactly with the target
     (meets_round_target), and the record's numerators over_field and over_nonzero are the
     largest that meet it over |K| and over |K| - 1; in a record without the exact target, by
-    the numerator bound num + nonzero + 1 against round_target_num. With the evaluation test, its rounds
+    the numerator bound num + nonzero + 1, over 2^grind rounded up, against round_target_num. With the evaluation test, its rounds
     between the batching and the columns (v2_opening_recompute) are the compiler's
     (front_end.opening_rounds; the record's eval_rounds, eval_cube and eval_first_restricted),
     and each is within the round target the same way. Returns the largest listed numerator
@@ -672,9 +678,11 @@ def check_v2_recompute(record):
         ph = rc["phases"].get(int(r["name"][5:]))
         if ph is None:
             raise ValueError(f"{r['name']}: no challenge of that phase in the record")
-        want = ph["plain"] + (1 if ph["paired"] else 0)
+        want = ph["plain"]
         if r["num"] != want or r["nonzero"] != 0:
             raise ValueError(f"{r['name']}: listed {r['num']}, recomputed {want}")
+        if not 0 <= r.get("grind", 0) <= 16:
+            raise ValueError(f"{r['name']}: a grind of {r['grind']} bits")
         if ph["exact"] > Fraction(r["num"], F):
             raise ValueError(f"{r['name']}: the exact error exceeds the listed {r['num']}/|K|")
     if nphases != len(rc["phases"]):
@@ -700,14 +708,15 @@ def check_v2_recompute(record):
         bound = r["num"] + (r["nonzero"] + 1 if r["nonzero"] else 0)
         if Fraction(r["num"], F) + Fraction(r["nonzero"], F - 1) > Fraction(bound, F):
             raise ValueError(f"{r['name']}: the numerator bound {bound} does not bound the error")
-        worst = max(worst, bound)
+        # A ground round's bound over |K| is the bound over 2^grind, rounded up.
+        g = 1 << r.get("grind", 0)
+        worst = max(worst, -(-bound // g))
     goal = rc["goal"]
     if rc["target"] and goal is not None:
         for r in listed_rounds:
-            err = Fraction(r["num"], F) + Fraction(r["nonzero"], F - 1)
-            if not meets_round_target(err, goal):
-                raise ValueError(f"{r['name']}: {r['num']}/|K| + {r['nonzero']}/(|K| - 1) exceeds "
-                                 "the round target")
+            if not meets_round_target(round_error(r, F), goal):
+                raise ValueError(f"{r['name']}: ({r['num']}/|K| + {r['nonzero']}/(|K| - 1)) "
+                                 f"2^-{r.get('grind', 0)} exceeds the round target")
         for key, order in (("over_field", F), ("over_nonzero", F - 1)):
             b = goal[key]
             if b < 2 ** 64 - 1 and (not meets_round_target(Fraction(b, order), goal) or

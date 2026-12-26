@@ -10,11 +10,11 @@ import GordieHoweNative.Language.DescriptionFormat
 is per file: a file without the line loads.
 -/
 
-gh_format 7
+gh_format 8
 
 /--
-error: this file was generated for description format 6; the library reads format 7:
+error: this file was generated for description format 7; the library reads format 8:
 regenerate with the matching compiler
 -/
 #guard_msgs (whitespace := lax) in
-gh_format 6
+gh_format 7

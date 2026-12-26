@@ -1400,15 +1400,10 @@ struct PlanRecords {
   // N + T - 1, without the tables' T that DEGREE adds to read it over
   // |K|); unset, the event's numerator is DEGREE over |K|. EXACT / |K|
   // never exceeds the Lean's error of the challenge.
-  // COPIES is the number of independent draws of the challenge's gadget
-  // (compiler/round_target.h: 1, the challenge alone; above 1, the
-  // challenges LABEL, LABEL#2, ..., each with its own copy of the gadget's
-  // checks on the same committed values).
   struct Charge {
     std::string label;
     Bound degree = 0;
     std::optional<Bound> exact = std::nullopt;
-    unsigned copies = 1;
   };
   // A statement member's check (relation.h's In::check): the member's name
   // (a record's member dotted), its canonical bytes [offset, offset +
@@ -1474,25 +1469,15 @@ struct PlanRecords {
   std::vector<Permutation> permutations;
   std::vector<FilteredPermutation> filtered_permutations;
   std::vector<Charge> charges;
-  // The round target's choices among a system's challenges
-  // (compiler/round_target.h): each gadget drawn again, with the challenges
-  // of its first copy, the challenges of its later copies (copy by copy, in
-  // the first copy's order), its copies, and the sum of its challenges'
-  // numerators at one draw.
-  struct Strengthened {
-    std::string gadget;
-    std::vector<std::string> challenges, redraws;
-    unsigned copies = 1;
-    Bound numerator = 0;
+  // The round target's grinds (compiler/round_target.h): each ground
+  // phase with its bits w (random/transcript.h's grinding; 1 to
+  // kMaxGrindBits), in increasing phase order. A phase not
+  // listed has no grind.
+  struct PhaseGrind {
+    size_t phase = 0;
+    unsigned bits = 0;
   };
-  std::vector<Strengthened> strengthened;
-  // The parts a lookup's second draw declares again (range.h's amplifier):
-  // the first copy's weights table or group circuit FIRST, the second
-  // copy's SECOND, and the second draw's challenge REDRAW, by name.
-  struct LookupCopy {
-    std::string first, second, redraw;
-  };
-  std::vector<LookupCopy> lookup_copies;
+  std::vector<PhaseGrind> phase_grinds;
   // Each MAC's key form (compiler/mac.h): its name, the binary domain of
   // its key, its chunks, and whether its chunk keys are independent
   // challenge elements (charged 1) or the powers of one key (charged NCH).
@@ -2963,13 +2948,6 @@ struct CompileProfile {
   // checks of the odd side are what rejects a side that is no bit vector.
   // When set it enters the runtime file's identity and the system digest.
   bool test_mac_unchecked_bits = false;
-  // Tests only: the range lowering declares one more circuit per domain
-  // with a lookup, named test.reader:<domain>, which asserts nothing and
-  // reads the lookup challenge (1) or the first table's weights (2): a
-  // reader of the first draw that a second draw does not rebuild
-  // (range.h's lookup_redraw_obstacle refuses the second draw). When set
-  // it enters the runtime file's identity and the system digest.
-  unsigned test_lookup_reader = 0;
   // The key form of the MAC between a binary domain and an odd domain
   // (mac.h's mac_only): independent chunk keys, one challenge of as many
   // elements as the MAC has chunks, charged 1 / |K|; unset, the powers of

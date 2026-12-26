@@ -182,7 +182,7 @@ void check_rejections(const M &m) {
 
   // Each late message: its first and last bytes.
   {
-    size_t at = pb.seed;
+    size_t at = pb.seed + pb.grind_total();
     for (size_t x : c.messages()) {
       const size_t n = c.message_bytes(x);
       ASSERT_GT(n, 0u);
@@ -191,7 +191,7 @@ void check_rejections(const M &m) {
           << "late message " << x;
       at += n;
     }
-    EXPECT_EQ(at, pb.seed + pb.late_total());
+    EXPECT_EQ(at, pb.seed + pb.grind_total() + pb.late_total());
   }
   // Each domain: its responses (under the polynomial opening test the
   // linear part, Z, is the section's last response and the two quad parts

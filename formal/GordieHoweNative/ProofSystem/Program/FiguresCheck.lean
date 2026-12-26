@@ -13,7 +13,7 @@ public import GordieHoweNative.ProofSystem.Zerocheck.CoordSumcheckCharges
 public import GordieHoweNative.ProofSystem.RingSwitching.Frobenius.Charges
 public import GordieHoweNative.Language.FieldNums
 public import GordieHoweNative.Language.Realizations.Realized
-public import GordieHoweNative.Language.RealizedProgram.Redraws
+public import GordieHoweNative.Language.RealizedProgram.Source
 
 /-!
 # GordieHowe: the figures' check on numbers
@@ -45,6 +45,9 @@ abbrev LoadN := Nat × Nat
 
 /-- `Load.max`. -/
 @[expose] def maxL (L L' : LoadN) : LoadN := (max L.1 L'.1, max L.2 L'.2)
+
+/-- `Load.add`. -/
+@[expose] def addL (L L' : LoadN) : LoadN := (L.1 + L'.1, max L.2 L'.2)
 
 /-- **The Chernoff test `2^-E` of a load on `N`-byte streams at the point `a / c`**
 (`ChernoffOk`). -/
@@ -106,25 +109,38 @@ streams extended by `g` bytes, at the point `a / c`** (`ChernoffRunOk`). -/
 
 variable (ir : RealizedProgram)
 
+/-- The challenges of phase `k + 1` (`chalList`). -/
+@[expose] def chalsOf (k : Nat) : List Nat :=
+  (List.range ir.challenges.length).filter fun j => (ir.challenge j).phase == k + 1
+
+/-- `IsSourceChal`. -/
+@[expose] def isSourceChal (j : Nat) : Bool :=
+  decide (j < ir.challenges.length) && decide (1 ≤ (ir.challenge j).phase) &&
+    decide ((ir.challenge j).phase ≤ ir.phases) && ir.chalIsSource j
+
 /-- **The terms of phase `k + 1`'s figure** (`phaseTerms`) on fields of `cf f` elements: per
-challenge drawn once, its source term and its realization terms; no term for a doubled challenge
-or a redraw; one unit `1/|K_f|` per field `f` with a doubled challenge in the phase. -/
+challenge, its source term and its realization terms, divided by `2^w` for the phase's grind bits
+`w` (`phaseBits`). -/
 @[expose] def phaseTermsN (cf : Nat → Nat) (src : Nat → Nat × Nat) (k : Nat) : List (Nat × Nat) :=
   ((chalsOf ir k).flatMap fun j =>
-    if inRedrawPairN ir j then [] else
-      (if isSourceChal ir j then [src j] else []) ++
-        [(((ir.realErrorTerms j).map Prod.fst).sum, cf (ir.chalField j) - ir.tmaxOf j)]) ++
-    (doubledFields ir k).map fun f => (1, cf f)
+    (if isSourceChal ir j then [src j] else []) ++
+      [(((ir.realErrorTerms j).map Prod.fst).sum, cf (ir.chalField j) - ir.tmaxOf j)]).map
+    fun p => (p.1, p.2 * 2 ^ ir.phaseBits k)
 
-/-- **Every phase's figure within `num / 2^e`** (`PhaseErrorsOk`), under the redraws' check
-`doubledOkB` (the units' precondition) and the source redraws' zero source errors
-(`redrawSourcesB`). -/
+/-- **The load of phase `k + 1`'s challenge round's reader** (`phaseLoad`) from its challenges'
+largest load `L`: `L` once per challenge of the phase, and one draw of the test bytes
+(`grindTestBytes`, `⌈w/8⌉`) per grind of the phase. -/
+@[expose] def phaseLoadN (L : LoadN) (k : Nat) : LoadN :=
+  (ir.phaseGrindList k).foldl (fun L g => addL (1, (g.bits + 7) / 8) L)
+    (nsmulL (chalsOf ir k).length L)
+
+/-- **Every phase's figure within `num / 2^e`, and well-formed ground phases**
+(`PhaseErrorsOk`). -/
 @[expose] def phaseErrorsB (cf : Nat → Nat) (src : Nat → Nat × Nat) (num e : Nat) : Bool :=
-  doubledOkB ir cf src && redrawSourcesB ir src &&
-  (List.range ir.phases).all fun k =>
+  (List.range ir.phases).all (fun k =>
     (phaseTermsN ir cf src k).all (fun p => decide (0 < p.2)) &&
       decide ((fracSumN (phaseTermsN ir cf src k)).1 * 2 ^ e ≤
-        num * (fracSumN (phaseTermsN ir cf src k)).2)
+        num * (fracSumN (phaseTermsN ir cf src k)).2)) && decide ir.GrindsOk
 
 /-- **The largest load of a challenge** (`stdChalLoad`) at the fields' reader loads `rdl`. -/
 @[expose] def chalLoadN (rdl : Nat → LoadN) : LoadN :=
@@ -163,6 +179,13 @@ structure DomainFig where
   Mx : Nat
   Lmax : Nat
   Lr : Nat
+
+/-- **The column point's load** (`OpeningFig.columnLoad`): Ligero's queried leaves' draws of the
+leaves' bytes; the evaluation test's draw of the column point's test bytes, then its opened
+columns' draws (`PolyTest.Eval.columnLoad`). -/
+@[expose] def columnLoadN : OpeningFig → LoadN
+  | .ligero t => ((OpeningFig.ligero t).queries, byteLenN (OpeningFig.ligero t).leaves)
+  | .eval n => (1 + n.t * 1, max n.testBytes (byteLenN n.N))
 
 namespace DomainFig
 
@@ -254,11 +277,11 @@ test, every fraction of `chargeFracs` within `num / 2^e`. -/
   x.fig.split && x.chargeFracs.all fun f => decide (f.num * 2 ^ e ≤ num * f.den)
 
 /-- **The domain's load figure at `L` reads** (`FieldReady.loadFig`): `L` field elements, the
-queried leaves' draws of the leaves' bytes, the first round's reader (`OpeningFig.firstLoad`), and
+column point's load (`columnLoadN`), the first round's reader (`OpeningFig.firstLoad`), and
 the nonzero reader's where some reader reads it (`DomainNums.readsNonzero`), one draw and one byte
 more than the field reader's (`FieldProof.nonzeroReader_load`). -/
 @[expose] def loadFig (L : Nat) : LoadN :=
-  maxL (maxL (maxL (nsmulL L x.load) (x.fig.queries, byteLenN x.fig.leaves))
+  maxL (maxL (maxL (nsmulL L x.load) (columnLoadN x.fig))
     (x.fig.firstLoad x.load)) (bif x.N.readsNonzero then (x.load.1 + 1, x.load.2 + 1) else (0, 0))
 
 /-- `restGood` at the Chernoff point `a / c`, the exponent `E` and the digest length `k`. -/
@@ -314,17 +337,25 @@ domain's summed round charges and every phase's error. -/
   (ds.map fun x => (x.sumFracs.map fun f => dyadicCeilN e (f.num, f.den)).sum).sum +
     ((List.range ir.phases).map fun k => dyadicCeilN e (fracSumN (phaseTermsN ir cf src k))).sum
 
+/-- **The chain inputs of the grinding points** (`ProofSystem.fieldGrindSum` at `256^nb − 1`):
+every ground phase's and every ground column point's nonce candidates past the first. -/
+@[expose] def grindKeysN : Nat :=
+  (ir.phaseGrinds.map fun g => 256 ^ g.nonceBytes - 1).sum +
+    (ds.filterMap fun x => x.fig.columnGrind.map fun n => 256 ^ n.nb - 1).sum
+
 /-- **The figures computed from the program's data and the figure choices `c`**, at the domains
-`ds`, the plan's hash `hash` and the fields' sizes `cf`: the rounds (`roundsTotal`), leaves,
+`ds`, the plan's hash `hash` and the fields' sizes `cf`: the rounds (`roundsTotal`), the chain
+inputs (the rounds and `grindKeysN`), leaves,
 queried leaves, verifier queries (`kqN`), positions, the hash's digest length, the
 largest round error (`errorMaxN` at the choices' source errors and exponent), the choices'
-exponents and Chernoff point, whether some source challenge is doubled, and whether every
+exponents and Chernoff point, whether every
 domain's loads pass on the default stream (`DomainFig.defaultGoodB`, the decision that opens the
 default-stream facts), and the program's seal form. A sealed program adds the seal leaf's round
 (`SealForm.rounds`) and its
 verifier queries (`SealForm.queries` at one tree per domain). -/
 @[expose] def figuresOf (hash : String) (cf : Nat → Nat) (c : FigureChoices) : ProgramFigures where
   rounds := roundsTotal ir ds + ir.sealing.rounds
+  keys := roundsTotal ir ds + ir.sealing.rounds + grindKeysN ir ds
   N := leaves ds
   nq := queries ds
   kq := kqN ir ds + ir.sealing.queries ds.length
@@ -335,7 +366,6 @@ verifier queries (`SealForm.queries` at one tree per domain). -/
   chernoff := c.chernoff
   zNum := c.zNum
   zDen := c.zDen
-  doubledSources := doubledSourcesB ir
   defaultLoads :=
     ds.all fun x => x.defaultGoodB c.zNum c.zDen c.chernoff ((hashBytesN hash).getD 0)
   sealing := ir.sealing
@@ -365,8 +395,7 @@ queries are the program's sealing form's (`figuresOf`), as `ProgramFigures.Check
   ds.all (fun x => x.stageGoodB G.zNum G.zDen G.chernoff G.k) &&
   ds.all (fun x => x.branchGoodB G.zNum G.zDen G.chernoff G.k) &&
   (List.range ir.phases).all (fun k =>
-    chernoffB G.zNum G.zDen G.chernoff (G.k + extraBytes)
-      (nsmulL (chalsOf ir k).length (chalLoadN ir rdl))) &&
+    chernoffB G.zNum G.zDen G.chernoff (G.k + extraBytes) (phaseLoadN ir (chalLoadN ir rdl) k)) &&
   ds.all (fun x => x.fieldRoundsB G.errorMax G.errorExp) &&
   phaseErrorsB ir cf c.src G.errorMax G.errorExp
 

@@ -90,6 +90,11 @@ def Simulator.encode (S : Simulator A B Stmt Proof SimCoins) : Simulator X Y Stm
       List.append_nil]
     exact S.prog_queries x c _
 
+/-- Encoding the oracle commutes with reading the coins through a map. -/
+theorem Simulator.encode_comapCoins {SimCoins' : Type*} [Nonempty SimCoins']
+    (S : Simulator A B Stmt Proof SimCoins) (f : SimCoins' → SimCoins) :
+    (S.comapCoins f).encode enc = (S.encode enc).comapCoins f := rfl
+
 @[simp] theorem Prover.toFn_encode_prove (P : Prover A B Stmt Wit Proof Coins) (H : X → Y)
     (x : Stmt) (w : Wit) (c : Coins) :
     (P.encode enc).toFn.prove H x w c = P.toFn.prove (enc.decode H) x w c :=

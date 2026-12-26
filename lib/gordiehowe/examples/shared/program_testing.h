@@ -143,38 +143,6 @@ inline std::string expr_form(const ir::Program &p, ir::Id id,
   return memo[id] = out;
 }
 
-// A second draw changes no form of its gadget's first copy: each predicate
-// of PLAIN (the program without the second draws) named GADGET or
-// GADGET.<..>, for the gadgets drawn twice in WITH, is a predicate of WITH
-// with both sides in the same form (expr_form). Returns the predicates
-// compared.
-inline size_t expect_first_copies_unchanged(
-    const ir::Program &plain, const ir::Program &with,
-    const std::vector<std::string> &gadgets) {
-  std::map<ir::Id, std::string> ma, mb;
-  size_t compared = 0;
-  for (const ir::Predicate &q : plain.predicates) {
-    bool of_gadget = false;
-    for (const std::string &g : gadgets)
-      of_gadget = of_gadget || q.name == g || q.name.rfind(g + ".", 0) == 0;
-    if (!of_gadget) continue;
-    const ir::Predicate *r = nullptr;
-    for (const ir::Predicate &x : with.predicates)
-      if (x.name == q.name && x.body == q.body && x.role == q.role) r = &x;
-    if (r == nullptr) {
-      ADD_FAILURE() << "the predicate '" << q.name
-                    << "' is not in the program with the second draws";
-      continue;
-    }
-    ++compared;
-    EXPECT_EQ(expr_form(plain, q.lhs, ma), expr_form(with, r->lhs, mb))
-        << q.name << ", left side";
-    EXPECT_EQ(expr_form(plain, q.rhs, ma), expr_form(with, r->rhs, mb))
-        << q.name << ", right side";
-  }
-  return compared;
-}
-
 // The values the expression node ID of program P reads through its shared
 // entries: its leaves, the coefficients' values and the named operators'
 // value operands.

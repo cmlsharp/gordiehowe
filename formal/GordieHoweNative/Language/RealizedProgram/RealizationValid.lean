@@ -1641,13 +1641,6 @@ def rowsOkB (t : ℕ) : TableRows → Bool
   | .columns cols => !cols.isEmpty && ir.readsBeforeB (ir.alphaOf t) (cols.headD 0)
   | .expr e' => e'.refs.all (· < ir.exprs.length) && (ir.nodesOf e').all (ir.readsBeforeB (ir.alphaOf t))
 
-/-- **`RedrawOk j j'`**: challenge `j'` is drawn again as `j` is. -/
-def redrawOkB (j j' : ℕ) : Bool :=
-  j != j' && decide (ir.IsPhaseChal j') && (ir.challenge j').phase == (ir.challenge j).phase &&
-    ir.chalField j' == ir.chalField j &&
-    decide ((ir.challenge j').sampler = (ir.challenge j).sampler) &&
-    (ir.challenge j').size == 1 && (ir.redrawOf j').isNone
-
 /-- **`TableOk t`**, through the tables. -/
 def tableOkB (t : ℕ) : Bool :=
   ir.rowsOkB t (ir.table t).rows && decide (ir.IsPhaseChal (ir.alphaOf t)) &&

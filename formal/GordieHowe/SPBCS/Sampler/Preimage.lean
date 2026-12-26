@@ -80,6 +80,15 @@ structure Sampler.Preimage (S : Sampler k e C) where
 
 attribute [instance] Sampler.Preimage.fintype Sampler.Preimage.nonempty
 
+/-- **A preimage sampler of a sampler with the same reads**: the coins and the draws of `T`, for a
+sampler `S'` that reads every stream as `S` does (`h`). -/
+def Sampler.Preimage.ofSample {S S' : Sampler k e C} (h : ∀ s, S.sample s = S'.sample s)
+    (T : S.Preimage) : S'.Preimage where
+  Coins := T.Coins
+  pre := T.pre
+  sample_pre c r s hs := (h _).symm.trans (T.sample_pre c r s ((h s).trans hs))
+  card_eq c s s' hs hs' := T.card_eq c s s' ((h s).trans hs) ((h s').trans hs')
+
 namespace Sampler
 
 /-- The fibres of a sampler fill at most the streams: `|C| · |fibre| ≤ |stream|`. -/

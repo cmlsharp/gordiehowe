@@ -209,7 +209,7 @@ def blockOkB (c : ℕ) : InputBlock → Bool
 def entryNodesC : CircuitEntry → List ℕ
   | .pred p => PReader.predNodesM ir (r.predicate p).body
   | .typeCheck p => PReader.predNodesM ir (r.predicate p).body
-  | .realization (.logup t g w) => ir.logupNodesWith (fun _ => none) t g w
+  | .realization (.logup t g) => ir.logupNodesWith (fun _ => none) t g
   | .realization (.macH p) => ir.macHNodesWith (fun _ => none) p
   | _ => []
 

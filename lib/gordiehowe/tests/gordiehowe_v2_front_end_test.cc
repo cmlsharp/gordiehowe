@@ -175,7 +175,7 @@ void expect_front_end(const std::string &config, const C &pub, const C &v2,
     EXPECT_TRUE(prep.verify(proof, nullptr, multi));
   ASSERT_EQ(pb.domains.size(), v2.num_domains());
   std::string line = "V2_FRONT_END config=" + config;
-  size_t at = pb.seed + pb.late_total();
+  size_t at = pb.seed + pb.grind_total() + pb.late_total();
   for (size_t d = 0; d < v2.num_domains(); ++d) {
     SCOPED_TRACE("domain " + v2.domain(d).name);
     const DomainPlan p = v2.compiled_domain(d).plan();

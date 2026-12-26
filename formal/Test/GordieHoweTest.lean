@@ -15,7 +15,6 @@ import GordieHoweTest.GensLoad
 import GordieHoweTest.NodesLoad
 import GordieHoweTest.GhcRecursive
 import GordieHoweTest.GhcMalformed
-import GordieHoweTest.GhcRedraw
 import GordieHoweTest.CDerivationsLoad
 import GordieHoweTest.DerivationsLoad
 import GordieHoweTest.StructureLoad

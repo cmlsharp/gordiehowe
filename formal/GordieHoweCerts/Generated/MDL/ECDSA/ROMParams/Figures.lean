@@ -13,10 +13,10 @@ public import GordieHoweNative.Language.ProgramData
 Printed by `scripts/print_figures.sh` from the program's data and its figure choices
 (`GordieHowe.ProgramData.figuresComputed`); do not edit.
 
-The figures (`figures`): at most `2236` rounds, trees of at most `4069` leaves, `171` queried
+The figures (`figures`): at most `2236` rounds, `2236` chain inputs, trees of at most `4069` leaves, `171` queried
 leaves, `6698` verifier queries, `5436` positions, `32`-byte
 digests, every round error at most `68153926 / 2^140`, every load passing the Chernoff test
-`2^-2890` at `z = 93 / 92`, no doubled source challenge, every domain's loads passing on the default stream, unsealed. The check of the figures is
+`2^-2890` at `z = 93 / 92`, every domain's loads passing on the default stream, unsealed. The check of the figures is
 `GordieHowe.ProgramData.FiguresOk`.
 -/
 
@@ -27,6 +27,7 @@ open RealizedProgram
 /-- **The figures of the program.** -/
 def figures : ProgramFigures where
   rounds := 2236
+  keys := 2236
   N := 4069
   nq := 171
   kq := 6698
@@ -37,12 +38,11 @@ def figures : ProgramFigures where
   chernoff := 2890
   zNum := 93
   zDen := 92
-  doubledSources := false
   defaultLoads := true
   sealing := .unsealed
 
 /-- **The figures as numerals**, for the statements that evaluate them. -/
-theorem figures_eq : figures = ⟨2236, 4069, 171, 6698, 5436, 32, 68153926, 140, 2890, 93, 92, false, true, .unsealed⟩ :=
+theorem figures_eq : figures = ⟨2236, 2236, 4069, 171, 6698, 5436, 32, 68153926, 140, 2890, 93, 92, true, .unsealed⟩ :=
   rfl
 
 end GordieHowe.Generated.MDL.ECDSA.ROMParams

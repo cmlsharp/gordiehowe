@@ -165,7 +165,8 @@ section
 
 variable {Mg : Merges t} {n : ι → ℕ} {P : (j : ι) → ProtocolSpec (n j)}
   [∀ j i, Fintype ((P j).Challenge i)] [∀ j i, DecidableEq ((P j).Challenge i)]
-  [∀ j i, Nonempty ((P j).Challenge i)] {X W : Type} {M : SPBCS Mg P X k kN kS L e}
+  [∀ j i, Nonempty ((P j).Challenge i)] {γ : GrindRoles n} {X W : Type}
+  {M : SPBCS Mg (withGrindingP P γ) X k kN kS L e}
 
 /-- **An adaptive witness-indistinguishability adversary of encoding length at most `ℓ`** with
 proofs in `Proof` (CY24 Definition 33.1.1, pp. 426-427, for `Q` proof queries): in round `j` it
@@ -231,13 +232,15 @@ def WitnessIndistinguishableOfLength {Proof : Type}
       NARG.wiAdvantageWith law A.toWIAdversary D ≤ ε
 
 /-- **The proof law of the prover `niProver` is the law of the compiled proof** over uniform coins
-(`proofLaw`). -/
-theorem proverProofLaw_niProver (Λ : SiteLayout Mg) {E : (j : ι) → (M.comp j).Encoder}
-    {V : X → FullTr P t → Bool} {Qs : ∀ x, M.IOPQueries V x} (VE : M.ViewEncoder E Qs) {B : ℕ}
-    (hb : M.FormatBounds Qs B B) {R : Type} [Fintype R] [Nonempty R]
-    (honest : W → R → CausalProver P t X) (h : Query k kN kS L → Out k e) (x : X) (w : W) :
-    M.proverProofLaw (M.niProver Λ honest E hb) (PMF.uniformOfFintype _) h x w =
-      proofLaw E Qs h x (honest w) := by
+(`proofLaw`), where the encoders' columns ignore the nonce (`hc`). -/
+theorem proverProofLaw_niProver (Λ : SiteLayout Mg) (G : Internal.GrindSearch M)
+    {E : (j : ι) → (M.comp j).Encoder} (hc : ColsIgnoreNonce E)
+    {V : X → FullTr (withGrindingP P γ) t → Bool} {Qs : ∀ x, M.IOPQueries V x}
+    {MV : CausalViews (withGrindingP P γ) t} (VE : M.ViewEncoder E Qs MV) {B : ℕ} (hb : M.FormatBounds Qs B B) {R : Type} [Fintype R]
+    [Nonempty R] (honest : W → R → CausalProver (withGrindingP P γ) t X)
+    (h : Query k kN kS L → Out k e) (x : X) (w : W) :
+    M.proverProofLaw (Internal.niProverOf M Λ honest G E hb) (PMF.uniformOfFintype _) h x w =
+      proofLaw G E Qs h x (honest w) := by
   let eq : SaltedCoins (FiatShamirSalt kS) (M.ProverCoins R) ≃
       FiatShamirSalt kS × R × (M.Pos → MerkleSalt kN) :=
     (SaltedCoins.equivProd _ _).trans
@@ -246,33 +249,76 @@ theorem proverProofLaw_niProver (Λ : SiteLayout Mg) {E : (j : ι) → (M.comp j
   rw [← PMF.uniformOfFintype_map_equiv eq.symm, PMF.map_comp]
   congr 1
   funext c
-  exact M.toFn_niProver Λ honest E VE hb h x w (eq.symm c)
+  exact M.toFn_niProver Λ honest G E hc VE hb h x w (eq.symm c)
 
 /-- **Witness indistinguishability against adaptively chosen statements of bounded length**
 (CY24 Definition 33.1.1, pp. 426-427, at unbounded queries, p. 430, for `Q` proof queries) of the
-prover `niProver`: when the composite is honest-verifier zero knowledge at the joint simulator `Sim`
-with error `δ` (`hvzk`, CY24 Definition 23.1.8), then for all injective binary encodings `eX`, `eW` of statements and witnesses and every
-`ℓ`, every adversary choosing each of its `Q` statements and witness pairs adaptively, as a function
-of the whole oracle and the earlier proofs, among those of total encoding length at most `ℓ`, has
-advantage at most `Q · wiError δ (choiceCount ℓ)` with `choiceCount ℓ = (ℓ + 1)^2 · 2^(ℓ + 1)`.
-The salt term of the error is `√(((ℓ + 1) log 2 + 2 log (ℓ + 1)) / (2 · 2^(8 kS)))`
-(`SPBCS.saltTerm_choiceCount`). -/
-@[headline]
-theorem unconditionallyWitnessIndistinguishable [∀ j i, Fintype ((M.comp j).MessageWrite i)]
-    (Λ : SiteLayout Mg) {E : (j : ι) → (M.comp j).Encoder} {V : X → FullTr P t → Bool}
-    {Qs : ∀ x, M.IOPQueries V x} (VE : M.ViewEncoder E Qs) {B : ℕ} (hb : M.FormatBounds Qs B B)
+prover `niProver` with grinding: when the composite without grinding is honest-verifier zero
+knowledge at the joint simulator `Sim` with error `δ` (`hvzk`, CY24 Definition 23.1.8), the
+compiled views are the views with grinding and the encoders' columns ignore the
+nonce (`hc`), then for all injective binary encodings `eX`, `eW` of statements and witnesses and
+every `ℓ`, every adversary choosing each of its `Q` statements and witness pairs adaptively, as a
+function of the whole oracle and the earlier proofs, among those of total encoding length at most
+`ℓ`, has advantage at most `Q · wiError δ (choiceCount ℓ)` with
+`choiceCount ℓ = (ℓ + 1)^2 · 2^(ℓ + 1)`. The salt term of the error is
+`√(((ℓ + 1) log 2 + 2 log (ℓ + 1)) / (2 · 2^(8 kS)))` (`SPBCS.saltTerm_choiceCount`).
+
+The proof device that the headline `unconditionallyWitnessIndistinguishable` at a grinding instantiates. -/
+theorem Internal.unconditionallyWitnessIndistinguishable [∀ j i, Fintype ((M.comp j).MessageWrite i)]
+    (Λ : SiteLayout Mg) {E : (j : ι) → (M.comp j).Encoder}
+    {V : X → FullTr (withGrindingP P γ) t → Bool} {Qs : ∀ x, M.IOPQueries V x}
+    {MV₀ : CausalViews P t} (VE : M.ViewEncoder E Qs (MV₀.withGrinding γ)) {B : ℕ} (hb : M.FormatBounds Qs B B) (G : Internal.GrindSearch M)
     {R : Type} [Fintype R] [Nonempty R] {honest : W → R → CausalProver P t X} {Pub : Type}
-    {pub : X → Pub} {Sim : CausalJointSimulator VE.MV Pub} {δ : ℝ≥0}
-    (hvzk : CausalHVZK VE.MV rel honest pub Sim δ) (eX : SPBCS.BitEncoding X)
+    {pub : X → Pub} {Sim : CausalJointSimulator MV₀ Pub} {δ : ℝ≥0} (hc : ColsIgnoreNonce E)
+    (hvzk : CausalHVZK MV₀ rel honest pub Sim δ) (eX : SPBCS.BitEncoding X)
     (eW : SPBCS.BitEncoding W) (Q ℓ : ℕ) :
     WitnessIndistinguishableOfLength
-      (M.proverProofLaw (M.niProver Λ honest E hb) (PMF.uniformOfFintype _)) eX eW rel Q ℓ
+      (M.proverProofLaw (Internal.niProverOf M Λ (fun w r => (honest w r).withGrinding γ) G E hb)
+        (PMF.uniformOfFintype _)) eX eW rel Q ℓ
       (Q * M.wiError δ (SPBCS.choiceCount ℓ)) := fun A D => by
-  rw [show M.proverProofLaw (M.niProver Λ honest E hb) (PMF.uniformOfFintype _) = fun h x w => proofLaw E Qs h x (honest w)
-    from funext fun h => funext fun x => funext fun w => proverProofLaw_niProver Λ VE hb honest h x w]
-  exact witnessIndistinguishable VE.toReveal (SPBCS.obsClose_of_causalHVZK VE.toReveal hvzk) Q
+  rw [show M.proverProofLaw (Internal.niProverOf M Λ (fun w r => (honest w r).withGrinding γ) G E hb)
+      (PMF.uniformOfFintype _) =
+      fun h x w => proofLaw G E Qs h x (fun r => (honest w r).withGrinding γ) from
+    funext fun h => funext fun x => funext fun w =>
+      proverProofLaw_niProver Λ G hc VE hb (fun w r => (honest w r).withGrinding γ) h x w]
+  exact witnessIndistinguishable VE.toReveal G hc (SPBCS.obsClose_of_causalHVZK hvzk) Q
     _ A.toWIAdversary A.card_choices_le D
 
 end
+
+section Grinding
+
+variable {ι : Type} {n : ι → ℕ} {P : (j : ι) → ProtocolSpec (n j)}
+  [∀ j i, Fintype ((P j).Challenge i)] [∀ j i, DecidableEq ((P j).Challenge i)]
+  [∀ j i, Nonempty ((P j).Challenge i)] {t : SPTerm ι} {Mg : Merges t} {X : Type}
+  {M : SPBCS Mg P X k kN kS L e} [∀ j i, Fintype ((M.comp j).MessageWrite i)] {ρ : GrindRoles n}
+  (S : M.Grinding ρ) (Λ : SiteLayout Mg) {E : (j : ι) → (M.comp j).Encoder}
+  {V : X → FullTr P t → Bool} {Qs : ∀ x, M.IOPQueries V x} {MV : CausalViews P t}
+  (VE : M.ViewEncoder E Qs MV) {B : ℕ} (hb : M.FormatBounds Qs B B) {Wit R : Type} [Fintype R]
+  [Nonempty R] {honest : Wit → R → CausalProver P t X} {Pub : Type} {pub : X → Pub}
+  {Sim : CausalJointSimulator MV Pub} {rel : Set (X × Wit)} {δ : ℝ≥0}
+
+include VE in
+/-- **Witness indistinguishability against adaptively chosen statements of bounded length**
+(CY24 Definition 33.1.1, pp. 426-427, at unbounded queries, p. 430, for `Q` proof queries) of the
+prover `S.niProver`, the compiled grinding prover of `S.model = M.withGrinding ρ S` (ethSTARK v1.2
+§6.3; ArkLib PR #1807, `withGrinding`): when the base IOP is honest-verifier zero knowledge on its
+views `MV` at the joint simulator `Sim` with error `δ` (`hvzk`, CY24 Definition 23.1.8), then for
+all injective binary encodings `eX`, `eW` of statements and witnesses and every `ℓ`, every
+adversary choosing each of its `Q` statements and witness pairs adaptively, as a function of the
+whole oracle and the earlier proofs, among those of total encoding length at most `ℓ`, has
+advantage at most `Q · S.wiError δ (choiceCount ℓ)` with `choiceCount ℓ = (ℓ + 1)^2 · 2^(ℓ + 1)`.
+The salt term of the error is `√(((ℓ + 1) log 2 + 2 log (ℓ + 1)) / (2 · 2^(8 kS)))`
+(`SPBCS.saltTerm_choiceCount`). -/
+@[headline]
+theorem unconditionallyWitnessIndistinguishable (hvzk : CausalHVZK MV rel honest pub Sim δ)
+    (eX : SPBCS.BitEncoding X) (eW : SPBCS.BitEncoding Wit) (Q ℓ : ℕ) :
+    WitnessIndistinguishableOfLength
+      (S.model.proverProofLaw (S.niProver Λ honest E hb) (PMF.uniformOfFintype _)) eX eW rel Q ℓ
+      (Q * S.wiError δ (SPBCS.choiceCount ℓ)) :=
+  Internal.unconditionallyWitnessIndistinguishable Λ (VE.withGrinding ρ S) (hb.withGrinding ρ S)
+    (M.grindSearch ρ S) (M.colsIgnoreNonce_withGrinding ρ S E) hvzk eX eW Q ℓ
+
+end Grinding
 
 end GordieHowe.SPBCS

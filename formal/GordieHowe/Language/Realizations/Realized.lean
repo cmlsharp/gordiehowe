@@ -153,12 +153,9 @@ def logupAt (rd : ir.Valuation I) (t g : ℕ) (α : (I (ir.chalField (ir.alphaOf
 /-! ## The realized semantics -/
 
 /-- **The LogUp identity of group `g` of table `t`** in the environment `e` (`logupAt`), `α`
-coordinate `0` of the table's challenge (`redraw = none`) or of the challenge `j` of its second draw
-(`redraw = some j`), read in the table's challenge's field. -/
-def LogupHolds (e : ir.Env I) (t g : ℕ) (redraw : Option ℕ) : Prop :=
-  ir.logupAt (ir.reader e) t g (match redraw with
-    | none => e.chal (ir.alphaOf t) 0
-    | some j => castElt (e.chal j 0)) = true
+coordinate `0` of the table's challenge. -/
+def LogupHolds (e : ir.Env I) (t g : ℕ) : Prop :=
+  ir.logupAt (ir.reader e) t g (e.chal (ir.alphaOf t) 0) = true
 
 /-! ## The MAC of a cross-field `equal` -/
 
@@ -412,8 +409,7 @@ theorem ranges_layoutEnv (x : ir.Valuation I) (a : ir.Assignment I) (r : (ir.lay
   · exact Nat.zero_le _
 
 /-- **The realized program holds in the environment `e`**: every field `equal` holds, every
-`mod_0` has its field equation, every table group's LogUp identity holds (at the second draw too,
-for a table whose challenge has a redraw), every node-typed value lies in its type, the H half of
+`mod_0` has its field equation, every table group's LogUp identity holds, every node-typed value lies in its type, the H half of
 every hosted cross-field `equal` the compiler states by its own circuit holds (`MacHHoldsAt` at the
 key vector `macKeyVec`; an `<mac>.H` predicate is a field `equal`; a MAC that no domain hosts (the
 two-tail) has no H half; `MacRealization.ownH`),
@@ -428,11 +424,7 @@ structure RealizedAt (e : ir.Env I) : Prop where
   integer : ∀ p ∈ ir.predicates, ∀ d lhs rhs real, p.body = .mod d 0 lhs rhs real →
     ∀ i < ir.exprLen lhs, ir.evalWith (ir.reader e) d lhs i = ir.evalWith (ir.reader e) d rhs i
   /-- Every group's LogUp identity holds. -/
-  logup : ∀ t < ir.tables.length, ∀ g < ir.groupCountOf t, ir.LogupHolds e t g none
-  /-- Every group of a table whose challenge is drawn twice has its LogUp identity at the second
-  draw. -/
-  redraw : ∀ t < ir.tables.length, ∀ g < ir.groupCountOf t, ∀ j,
-    ir.redrawOf (ir.alphaOf t) = some j → ir.LogupHolds e t g (some j)
+  logup : ∀ t < ir.tables.length, ∀ g < ir.groupCountOf t, ir.LogupHolds e t g
   /-- Every node-typed value lies in its type. -/
   types : ir.TypesHold e
   /-- The H half of every hosted MAC-realized cross-field `equal` without an `<mac>.H` predicate
@@ -453,13 +445,10 @@ def Realized : (ir.layout I).Constraint (ir.Valuation I) (ir.Assignment I) :=
 /-! ## The events -/
 
 /-- **The lookup event at challenge `j`** in the environment `e`: `j` is the challenge of a table
-one of whose groups has `α` (coordinate `0` of `j`) as a root of its lookup polynomial, and, where
-`j` has a redraw `j'` (`redrawOf`), coordinate `0` of `j'` too (the group fails at both draws). -/
+one of whose groups has `α` (coordinate `0` of `j`) as a root of its lookup polynomial. -/
 def LookupEvent (j : ℕ) (e : ir.Env I) : Prop :=
   ∃ t < ir.tables.length, ir.alphaOf t = j ∧ ∃ g < ir.groupCountOf t,
-    (ir.groupEvent (ir.reader e) (ir.chalField j) t g).BadAt (e.chal j 0) ∧
-      ∀ j', ir.redrawOf j = some j' →
-        (ir.groupEvent (ir.reader e) (ir.chalField j) t g).BadAt (castElt (e.chal j' 0))
+    (ir.groupEvent (ir.reader e) (ir.chalField j) t g).BadAt (e.chal j 0)
 
 /-- **The realization event at challenge `j`**: the lookup event or the MAC event at `j`. -/
 def RealEvent (j : ℕ) (e : ir.Env I) : Prop :=
@@ -467,22 +456,18 @@ def RealEvent (j : ℕ) (e : ir.Env I) : Prop :=
 
 variable (I) in
 /-- **The error at challenge `j`**: the sum over the error terms `(n, u)` of `n / (|F| − u)`, `F`
-the field of `j`; at a challenge with a redraw (`redrawOf`), whose event needs both draws, the sum
-of the terms' squares. -/
+the field of `j`. -/
 noncomputable def realError (j : ℕ) : ℝ≥0 :=
-  match ir.redrawOf j with
-  | none => ((ir.realErrorTerms j).map fun nu =>
-      ((nu.1 : ℝ≥0) / (Fintype.card (I (ir.chalField j)).K - nu.2 : ℕ))).sum
-  | some _ => ((ir.realErrorTerms j).map fun nu =>
-      ((nu.1 : ℝ≥0) / (Fintype.card (I (ir.chalField j)).K - nu.2 : ℕ)) ^ 2).sum
+  ((ir.realErrorTerms j).map fun nu =>
+    ((nu.1 : ℝ≥0) / (Fintype.card (I (ir.chalField j)).K - nu.2 : ℕ))).sum
 
 variable {ir} in
-/-- **The error at a challenge drawn once** is the groups' degree bounds over `|F| − tmax`. -/
-theorem realError_eq {j : ℕ} (hj : ir.redrawOf j = none) :
+/-- **The error at a challenge** is the groups' degree bounds over `|F| − tmax`. -/
+theorem realError_eq {j : ℕ} :
     ir.realError I j =
       (((ir.realErrorTerms j).map Prod.fst).sum : ℝ≥0) /
         (Fintype.card (I (ir.chalField j)).K - ir.tmaxOf j : ℕ) := by
-  rw [realError, hj]
+  rw [realError]
   have key : ∀ L : List (ℕ × ℕ), (∀ nu ∈ L, nu.2 = ir.tmaxOf j) →
       (L.map fun nu => ((nu.1 : ℝ≥0) / (Fintype.card (I (ir.chalField j)).K - nu.2 : ℕ))).sum =
         ((L.map Prod.fst).sum : ℝ≥0) / (Fintype.card (I (ir.chalField j)).K - ir.tmaxOf j : ℕ) := by
@@ -497,17 +482,9 @@ theorem realError_eq {j : ℕ} (hj : ir.redrawOf j = none) :
   rcases hnu with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> rfl
 
 variable {ir} in
-/-- **The error at a doubled challenge** is the sum of its terms' squares. -/
-theorem realError_of_redraw {j j' : ℕ} (hj : ir.redrawOf j = some j') :
-    ir.realError I j = ((ir.realErrorTerms j).map fun nu =>
-      ((nu.1 : ℝ≥0) / (Fintype.card (I (ir.chalField j)).K - nu.2 : ℕ)) ^ 2).sum := by
-  rw [realError, hj]
-
-variable {ir} in
 /-- **A challenge without error terms has no error.** -/
 theorem realError_of_nil {j : ℕ} (h : ir.realErrorTerms j = []) : ir.realError I j = 0 := by
-  rw [realError]
-  split <;> simp [h]
+  simp [realError, h]
 
 /-! ## Sampled environments -/
 

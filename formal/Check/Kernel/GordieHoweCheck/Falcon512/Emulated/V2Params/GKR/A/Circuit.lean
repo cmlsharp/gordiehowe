@@ -8,8 +8,6 @@ public import GordieHoweCheck.Falcon512.Emulated.V2Params.GKR.A.E1
 public import GordieHoweCheck.Falcon512.Emulated.V2Params.GKR.A.E2
 public import GordieHoweCheck.Falcon512.Emulated.V2Params.GKR.A.E3
 public import GordieHoweCheck.Falcon512.Emulated.V2Params.GKR.A.E4
-public import GordieHoweCheck.Falcon512.Emulated.V2Params.GKR.A.E5
-public import GordieHoweCheck.Falcon512.Emulated.V2Params.GKR.A.E6
 public import GordieHoweCheck.Falcon512.Emulated.V2Params.GKR.A.Header
 meta import GordieHoweCerts.Generated.Falcon512.Emulated.V2Params.GKR.A
 import all GordieHoweCerts.Generated.Falcon512.Emulated.V2Params.Program

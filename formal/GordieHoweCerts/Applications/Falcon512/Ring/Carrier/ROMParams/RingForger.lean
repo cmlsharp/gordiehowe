@@ -127,7 +127,8 @@ theorem bindingScheme.insiderForgeProb_le_muEufProb (G : Signer ringMsgLen) [Fin
     insiderForgeProb A Q ≤
       Signature.muEufProb (ringMUForger (bindingBase C G) (bindingPS C G)
           Falcon512.Ring.adm64
-          (compiledBy_spbcsComapProofSystem _ _ _ (ringProofFormat C ringMsgLen_le) _ _ _ _) c₀
+          (compiledBy_spbcsComapProofSystem (bindingSetting C G).model _ _
+            ((bindingSetting C G).bounds (ringProofFormat C ringMsgLen_le)) _ _ _ _ _) c₀
           (StmtVerifiesRing.extractorList (ringMergeBounds C ringMsgLen_le)
             (Falcon512.Ring.ringVerifies G encodeRingMsg _ _ program interp)) f₀
           (embedAdversary (le_max_left n 2) A)
@@ -159,7 +160,8 @@ theorem bindingScheme.insiderForgeProb_le_muEufProbWithin (G : Signer ringMsgLen
     insiderForgeProb A Q ≤
       Signature.muEufProbWithin (ringMUForger (bindingBase C G) (bindingPS C G)
           Falcon512.Ring.adm64
-          (compiledBy_spbcsComapProofSystem _ _ _ (ringProofFormat C ringMsgLen_le) _ _ _ _) c₀
+          (compiledBy_spbcsComapProofSystem (bindingSetting C G).model _ _
+            ((bindingSetting C G).bounds (ringProofFormat C ringMsgLen_le)) _ _ _ _ _) c₀
           (StmtVerifiesRing.extractorList (ringMergeBounds C ringMsgLen_le)
             (Falcon512.Ring.ringVerifies G encodeRingMsg _ _ program interp)) f₀
           (embedAdversary (le_max_left n 2) A)
@@ -189,7 +191,8 @@ theorem bindingScheme.jointForgeProb_le_muEufProb (G : Signer ringMsgLen) [Finty
     jointForgeProb A Q ≤
       Signature.muEufProb (ringMUForger (bindingBase C G) (bindingPS C G)
           Falcon512.Ring.adm64
-          (compiledBy_spbcsComapProofSystem _ _ _ (ringProofFormat C ringMsgLen_le) _ _ _ _) c₀
+          (compiledBy_spbcsComapProofSystem (bindingSetting C G).model _ _
+            ((bindingSetting C G).bounds (ringProofFormat C ringMsgLen_le)) _ _ _ _ _) c₀
           (StmtVerifiesRing.extractorList (ringMergeBounds C ringMsgLen_le)
             (Falcon512.Ring.ringVerifies G encodeRingMsg _ _ program interp)) f₀
           (embedAdversary (le_max_left n 2) A)
@@ -222,7 +225,8 @@ theorem bindingScheme.jointForgeProb_le_muEufProbWithin (G : Signer ringMsgLen)
     jointForgeProb A Q ≤
       Signature.muEufProbWithin (ringMUForger (bindingBase C G) (bindingPS C G)
           Falcon512.Ring.adm64
-          (compiledBy_spbcsComapProofSystem _ _ _ (ringProofFormat C ringMsgLen_le) _ _ _ _) c₀
+          (compiledBy_spbcsComapProofSystem (bindingSetting C G).model _ _
+            ((bindingSetting C G).bounds (ringProofFormat C ringMsgLen_le)) _ _ _ _ _) c₀
           (StmtVerifiesRing.extractorList (ringMergeBounds C ringMsgLen_le)
             (Falcon512.Ring.ringVerifies G encodeRingMsg _ _ program interp)) f₀
           (embedAdversary (le_max_left n 2) A)

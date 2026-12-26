@@ -7,19 +7,20 @@ public import GordieHoweCerts.Generated.MLDSA44.Native.V2Params.ShapeFacts
 
 public import GordieHoweCerts.Generated.MLDSA44.Native.V2Params.Certified
 public import GordieHoweCerts.Generated.MLDSA44.Ring.Native.V2Params.ShapeFacts
-public import GordieHoweCerts.Applications.MLDSA44.Ring.Native.Frontend.Redraw
+public import GordieHoweCerts.Applications.MLDSA44.Ring.Native.Frontend.Basic
 public import GordieHoweCerts.Applications.MLDSA44.Ring.Native.V2Params.Frontend.Embed
 public import GordieHoweCerts.Applications.MLDSA44.Ring.Native.V2Params.Frontend.RelationFacts
 public import GordieHoweCerts.Applications.MLDSA44.Ring.Native.V2Params.Frontend.Table
 public import GordieHoweCerts.Generated.MLDSA44.Ring.Native.V2Params.Names
+public import GordieHoweCerts.Applications.MLDSA44.Frontend.Sample
+public import GordieHoweCerts.Applications.MLDSA44.Frontend.Hash
 public import GordieHoweCerts.Applications.MLDSA44.Native.V2Params.Frontend.Basic
-public import GordieHoweCerts.Applications.MLDSA44.Native.V2Params.Frontend.Redraw
 public import GordieHoweCerts.Generated.MLDSA44.Ring.Native.V2Params.Certified
 
 @[expose] public section
 
 /-!
-# GordieHowe frontend: `MLDSA44.Ring.Native.V2Params`, the frontend's facts
+# GordieHowe frontend: `MLDSA44.Ring.Native.V2Params`, the frontend's facts and its soundness
 
 The program facts of the native ML-DSA-44 ring program's frontend at the V2 parameters
 (`GordieHowe.Generated.MLDSA44.Ring.Native.V2Params.Program.program`), decided here:
@@ -27,9 +28,9 @@ The program facts of the native ML-DSA-44 ring program's frontend at the V2 para
 (`member.mu`, `h`, `hint.w1`, domain `H`'s `mu` and `w1`, the crossing `mac.equal` of the shared
 expressions `mac.equal.shape.left` and `mac.equal.shape.right`), and the native program's
 `MldsaAAlgebra`, `MldsaHSample`, `MldsaHHashCore`, `MldsaHConsts` and `MldsaHConstsSelect` at the
-native program the ring holds, and SampleInBall's second draw at the native program
-(`MldsaRingRedrawNames`, `MldsaRingRedraw`), which the source route of
-`GordieHoweCerts/Applications/MLDSA44/Ring/Native/Frontend/Redraw.lean` reads.
+native program the ring holds. With the native frontend's hash view (`MLDSA44.hashViewCore`) and
+SampleInBall's view (`MLDSA44.sampleView`), `source_rbr_knowledge_soundness` is the frontend's
+round-by-round knowledge soundness of `Π_P₀` (`Ring.Native.rbr_of_views`).
 -/
 
 namespace GordieHowe.MLDSA44.Ring.Native.V2Params
@@ -216,7 +217,7 @@ instance : MldsaRingFront program where
     simp only [Generated.MLDSA44.Ring.Native.V2Params.Names.memberTableGamma_val,
       Generated.MLDSA44.Ring.Native.V2Params.Names.signatureRChal_val,
       Generated.MLDSA44.Ring.Native.V2Params.Names.nativeChallenges_val]
-    rcases hj with rfl | rfl | rfl | rfl | rfl | rfl
+    rcases hj with rfl | rfl | rfl | rfl
     · exact .inl rfl
     · exact .inr (.inl rfl)
     all_goals exact .inr (.inr ⟨_, (Nat.sub_add_cancel (by decide)).symm⟩)
@@ -235,7 +236,7 @@ instance : MldsaRingFront program where
         Generated.MLDSA44.Native.V2Params.core.wellFormed,
       Generated.MLDSA44.Native.V2Params.ShapeFacts.source_challenges] at hj
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hj
-    rcases hj with rfl | rfl | rfl | rfl
+    rcases hj with rfl | rfl
     · exact ⟨challenge_h2c_2esample_2eselect_2edelta_full.2.2.2,
         challenge_h2c_2esample_2eselect_2edelta_full.2.1,
         Generated.MLDSA44.Native.V2Params.ShapeFacts.challenge_h2c_2esample_2eselect_2edelta_full.2.2.2,
@@ -248,18 +249,6 @@ instance : MldsaRingFront program where
         Generated.MLDSA44.Native.V2Params.ShapeFacts.challenge_h2c_2esample_2emem_2edelta_full.2.1,
         challenge_h2c_2esample_2emem_2edelta_full.2.2.1.trans
           Generated.MLDSA44.Native.V2Params.ShapeFacts.challenge_h2c_2esample_2emem_2edelta_full.2.2.1.symm⟩
-    · exact ⟨challenge_h2c_2esample_2emem_232_2edelta_full.2.2.2,
-        challenge_h2c_2esample_2emem_232_2edelta_full.2.1,
-        Generated.MLDSA44.Native.V2Params.ShapeFacts.challenge_h2c_2esample_2emem_232_2edelta_full.2.2.2,
-        Generated.MLDSA44.Native.V2Params.ShapeFacts.challenge_h2c_2esample_2emem_232_2edelta_full.2.1,
-        challenge_h2c_2esample_2emem_232_2edelta_full.2.2.1.trans
-          Generated.MLDSA44.Native.V2Params.ShapeFacts.challenge_h2c_2esample_2emem_232_2edelta_full.2.2.1.symm⟩
-    · exact ⟨challenge_h2c_2esample_2eselect_232_2edelta_full.2.2.2,
-        challenge_h2c_2esample_2eselect_232_2edelta_full.2.1,
-        Generated.MLDSA44.Native.V2Params.ShapeFacts.challenge_h2c_2esample_2eselect_232_2edelta_full.2.2.2,
-        Generated.MLDSA44.Native.V2Params.ShapeFacts.challenge_h2c_2esample_2eselect_232_2edelta_full.2.1,
-        challenge_h2c_2esample_2eselect_232_2edelta_full.2.2.1.trans
-          Generated.MLDSA44.Native.V2Params.ShapeFacts.challenge_h2c_2esample_2eselect_232_2edelta_full.2.2.1.symm⟩
   projReads := by
     intro v hv
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hv
@@ -268,14 +257,22 @@ instance : MldsaRingFront program where
     · exact program.nodeReads_of_bound value_z_kind _
     · exact program.nodeReads_of_priv value_h_kind _
 
-/-- **The native program the ring holds names SampleInBall's second draw** (the generated names of
-`MLDSA44.Native.V2Params`). -/
-instance : MldsaRingRedrawNames program := ⟨Generated.MLDSA44.Native.V2Params.Names.names⟩
+open Generated.MLDSA44.Native.V2Params (interp)
 
-/-- **The native program the ring holds draws SampleInBall twice** (`MLDSA44.MldsaHSecondDraw` at
-`MLDSA44.Native.V2Params`), its second draw's predicates the memory check's copy and the route's. -/
-instance : MldsaRingRedraw program where
-  toMldsaHSecondDraw := inferInstanceAs (MLDSA44.MldsaHSecondDraw nat)
-  secondDrawPreds_eq := Generated.MLDSA44.Native.V2Params.Names.secondDrawPreds_eq
+/-- **Round-by-round knowledge soundness of `Π_P₀` for `MLDSA44.Ring.Native.V2Params`**
+(`Ring.Native.rbr_of_views` at the native frontend's `sampleView` and `hashViewCore`): the
+relation `Ring.Native.rel`, the extractor `Ring.Native.extractor` and the errors
+`Ring.Native.ringEps` (`5143/|F_q^6|` at `member.table.gamma`, SampleInBall's `264/2^128` and
+`295/2^128` at the ring's images of the native challenges). -/
+theorem source_rbr_knowledge_soundness :
+    RBRKnowledgeSound (rel (program := program) (F0 := RealizedProgram.fq6)
+        (FH := RealizedProgram.gf128)) (program.sourceVerifier interp) extractor
+      (program.eventState interp rel proj (ringEvent MLDSA44.sampleView)
+        (ringEvent_use MLDSA44.sampleView)
+        (sound_of_views MLDSA44.sampleView
+          MLDSA44.hashViewCore))
+      (program.roundError interp (ringEps (program := program) (F0 := RealizedProgram.fq6)
+        (FH := RealizedProgram.gf128) MLDSA44.sampleView)) :=
+  rbr_of_views MLDSA44.sampleView MLDSA44.hashViewCore
 
 end GordieHowe.MLDSA44.Ring.Native.V2Params

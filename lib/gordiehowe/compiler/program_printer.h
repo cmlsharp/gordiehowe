@@ -395,21 +395,12 @@ class Printer {
   }
   static std::string real(const ir::RealRef &r) {
     switch (r.kind) {
-      // The redraw is always written: `none` for a first copy (the table's
-      // own challenge), `(some j)` for a second draw's sum and weights,
-      // which name the redraw's challenge (RealRef::redraw).
       case ir::RealRef::kLogup:
-        return "(.logup " + num(r.a) + " " + num(r.b) +
-               (r.redraw == kNone ? std::string(" none")
-                                  : " (some " + num(r.redraw) + ")") +
-               ")";
+        return "(.logup " + num(r.a) + " " + num(r.b) + ")";
       case ir::RealRef::kMacH:
         return "(.macH " + num(r.a) + ")";
       case ir::RealRef::kWeights:
-        return "(.weights " + num(r.a) +
-               (r.redraw == kNone ? std::string(" none")
-                                  : " (some " + num(r.redraw) + ")") +
-               ")";
+        return "(.weights " + num(r.a) + ")";
       case ir::RealRef::kLinkTree:
         return "(.linkTree " + num(r.a) + " " + num(r.b) + ")";
       case ir::RealRef::kLinkPublics:
@@ -1308,8 +1299,18 @@ inline std::string print_derivations_module(const ir::Program &,
 
 // The Lean module of program P: META names it, DIGEST is the compiled
 // system's digest (the module's provenance).
+// A ground phase of the program (CompilePlan::phase_grind,
+// compiler/round_target.h): the phase (from 1), its grind bits w and its
+// nonce's bytes.
+struct PhaseGrindRow {
+  size_t phase;
+  unsigned bits;
+  size_t nonce_bytes;
+};
+
 inline std::string print_program(const ir::Program &p, const ExportMeta &meta,
-                                 const std::vector<uint8_t> &digest) {
+                                 const std::vector<uint8_t> &digest,
+                                 const std::vector<PhaseGrindRow> &grinds = {}) {
   using namespace program_printer_internal;
   if (!p.unmodeled.empty())
     plan_export_internal::export_fail(p.unmodeled.front());
@@ -1493,13 +1494,6 @@ inline std::string print_program(const ir::Program &p, const ExportMeta &meta,
               num(m.size) + ", half := " + m.half + ", after := " +
               num(m.after) + ", reads := " + pr.reads(m.reads) + " }";
   }
-  // The second draws (Lean `RealizedProgram.redraws`), then the sealing:
-  // the program's last fields.
-  std::string redraws;
-  for (const auto &[c, c2] : p.redraws)
-    redraws += (redraws.empty() ? "" : ", ") + std::string("(") + num(c) +
-               ", " + num(c2) + ")";
-
   const std::string values = field(names("values", "Value", nvalues));
   const std::string exprs = field(names("exprs", "Expr", nexprs));
   const std::string preds = field(names("predicates", "Predicate", npreds));
@@ -1515,6 +1509,17 @@ inline std::string print_program(const ir::Program &p, const ExportMeta &meta,
               ", args := [" + args + "] }";
   }
 
+  // The ground phases, printed only when there is one (a program without
+  // ground phases prints as before).
+  std::string grind_field;
+  if (!grinds.empty()) {
+    std::string rows;
+    for (const PhaseGrindRow &g : grinds)
+      rows += (rows.empty() ? "" : ", ") + std::string("{ phase := ") +
+              num(g.phase) + ", bits := " + num(g.bits) +
+              ", nonceBytes := " + num(g.nonce_bytes) + " }";
+    grind_field = ",\n    phaseGrinds := [" + rows + "]";
+  }
   o += "/-- The realized program of `" + meta.config + "-" + meta.profile +
        "`. Sealed: importers see the name, not the body; only the modules that check the "
        "program import it with `import all`. -/\n@[no_expose, irreducible] def program : "
@@ -1527,8 +1532,9 @@ inline std::string print_program(const ir::Program &p, const ExportMeta &meta,
        "],\n    messages := [" + msgs + "],\n    batches := [" + bts +
        "],\n    circuits := " + circs + ",\n    realizationCircuits := [" +
        reals + "],\n    convs := [" + convs + "],\n    rangeMessages := [" +
-       ranges + "],\n    redraws := [" + redraws + "],\n    sealing := " +
-       (p.sealed ? ".sealed" : ".unsealed") + " }\n\nend " + prog_ns + "\n";
+       ranges + "],\n    sealing := " +
+       (p.sealed ? ".sealed" : ".unsealed") + grind_field + " }\n\nend " +
+       prog_ns + "\n";
   return o;
 }
 

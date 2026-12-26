@@ -444,9 +444,7 @@ inline NamedShapeInputs mldsa_native_shape_inputs(const Scope &s) {
        "h2c.sample.mem.fresh.shape.right",
        "norm.z.offset",
        "h2c.sample.select.delta",
-       "h2c.sample.mem.delta",
-       "h2c.sample.select#2.delta",
-       "h2c.sample.mem#2.delta"},
+       "h2c.sample.mem.delta"},
       {"signature.relation",
        "hint.w1_bound",
        "hint.decompose",
@@ -479,9 +477,7 @@ inline NamedShapeInputs mldsa_native_shape_inputs(const Scope &s) {
        "h.boolean",
        "challenge.c.boolean",
        "hint.w1.boolean",
-       "hint.nonpositive.boolean",
-       "h2c.sample.mem#2",
-       "h2c.sample.select#2.route"},
+       "hint.nonpositive.boolean"},
       {"signature.relation.shape.left.first.second.first.first",
        "signature.relation.shape.left.second.first.first",
        "hint.interval.shape.right.first.shared.second.shared.first",
@@ -520,10 +516,6 @@ inline NamedShapeInputs mldsa_native_shape_inputs(const Scope &s) {
        "mac.equal.shape.left.shared.first.second.second",
        "mac.equal.shape.left"},
       {}, {"w1.words"}};
-  // The second SampleInBall draw's challenge values and predicates (a
-  // program drawing SampleInBall's challenges twice; absent elsewhere).
-  out.optional = {"h2c.sample.select#2.delta", "h2c.sample.mem#2.delta", "h2c.sample.mem#2",
-                  "h2c.sample.select#2.route"};
   return out;
 }
 
@@ -563,10 +555,6 @@ inline NamingSchema mldsa_native_names() {
   };
   auto v1 = [](NamingField f) {
     f.v1 = true;
-    return f;
-  };
-  auto redraw = [](NamingField f) {
-    f.redraw = true;
     return f;
   };
   auto selected = [](std::string field, ShapeExprSelector selector) {
@@ -611,11 +599,6 @@ inline NamingSchema mldsa_native_names() {
                     {Edge::kFirst}, {Edge::kSecond}, {Edge::kFirst}, {Edge::kFirst}}}};
     return f;
   };
-  // The second draw's predicates (a V2 program with SampleInBall's second
-  // draw: its memory check and selection); none at a program without one.
-  NamingField second_draws{"secondDrawPreds", Kind::kPred,
-                           {"h2c.sample.mem#2", "h2c.sample.select#2.route"}, Form::kList};
-  second_draws.optional_members = second_draws.names;
   NamingField realization{"realizationPreds", Kind::kPred, {}, Form::kRealizationPreds};
   NamingField sources{"sourceChallenges", Kind::kChal, {}, Form::kSourceChallenges};
   NamingField a_range{"aPredRange", Kind::kPred, {"signature.relation"}, Form::kRange};
@@ -876,7 +859,6 @@ inline NamingSchema mldsa_native_names() {
                          {"h2c.sample.select.start", "h2c.sample.select.step", "h2c.sample.select.route"}),
                     list("memPreds", Kind::kPred,
                          {"h2c.sample.mem.unit", "h2c.sample.mem.origin", "h2c.sample.mem", "h2c.sample.mem.fresh"}),
-                    second_draws,
                     one("selectThresholds", Kind::kExpr, "h2c.sample.select.start.shape.left.first.first"),
                     one("selectThresholdRows", Kind::kExpr, "h2c.sample.select.step.shape.left.second.first"),
                     one("selectStreamBits", Kind::kExpr, "h2c.sample.select.route.shape.left.first.first.first.shared.first.first.first.shared.argument0"),
@@ -949,22 +931,8 @@ inline NamingSchema mldsa_native_names() {
                     v1(one("macNowrap", Kind::kPred, "mac.nowrap")),
                     v1(one("mac", Kind::kPred, "mac")),
                     v1(list("ringAPreds", Kind::kPred,
-                         {"hint.w1_bound", "hint.decompose", "hint.interval", "range.norm.z.top", "h.boolean", "challenge.c.boolean", "hint.w1.boolean", "hint.nonpositive.boolean", "mac.blind.boolean", "norm.z", "hint.offset", "hint.slack", "hint_weight.weight"})),
-                    redraw(one("memPermutationCopy", Kind::kPred, "h2c.sample.mem#2")),
-                    redraw(one("selectRouteCopy", Kind::kPred, "h2c.sample.select#2.route")),
-                    redraw(one("sampleSelectDeltaCopy", Kind::kChal, "h2c.sample.select#2.delta")),
-                    redraw(one("sampleMemDeltaCopy", Kind::kChal, "h2c.sample.mem#2.delta")),
-                    redraw(one("sampleSelectDeltaCopyValue", Kind::kValue, "h2c.sample.select#2.delta")),
-                    redraw(one("sampleMemDeltaCopyValue", Kind::kValue, "h2c.sample.mem#2.delta"))
+                         {"hint.w1_bound", "hint.decompose", "hint.interval", "range.norm.z.top", "h.boolean", "challenge.c.boolean", "hint.w1.boolean", "hint.nonpositive.boolean", "mac.blind.boolean", "norm.z", "hint.offset", "hint.slack", "hint_weight.weight"}))
                    }};
-  // SampleInBall's second draw (Lean `MldsaNSecondDrawNames`): each delta
-  // drawn again, its value, and the copies of the selection's route and the
-  // memory check read at it.
-  out.schema_redraw = "GordieHowe.MLDSA44.MldsaNSecondDrawNames";
-  out.redraws = {{"sampleSelectDelta", "sampleSelectDeltaCopy", "sampleSelectDeltaValue",
-                  "sampleSelectDeltaCopyValue", {{"selectRoute", "selectRouteCopy"}}},
-                 {"sampleMemDelta", "sampleMemDeltaCopy", "sampleMemDeltaValue",
-                  "sampleMemDeltaCopyValue", {{"memPermutation", "memPermutationCopy"}}}};
   out.facts_class = "GordieHowe.MLDSA44.MldsaNNamesFacts";
   out.facts = {{"muPreds_lo", "rfl"},
                {"corePreds_lo", "rfl"},
@@ -1034,15 +1002,14 @@ inline NamingSchema mldsa_native_names() {
        "      names.hintWeight]",
        "by decide"},
       {"preds_cover",
-       "**Every predicate** is domain `H`'s, the crossing `mac.equal`, a realization predicate, "
-       "one of domain `A`'s source predicates or one of the second draw's (checked on the "
-       "predicate table by the export).",
+       "**Every predicate** is domain `H`'s, the crossing `mac.equal`, a realization predicate "
+       "or one of domain `A`'s source predicates (checked on the predicate table by the "
+       "export).",
        "∀ q < names.predicateCount, ((names.hPreds.lo : Nat) ≤ q ∧ q ≤ names.hPreds.hi) ∨\n"
        "      q = names.macEqual ∨ q ∈ names.realizationPreds.map RealizedProgram.Id.val ∨\n"
-       "      q ∈ names.aSourcePreds.map RealizedProgram.Id.val ∨\n"
-       "      q ∈ names.secondDrawPreds.map RealizedProgram.Id.val",
+       "      q ∈ names.aSourcePreds.map RealizedProgram.Id.val",
        "by decide +kernel",
-       {"hPreds", "macEqual", "realizationPreds", "aSourcePreds", "secondDrawPreds"}},
+       {"hPreds", "macEqual", "realizationPreds", "aSourcePreds"}},
       {"wordsOwner_checks",
        "**The rounds' words are distinct values**, none the buffer, its flags, `w1`'s or `μ`'s "
        "words.",
@@ -1074,12 +1041,7 @@ inline NamingSchema mldsa_native_names() {
        "**Each committed cell of domain `A` has its role** (the cells are distinct).",
        "∀ p ∈ GordieHowe.MLDSA44.Native.aCellRoles Program.program,\n"
        "      GordieHowe.MLDSA44.Native.aCellOf? Program.program p.1 = some p.2",
-       "by decide"},
-      {"secondDrawPreds_eq",
-       "**The second draw's predicates** are the copies of the memory check and the "
-       "selection's route, by name.",
-       "names.secondDrawPreds = [names.memPermutationCopy, names.selectRouteCopy]",
-       "by decide", {}, false, true}};
+       "by decide"}};
   out.fact_imports = {"GordieHowe.Applications.MLDSA44.Names.NativeDefs"};
   // The rounds' word slots of the source-role table, row = permutation, and
   // the table's fixed slots (Lean Honest/SourceSlots.lean).
@@ -1115,8 +1077,7 @@ inline NamingSchema mldsa_native_names() {
                       "sibInputPad", "selectStartBits", "selectZeros8", "selectOnes225",
                       "selectZeros2104", "selectLabels", "memZeros39", "memOriginBasis",
                       "memAddresses", "memUntouchedAddresses", "memZeros217", "memStepOrigins",
-                      "memStepOriginBits", "memOnes39", "sampleSelectDeltaCopyValue",
-                      "sampleMemDeltaCopyValue"};
+                      "memStepOriginBits", "memOnes39"};
   out.reads.exprs = {"challengeSupport", "challengeSign", "useHintHS", "useHintHMinusHS",
                      "useHintIsZero", "useHintIsTop", "useHintEndpoint", "muBuffer", "muAbsorbed",
                      "muPadShiftedFlags", "muPadPackedBytes", "muPadSelectorPair",
@@ -1132,12 +1093,10 @@ inline NamingSchema mldsa_native_names() {
                      "normZ", "hintOffsetRange", "hintSlackRange", "hintWeight",
                      "muPadMonotonePred", "muPadMaxPred", "muPadMinPred", "muPadSuffixPred",
                      "muPadZerosPred", "muPadOutputPred", "selectStart", "selectStep",
-                     "selectRoute", "memOriginPred", "memPermutation", "memFresh", "macEqual",
-                     "memPermutationCopy", "selectRouteCopy"};
+                     "selectRoute", "memOriginPred", "memPermutation", "memFresh", "macEqual"};
   out.reads.bool_preds = {"booleanPreds"};
   out.reads.node_reads = {"extractorReads", "sampleReads"};
-  out.reads.chals = {"sampleSelectDelta", "sampleMemDelta", "sampleSelectDeltaCopy",
-                     "sampleMemDeltaCopy"};
+  out.reads.chals = {"sampleSelectDelta", "sampleMemDelta"};
   out.reads.domains = {"domainA", "domainH"};
   out.reads.len_refs = {"decodedSign", "decodedSupport", "decodedSignAlias", "macEqualLeft"};
   return out;
@@ -1165,10 +1124,6 @@ inline NamingSchema mldsa_emulated_names() {
   };
   auto v1 = [](NamingField f) {
     f.v1 = true;
-    return f;
-  };
-  auto redraw = [](NamingField f) {
-    f.redraw = true;
     return f;
   };
   auto selected = [](std::string field, ShapeExprSelector selector) {
@@ -1299,14 +1254,7 @@ inline NamingSchema mldsa_emulated_names() {
            v1(one("macLow", Kind::kPred, "mac.low")),
            v1(one("macHigh", Kind::kPred, "mac.high")),
            v1(one("macNowrap", Kind::kPred, "mac.nowrap")),
-           v1(one("mac", Kind::kPred, "mac")),
-           redraw(one("sampleSelectDeltaCopy", Kind::kChal, "h2c.sample.select#2.delta")),
-           redraw(one("sampleMemDeltaCopy", Kind::kChal, "h2c.sample.mem#2.delta"))}};
-  // SampleInBall's second draw (Lean `MldsaESecondDrawNames`): each delta
-  // drawn again; the frontend reads the copies through the native program.
-  out.schema_redraw = "GordieHowe.MLDSA44.Emulated.MldsaESecondDrawNames";
-  out.redraws = {{"sampleSelectDelta", "sampleSelectDeltaCopy"},
-                 {"sampleMemDelta", "sampleMemDeltaCopy"}};
+           v1(one("mac", Kind::kPred, "mac"))}};
   // The facts about the names alone the algebra's proofs read
   // (EMITTER-CONTRACT §5), as the class MldsaEAlgebra states them.
   out.name_facts = {
@@ -1340,8 +1288,7 @@ inline NamingSchema mldsa_emulated_names() {
                      "signatureRelationSource", "macEqual", "macBlindBoolean", "macLow",
                      "macHigh", "macNowrap", "mac"};
   out.reads.bool_preds = {"booleanPreds", "macBlindBoolean"};
-  out.reads.chals = {"sampleSelectDelta", "sampleMemDelta", "sampleSelectDeltaCopy",
-                     "sampleMemDeltaCopy"};
+  out.reads.chals = {"sampleSelectDelta", "sampleMemDelta"};
   out.reads.domains = {"domainA", "domainH"};
   out.reads.len_refs = {"macEqualLeft", "decomposeResidual", "macEqualRight"};
   return out;
@@ -2170,25 +2117,7 @@ inline NamingSchema mldsa_ring_names(bool carrier) {
           one("domainA", Kind::kDomain, "A"),
           one("domainH", Kind::kDomain, "H"),
       }};
-  if (!carrier) {
-    // SampleInBall's second draw (Lean `MldsaRingNSecondDrawNames`, extending
-    // `MldsaRingNNames`), resolved only at a program that draws both deltas
-    // twice: each delta and its copy.
-    auto redraw = [&](std::string field, std::string name) {
-      NamingField f = one(std::move(field), Kind::kChal, std::move(name));
-      f.redraw = true;
-      return f;
-    };
-    for (NamingField f : {redraw("sampleSelectDelta", "h2c.sample.select.delta"),
-                          redraw("sampleMemDelta", "h2c.sample.mem.delta"),
-                          redraw("sampleSelectDeltaCopy", "h2c.sample.select#2.delta"),
-                          redraw("sampleMemDeltaCopy", "h2c.sample.mem#2.delta")})
-      out.fields.push_back(std::move(f));
-    out.schema_redraw = "GordieHowe.MLDSA44.Ring.MldsaRingNSecondDrawNames";
-    out.redraws = {{"sampleSelectDelta", "sampleSelectDeltaCopy"},
-                   {"sampleMemDelta", "sampleMemDeltaCopy"}};
-    return out;
-  }
+  if (!carrier) return out;
   // The carrier's own (Lean `MldsaRingCNames`): the quotient q′ of the rows,
   // its range and digits, the constant −q qlo, the emulated gadgets' source
   // challenges and the held hash core.

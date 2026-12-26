@@ -13,6 +13,6 @@ import all GordieHoweCerts.Generated.MLDSA44.Native.V2Params.Program
 
 namespace GordieHowe.Generated.MLDSA44.Native.V2Params.GKR.H
 
-check_entry cert ar 9 [0, 0, 65, 2, 1, 1]
+check_entry cert ar 9 [0, 0, 5, 2, 1, 1]
 
 end GordieHowe.Generated.MLDSA44.Native.V2Params.GKR.H

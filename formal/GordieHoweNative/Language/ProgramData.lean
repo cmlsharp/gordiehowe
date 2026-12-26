@@ -236,7 +236,7 @@ Chernoff point's denominator `1` of the empty choices (`RuntimeInputs.choices`).
 @[expose] def RuntimeInputs.figs (r : RuntimeInputs) : ProgramFigures :=
   match r.figures with
   | some F => F.figures
-  | none => ⟨0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, false, false, .unsealed⟩
+  | none => ⟨0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, false, .unsealed⟩
 
 /-- **Challenge `j`'s source error fraction** (`FigureChoices.src`). -/
 @[expose] def RuntimeInputs.sourceErrors (r : RuntimeInputs) (j : Nat) : Nat × Nat :=

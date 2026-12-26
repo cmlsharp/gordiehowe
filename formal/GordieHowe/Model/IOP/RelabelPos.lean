@@ -37,6 +37,34 @@ def Position.pull {t : SPTerm ι} (x : (t.map f).Leaf)
   leaf := Leaf.pullFam₃ f (fun j => (P' j).MessageIdx) (fun j i => Fin ((comp' j).nTrees i))
     (fun j i τ => Fin ((comp' j).nLeaves i τ)) x a.msg a.tree a.leaf
 
+/-- **The entries of a message at a leaf of the renamed term, read at the leaf it comes from**
+(`Leaf.pullFam₂` at the entries of `comp'`). -/
+abbrev Entry.pull {t : SPTerm ι} (x : (t.map f).Leaf) (i : (P' x.label).MessageIdx) :
+    Entry ((comp' x.label).nTrees i) ((comp' x.label).nLeaves i) ≃
+      Entry ((comp' (f (Leaf.pull f x).label)).nTrees (Leaf.pullFam f (fun j => (P' j).MessageIdx) x i))
+        ((comp' (f (Leaf.pull f x).label)).nLeaves (Leaf.pullFam f (fun j => (P' j).MessageIdx) x i)) :=
+  Leaf.pullFam₂ f (fun j => (P' j).MessageIdx)
+    (fun j i => Entry ((comp' j).nTrees i) ((comp' j).nLeaves i)) x i
+
+/-- **The non-oracle entry, read at the leaf it comes from**, is the non-oracle entry. -/
+theorem Entry.pull_nonOracle : {t : SPTerm ι} → (x : (t.map f).Leaf) →
+    (i : (P' x.label).MessageIdx) → Entry.pull f comp' x i .nonOracle = .nonOracle
+  | .nil, x, _ => nomatch x
+  | .leaf _, .here _, _ => rfl
+  | .node _ _ _, .left x, i => Entry.pull_nonOracle x i
+  | .node _ _ _, .right x, i => Entry.pull_nonOracle x i
+
+/-- **A leaf entry, read at the leaf it comes from**, is the leaf entry of the position read there
+(`Position.pull`). -/
+theorem Entry.pull_leaf : {t : SPTerm ι} → (x : (t.map f).Leaf) →
+    (a : Position (P' x.label) (comp' x.label).nTrees (comp' x.label).nLeaves) →
+    Entry.pull f comp' x a.msg (.leaf a.tree a.leaf) =
+      .leaf (a.pull f comp' x).tree (a.pull f comp' x).leaf
+  | .nil, x, _ => nomatch x
+  | .leaf _, .here _, _ => rfl
+  | .node _ _ _, .left x, a => Entry.pull_leaf x a
+  | .node _ _ _, .right x, a => Entry.pull_leaf x a
+
 /-- **A query position of the composite, at the renamed composite**: the image of its leaf and its
 position there. -/
 def CausalPos.push {t : SPTerm ι} (q : CausalPos (t := t) fun j => comp' (f j)) :

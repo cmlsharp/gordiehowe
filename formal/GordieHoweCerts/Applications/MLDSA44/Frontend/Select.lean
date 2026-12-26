@@ -43,8 +43,7 @@ def levelMap (k : ℕ) : ℕ → ℕ := fun n =>
 variable (program : RealizedProgram) [N : MldsaNNames program] in
 /-- **The left side of the selection's route at the challenge value `v`**: the candidates' tagged
 product over the selected positions plus the claims' product, both shifted by `v`
-(`h2c.sample.select.route` at `v = sampleSelectDeltaValue`; its redraw's copy
-`h2c.sample.select#2.route` at the redraw's value). -/
+(`h2c.sample.select.route` at `v = sampleSelectDeltaValue`). -/
 def selectRouteLhs (v : RealizedProgram.ValueId) : RealizedProgram.Expr :=
   .add (.prod 264 (.mux (.ref N.selection) (.add (.reindex N.zeros264Idx (.leaf v)) (.add (.apply
     (.sum 8) (.mul (.reindex N.identity2112Idx (.ref N.selectThresholds)) (.reindex N.perByteUIdx
@@ -1101,7 +1100,7 @@ theorem evalE_constOneH (e : program.Env interp) : program.evalE (program.reader
 /-- **A route predicate is `SelectFirstTau.fingerprintOk`** at its challenge value `v`: where the
 predicate `p`, of body the route's at `v` (`selectRouteLhs`), holds, in characteristic two the
 candidates' product over the selected positions and the claims' product agree at `v`'s value
-(`h2c.sample.select.route` at `sampleSelectDeltaValue`, its redraw's copy at the copy's value). -/
+(`h2c.sample.select.route` at `sampleSelectDeltaValue`). -/
 theorem fingerprintOk_routeAt {e : program.Env interp} {p : RealizedProgram.PredId}
     {v : RealizedProgram.ValueId} (hp : program.HoldsAt e (program.predicate p).body)
     (hbody : ∃ t, (program.predicate p).body = .equal N.domainH (selectRouteLhs program v)

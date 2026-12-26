@@ -28,6 +28,7 @@ LAST = "RealizedProgram"
 # its file, and the record whose fields its fields precede (where the source file reads it).
 IMPORTED = {
     "EvalNums": ("GordieHoweNative/Language/EvalNums.lean", "DomainParams"),
+    "PhaseGrind": ("GordieHoweNative/Language/Export.lean", "RealizedProgram"),
 }
 
 HEADER = '''// Copyright 2026 Chad Sharp and Paul Grubbs

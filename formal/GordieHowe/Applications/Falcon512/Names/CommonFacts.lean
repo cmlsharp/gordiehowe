@@ -46,11 +46,10 @@ class FalconHNamesFacts (program : RealizedProgram) [N : FalconHNames program] :
   selCells_ne : (SelCells program).Nodup
   /-- The selection's committed cells are not hash values. -/
   selCells_notHash : ∀ v ∈ SelCells program, ¬ IsHashValue (program := program) v
-  /-- Every predicate is the hash's, the selection's, `mac.equal`, a realization predicate, one of
-  domain `A`'s source predicates or a second draw's. -/
+  /-- Every predicate is the hash's, the selection's, `mac.equal`, a realization predicate or one
+  of domain `A`'s source predicates. -/
   preds_cover : ∀ q < N.predicateCount, N.hashPreds.Mem q ∨ q ∈ N.selectPreds.map Id.val ∨
-    q = N.macEqual ∨ q ∈ N.realizationPreds.map Id.val ∨ q ∈ N.aSourcePreds.map Id.val ∨
-    q ∈ N.secondDrawPreds.map Id.val
+    q = N.macEqual ∨ q ∈ N.realizationPreds.map Id.val ∨ q ∈ N.aSourcePreds.map Id.val
 
 namespace FalconHNamesFacts
 

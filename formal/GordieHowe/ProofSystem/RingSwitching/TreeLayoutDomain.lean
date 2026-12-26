@@ -196,11 +196,66 @@ theorem charges_sound_eval {L : PolyTest.Eval.LayoutNumbers K S0}
     (h : N = .eval L first fb) (hQ : N.NeedsProductFree → IsEmpty Q) :
     (N.sound np nw Full products Lin rows hQ).charges =
       PolyTest.Eval.proofCharges K (PolyTest.Eval.FirstChallenge K L.n.first) L.n.nu
-        (PolyTest.columnErrorOf L.n.N L.n.k L.n.s L.n.a L.n.t np) := by
+        (PolyTest.columnErrorOf L.n.N L.n.k L.n.s L.n.a L.n.t 0 np) := by
   subst h
   show PolyTest.Eval.proofCharges K (PolyTest.Eval.FirstChallenge K L.n.first) L.n.nu
-    (PolyTest.columnErrorOf L.Sh.N L.n.k L.n.s L.n.a L.n.t np) = _
+    (PolyTest.columnErrorOf L.Sh.N L.n.k L.n.s L.n.a L.n.t 0 np) = _
   rw [EvalNums.shape_N]
+
+/-- **The commit rounds end with a prover round**: the response after the batching challenge, at
+either test. -/
+theorem endsProver_commitRounds (hQ : N.NeedsProductFree → IsEmpty Q) :
+    (N.test np nw Full products Lin rows hQ).commitProve.commitRounds.EndsProver := by
+  match N, hQ with
+  | .published L, _ => exact (L.setup np nw Full products Lin).endsProver_commitRounds rows
+  | .eval _ _ _, _ => exact ⟨Nat.two_pos, rfl⟩
+
+variable (np) in
+/-- **The bits of proof of work on the column query**: the evaluation test's `w`
+(`lib/gordiehowe/domain.h:758-763`); none at Ligero. -/
+def columnBits : OpeningNumbers K S0 → ℕ
+  | .published _ => 0
+  | .eval L _ _ => L.n.w
+
+variable (np) in
+/-- **The proof phase's charges with grinding**: at the evaluation test the column error over
+`2^w` (`PolyTest.columnErrorOf` at `w`, `columnBits`), as the C++ charges it
+(`lib/gordiehowe/domain.h:758-763`); at Ligero the proof phase's charges
+(`charges_sound_published`). -/
+noncomputable def groundCharges : OpeningNumbers K S0 → PartCharges ℝ≥0
+  | .published L => .diag [L.bounds.test, L.bounds.column + (if np = 0 then 0 else
+      Ligero.SubfieldTest.jointSubfieldError L.Sh.block L.Sh.N L.Sh.nreq)]
+  | .eval L _ _ => PolyTest.Eval.proofCharges K (PolyTest.Eval.FirstChallenge K L.n.first) L.n.nu
+      (PolyTest.columnErrorOf L.n.N L.n.k L.n.s L.n.a L.n.t L.n.w np)
+
+/-- **The proof phase's errors weighted by the grind are within the charges with grinding**: the
+weights at most `1`, and at most `2^-columnBits` at the last round when it follows a prover round
+(the column query; `PartCharges.BoundsAt.ground` at `Setup.boundsAt_error`,
+`PolyTest.columnErrorOf_eq_div`). -/
+theorem bounds_groundCharges (hQ : N.NeedsProductFree → IsEmpty Q)
+    {w : (N.test np nw Full products Lin rows hQ).commitProve.spec.ChallengeIdx → ℝ≥0}
+    (hw : ∀ j, w j ≤ 1)
+    (hlast : ∀ j, (j.1 : ℕ) + 1 = (N.test np nw Full products Lin rows hQ).commitProve.n →
+      (N.test np nw Full products Lin rows hQ).commitProve.spec.AfterProver j.1 →
+        w j ≤ (2 ^ N.columnBits)⁻¹) :
+    (N.groundCharges np).Bounds fun j => (N.sound np nw Full products Lin rows hQ).error j * w j := by
+  match N, hQ, w, hw, hlast with
+  | .published L, hQ, w, hw, _ =>
+    have hb := (OpeningNumbers.published L).sound np nw Full products Lin rows hQ |>.bounds
+    rw [charges_sound_published rfl] at hb
+    exact hb.of_le fun j => mul_le_of_le_one_right zero_le (hw j)
+  | .eval L first fb, hQ, w, hw, hlast =>
+    have : IsEmpty Q := hQ trivial
+    let S := L.setup np nw Full products Lin
+    have h := S.boundsAt_error.ground (e' := fun j => S.error j * w j) (p := (2 ^ L.n.w)⁻¹)
+      (fun j _ => mul_le_of_le_one_right zero_le (hw j))
+      (mul_le_mul' S.boundsAt_error.le_at (hlast _ S.columnIdx_last S.columnIdx_afterProver))
+    refine PartCharges.Bounds.of_eq (L := (2 / (Fintype.card K : ℝ≥0) ::
+      1 / (Fintype.card K : ℝ≥0) ::
+        PolyTest.Eval.roundsCharges K (PolyTest.Eval.FirstChallenge K L.n.first) L.n.nu) ++
+      [PolyTest.columnErrorOf L.Sh.N L.n.k L.n.s L.n.a L.n.t 0 np * (2 ^ L.n.w)⁻¹]) ?_ h
+    rw [PolyTest.columnErrorOf_eq_div L.n.N, div_eq_mul_inv, EvalNums.shape_N]
+    rfl
 
 /-- **The commit rounds' charges at the numbers do not depend on the products, the rows or the
 reduction** (`commitCharges_sound_published`, `commitCharges_sound_eval`). -/
@@ -438,6 +493,19 @@ theorem layoutDomain_published {L : TreeLayout.Numbers K S0} (h : N = .published
 (`OpeningNumbers.sound`). -/
 noncomputable abbrev numbersSound : (T.layoutDomain N maskedReduction routes hR hQ).cp.Sound :=
   N.sound np nw Full _ _ _ hQ
+
+/-- **The opening test's weighted errors are within its charges with grinding**
+(`OpeningNumbers.bounds_groundCharges`) at weights at most `1`, and at most `2^-columnBits` at the
+test's last round when it follows a prover round. -/
+theorem numbersSound_groundBounds
+    {w : (T.layoutDomain N maskedReduction routes hR hQ).cp.commitProve.spec.ChallengeIdx → ℝ≥0}
+    (hw : ∀ j, w j ≤ 1)
+    (hlast : ∀ j, (j.1 : ℕ) + 1 = (T.layoutDomain N maskedReduction routes hR hQ).cp.commitProve.n →
+      (T.layoutDomain N maskedReduction routes hR hQ).cp.commitProve.spec.AfterProver j.1 →
+        w j ≤ (2 ^ N.columnBits)⁻¹) :
+    (N.groundCharges np).Bounds fun j =>
+      (T.numbersSound N maskedReduction routes hR hQ).error j * w j :=
+  OpeningNumbers.bounds_groundCharges hQ hw hlast
 
 /-- **The simulator of the opening test** of a member on the tree layout at the numbers `N`
 (`OpeningNumbers.sim`).

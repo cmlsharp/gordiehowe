@@ -14,6 +14,7 @@ public import GordieHowe.Model.IOP.DropMessage
 public import GordieHowe.ProofSystem.Program.AppPhase
 public import GordieHowe.Language.Realizations.MAC
 public import GordieHowe.Foundations.ToMathlib.DegreeLT
+public import GordieHowe.Model.IOP.WithGrinding
 
 @[expose] public section
 
@@ -189,6 +190,24 @@ def appendInr {i : (P₁ ++ P₂).MessageIdx} {j : P₂.MessageIdx} (c : WriteCo
     (c : WriteCodec (P₂.Type j.1)) (h : messageIdxEquiv i = .inr j) : (c.appendInr h).B = c.B :=
   rfl
 
+/-- **The codec of a message with grinding**: at a `nonce nb` role the message's codec and then
+the nonce as `nb` bytes (`bstr`; `lib/random/transcript.h:404`, the C++ nonce write); `c` at
+`off`. A `check` role carries a word the prover does not write, so it is excluded (`h`). -/
+def widen {X : Type} (c : WriteCodec X) :
+    (g : GrindRound) → (∀ c', g ≠ .check c') → WriteCodec (g.widen X)
+  | .off, _ => c
+  | .nonce nb, _ => c.prod (bstr nb)
+  | .check c', h => absurd rfl (h c')
+
+/-- The codec with grinding writes at most `9 + N` more bytes when every nonce has at most `N`
+bytes. -/
+theorem widen_B_le {X : Type} (c : WriteCodec X) (g : GrindRound) (h : ∀ c', g ≠ .check c')
+    {N : ℕ} (hN : ∀ nb, g = .nonce nb → nb ≤ N) : (c.widen g h).B ≤ c.B + (9 + N) := by
+  cases g with
+  | off => exact Nat.le_add_right _ _
+  | nonce nb => exact Nat.add_le_add_left (Nat.add_le_add_left (hN nb rfl) 9) _
+  | check c' => exact absurd rfl (h c')
+
 end WriteCodec
 
 /-! ### Write codecs of every prover message -/
@@ -318,6 +337,20 @@ def twoStage {Aux Ch Rsp Q : Type} (cA : WriteCodec Aux) (cR : WriteCodec Rsp) (
     | ⟨⟨3, _⟩, h⟩ => absurd h (by simp)
 
 end Ligero
+
+/-! ### Grinding -/
+
+/-- **The codecs of a protocol with grinding** (`ProtocolSpec.withGrinding`): at a `nonce nb`
+round the message's codec and then the nonce as `nb` bytes (`WriteCodec.widen`; the C++ writes
+the nonce right before the ground point, `lib/random/transcript.h:157-176`, `:404`), the round's
+codec elsewhere. A `check` sits on no prover round (`GrindRoles.WF.check_dir`). Every nonce has
+at most `N` bytes. -/
+def withGrinding {P : ProtocolSpec n} (W : SpecWrites P B) (r : Fin n → GrindRound)
+    (hr : GrindRoles.WF P r) {N : ℕ} (hN : ∀ i nb, r i = .nonce nb → nb ≤ N) :
+    SpecWrites (P.withGrinding r) (B + (9 + N)) where
+  write i := (W.write ⟨i.1, i.2⟩).widen (r i.1) fun c hc => absurd (hr.check_dir i.1 c hc)
+    (by rw [show P.dir i.1 = .P_to_V from i.2]; decide)
+  le i := ((W.write ⟨i.1, i.2⟩).widen_B_le _ _ (hN i.1)).trans (Nat.add_le_add_right (W.le _) _)
 
 end SpecWrites
 

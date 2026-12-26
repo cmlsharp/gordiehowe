@@ -127,7 +127,8 @@ theorem bindingScheme.insiderForgeProb_le_muEufProbWithin (maxAttempts : ℕ) {n
       Signature.muEufProbWithin (ringMUForger (bindingBase C maxAttempts) (bindingPS C maxAttempts)
           (adm (GordieHowe.MLDSA.Spec.expandS _root_.MLDSA.mldsa44)
             (GordieHowe.MLDSA.Spec.expandMask _root_.MLDSA.mldsa44))
-          (compiledBy_spbcsComapProofSystem _ _ _ (ringProofFormat C bindingLen_le) _
+          (compiledBy_spbcsComapProofSystem (bindingSetting C).model _ _
+            ((bindingSetting C).bounds (ringProofFormat C bindingLen_le)) _ _
             (bindingV C maxAttempts).stmt (bindingV C maxAttempts).check
             (bindingV C maxAttempts).input) c₀
           (StmtVerifiesRing.extractorList (ringMergeBounds C bindingLen_le) (bindingV C maxAttempts))
@@ -211,7 +212,8 @@ theorem bindingScheme.jointForgeProb_le_muEufProbWithin (maxAttempts : ℕ) {n t
       Signature.muEufProbWithin (ringMUForger (bindingBase C maxAttempts) (bindingPS C maxAttempts)
           (adm (GordieHowe.MLDSA.Spec.expandS _root_.MLDSA.mldsa44)
             (GordieHowe.MLDSA.Spec.expandMask _root_.MLDSA.mldsa44))
-          (compiledBy_spbcsComapProofSystem _ _ _ (ringProofFormat C bindingLen_le) _
+          (compiledBy_spbcsComapProofSystem (bindingSetting C).model _ _
+            ((bindingSetting C).bounds (ringProofFormat C bindingLen_le)) _ _
             (bindingV C maxAttempts).stmt (bindingV C maxAttempts).check
             (bindingV C maxAttempts).input) c₀
           (StmtVerifiesRing.extractorList (ringMergeBounds C bindingLen_le) (bindingV C maxAttempts))

@@ -244,7 +244,7 @@ struct Case {
     EXPECT_FALSE(verify(pr, &why, subfield_wrows));
     EXPECT_STREQ(why, reason);
   }
-  Elt &cell(std::vector<Elt> &tableau, size_t row, size_t pos) {
+  Elt &cell(parallel::Buffer<Elt> &tableau, size_t row, size_t pos) {
     return tableau[row * param.block_enc + pos];
   }
 };
@@ -444,7 +444,7 @@ void rejections() {
   for (size_t row : {p.ildt, p.ildt + 1, p.iu, p.im, p.iw, p.iw + p.nwrow - 1,
                      p.iq, p.iq + p.nqtriples}) {
     auto pr = c.prove([&](Prover &pv) {
-      pv.tamper = [&](std::vector<Elt> &tableau, std::vector<Elt>(&)[2]) {
+      pv.tamper = [&](parallel::Buffer<Elt> &tableau, std::vector<Elt>(&)[2]) {
         for (size_t j = 2 * sh.k; j < p.block_enc; ++j)
           F.add(c.cell(tableau, row, j), one);
       };
@@ -505,7 +505,7 @@ void rejections() {
   // codewords and H is theirs; the copy constraints catch it.
   {
     auto pr = c.prove([&](Prover &pv) {
-      pv.tamper = [&](std::vector<Elt> &tableau, std::vector<Elt>(&)[2]) {
+      pv.tamper = [&](parallel::Buffer<Elt> &tableau, std::vector<Elt>(&)[2]) {
         Elt *row = &c.cell(tableau, p.iq, 0);
         F.add(row[p.r], one);
         c.env.rs().make(p.hblock, p.block_enc)->interpolate(row);
@@ -517,7 +517,7 @@ void rejections() {
   // degree 2k - 2, above every response's.
   {
     auto pr = c.prove([&](Prover &pv) {
-      pv.tamper = [&](std::vector<Elt> &tableau, std::vector<Elt>(&)[2]) {
+      pv.tamper = [&](parallel::Buffer<Elt> &tableau, std::vector<Elt>(&)[2]) {
         for (size_t i : {p.iq, p.iq + p.nqtriples}) {
           Elt *row = &c.cell(tableau, i, 0);
           for (size_t j = p.hblock; j < p.block; ++j) row[j] = c.rng.elt(F);
@@ -825,9 +825,9 @@ void mask_rows() {
     C c(sh);
     const auto &p = c.param;
     const Field &F = c.F;
-    std::vector<Elt> seen;
+    parallel::Buffer<Elt> seen;
     auto pr = c.prove([&](Prover &pv) {
-      pv.tamper = [&](std::vector<Elt> &tableau, std::vector<Elt>(&)[2]) {
+      pv.tamper = [&](parallel::Buffer<Elt> &tableau, std::vector<Elt>(&)[2]) {
         seen = tableau;
       };
     });
@@ -1253,7 +1253,7 @@ void eval_rejections() {
     Elt bad;
     F.add(c.W[cell], one);
     auto pr = c.prove([&](Prover &pv) {
-      pv.eval_swap = [&](std::vector<Elt> &tableau, bool before) {
+      pv.eval_swap = [&](parallel::Buffer<Elt> &tableau, bool before) {
         if (before) {
           bad = c.cell(tableau, row, pos);
           c.cell(tableau, row, pos) = was;
@@ -1380,7 +1380,7 @@ void eval_rejections() {
   for (size_t from : {2 * sh.k, sh.k}) {
     for (size_t row : {p.ildt, p.iu, p.im, p.iw, p.iw + p.nwrow - 1}) {
       auto pr = c.prove([&](Prover &pv) {
-        pv.tamper = [&](std::vector<Elt> &tableau, std::vector<Elt>(&)[2]) {
+        pv.tamper = [&](parallel::Buffer<Elt> &tableau, std::vector<Elt>(&)[2]) {
           for (size_t j = from; j < p.block_enc; ++j)
             F.add(c.cell(tableau, row, j), one);
         };
@@ -1407,7 +1407,7 @@ void eval_rejections() {
   for (const Elt lambda : {one, F.addf(one, one)}) {
     const Elt minv = F.negf(F.invertf(lambda));
     auto pr = c.prove([&](Prover &pv) {
-      pv.tamper = [&](std::vector<Elt> &tableau, std::vector<Elt>(&)[2]) {
+      pv.tamper = [&](parallel::Buffer<Elt> &tableau, std::vector<Elt>(&)[2]) {
         for (size_t j = 2 * sh.k; j < p.block_enc; ++j) {
           F.add(c.cell(tableau, p.iu, j), one);
           F.add(c.cell(tableau, p.im, j), minv);
@@ -1481,7 +1481,7 @@ void eval_free_row() {
   // The row far from the code: changed at every leaf from position 2k on.
   {
     auto pr = c.prove([&](Prover &pv) {
-      pv.tamper = [&](std::vector<Elt> &tableau, std::vector<Elt>(&)[2]) {
+      pv.tamper = [&](parallel::Buffer<Elt> &tableau, std::vector<Elt>(&)[2]) {
         for (size_t j = 2 * sh.k; j < p.block_enc; ++j)
           F.add(c.cell(tableau, p.iw + i, j), one);
       };
@@ -1494,7 +1494,7 @@ void eval_free_row() {
     const size_t pos = p.r;
     Elt bad;
     auto pr = c.prove([&](Prover &pv) {
-      pv.eval_swap = [&](std::vector<Elt> &tableau, bool before) {
+      pv.eval_swap = [&](parallel::Buffer<Elt> &tableau, bool before) {
         if (before) {
           bad = c.cell(tableau, p.iw + i, pos);
           c.cell(tableau, p.iw + i, pos) = F.addf(bad, one);
@@ -1525,9 +1525,9 @@ void eval_masks() {
   C c(sh);
   const auto &p = c.param;
   const Field &F = c.F;
-  std::vector<Elt> seen;
+  parallel::Buffer<Elt> seen;
   auto pr = c.prove([&](Prover &pv) {
-    pv.tamper = [&](std::vector<Elt> &tableau, std::vector<Elt>(&)[2]) {
+    pv.tamper = [&](parallel::Buffer<Elt> &tableau, std::vector<Elt>(&)[2]) {
       seen = tableau;
     };
   });

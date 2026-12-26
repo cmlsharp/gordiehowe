@@ -4,6 +4,7 @@
 module
 
 public import GordieHowe.Model.IOP.SPIOP
+public import GordieHowe.Model.IOP.SPIOPGrind
 public import GordieHowe.SPBCS.Bytes
 public import GordieHowe.SPBCS.Basic
 public import GordieHowe.SPBCS.Extract
@@ -15,6 +16,7 @@ public import GordieHowe.SPBCS.Extraction.OnlineExtractROM
 public import GordieHowe.Model.ROM.Model
 public import GordieHowe.SPBCS.ZeroKnowledge
 public import GordieHowe.SPBCS.Merkle.Multiproof
+public import GordieHowe.SPBCS.Format.SpecWrites
 
 @[expose] public section
 
@@ -400,8 +402,7 @@ def colOfView (o : CausalView I.views) (q : F.model.Pos) : Bytes F.L :=
 
 /-- **What the compiled proof reveals of a composite transcript**: the composite verifier's view,
 from which the writes (`writesOfView`) and the opened columns (`colOfView`) are read off. -/
-@[reducible] def reveal : SPBCS.Reveal (M := F.model) F.encoder F.queries where
-  MV := I.views
+@[reducible] def reveal : SPBCS.Reveal (M := F.model) F.encoder F.queries I.views where
   writesOf _ _ o := F.writesOfView o
   colOf _ _ o q := F.colOfView o q
   writesOf_obs x ρ f := by
@@ -410,7 +411,7 @@ from which the writes (`writesOfView`) and the opened columns (`colOfView`) are 
           some (((I.comp p.label).parts i) (f p i.1)).nonOracle := fun p i => by
       change nonOracleOfEntry ((I.views.msg p i).see f.challenges (f p i.1) .nonOracle) = _
       rw [MessageView.see_of_mem (I.views.msg p i) (j := .nonOracle)
-        (CausalIOPViews.nonOracle_mem_queries I p i _)]
+        (CausalIOPViews.nonOracle_mem_queries I.pos p i _)]
       rfl
     have hs : ∀ (p : t.Leaf) (i : (P p.label).MessageIdx),
         (nonOracleOfEntry ((I.views.view f).entries p i .nonOracle)).isSome :=
@@ -426,20 +427,56 @@ from which the writes (`writesOfView`) and the opened columns (`colOfView`) are 
     change F.colOfViewAt _ q' = _
     unfold colOfViewAt
     rw [show (I.views.view f).entries q'.leaf q'.pos.msg (.leaf q'.pos.tree q'.pos.leaf) =
-        some (CausalIOPViews.read I q'.leaf q'.pos.msg (f q'.leaf q'.pos.msg.1)
+        some (CausalIOPViews.read I.comp q'.leaf q'.pos.msg (f q'.leaf q'.pos.msg.1)
           (.leaf q'.pos.tree q'.pos.leaf)) from
       MessageView.see_of_mem (I.views.msg q'.leaf q'.pos.msg)
-        (CausalIOPViews.leaf_mem_queries I hq') _]
-    simp only [CausalIOPViews.read]
+        (CausalIOPViews.leaf_mem_queries hq') _]
+    simp only [CausalIOPViews.read, MessageParts.entry]
     exact dif_pos trivial
 
 /-- **The view laws of the setting** (`SPBCS.ViewEncoder`): `reveal`, and the opened
 positions `I.pos` at the challenges on every chain. -/
-@[reducible] def viewEncoder : SPBCS.ViewEncoder (M := F.model) F.encoder F.queries where
+@[reducible] def viewEncoder : SPBCS.ViewEncoder (M := F.model) F.encoder F.queries I.views where
   toReveal := F.reveal
   posC _ ch := (I.pos ch).map F.toPos
   pos_eq _ _ _ _ := rfl
 
 end Setting
+
+
+/-! ### The grinding of a setting -/
+
+section Grinding
+
+variable {ι : Type} {n : ι → ℕ} {P : (j : ι) → ProtocolSpec (n j)}
+  [∀ j i, Fintype ((P j).Challenge i)] [∀ j i, DecidableEq ((P j).Challenge i)]
+  {X : Type} {t : SPTerm ι} {I : SPIOP P t X} {Mg : Merges t} {kMin : ℕ}
+
+/-- **The grinding of a setting** at the well-formed roles `ρ` (`SPBCS.Grinding`; ethSTARK v1.2
+§6.3): the read data `split` of each challenge, and the bytes of the chain inputs with merges
+(`MergeBytes.bytes`) at the widened writes, each base write followed by its nonce bytes
+(`WriteCodec.widen`), as the C++ absorbs them (`lib/random/transcript.h:159-176`), when the
+setting's bound `B` bounds the widened writes (`hB`). -/
+def Setting.grinding (F : Setting I Mg kMin) {ρ : GrindRoles n}
+    (hρ : ∀ j, GrindRoles.WF (P j) (ρ j)) (split : ∀ j, (F.compModel j).GrindSplits (ρ j))
+    (hB : ∀ j (i : (withGrindingP P ρ j).MessageIdx),
+      ((F.write j ⟨i.1, i.2⟩).widen (ρ j i.1) ((hρ j).not_check_message ⟨i.1, i.2⟩)).B ≤ F.B) :
+    F.model.Grinding ρ where
+  split := split
+  senc := MergeBytes.bytes (P := withGrindingP P ρ)
+    (fun j i => (F.write j ⟨i.1, i.2⟩).widen (ρ j i.1) ((hρ j).not_check_message ⟨i.1, i.2⟩))
+    F.preCodec F.layout (fun j => ((F.compModel j).withGrinding (ρ j) (split j)).roots) F.B
+    (fun j w => F.card_roots_le j (ComponentModel.dropW w)) F.one_le_nd hB F.fits
+
+/-- **The digests per chain input of a setting's grinding** are the setting's: `nd` per round
+(`digestsPerInput_eq`). -/
+theorem Setting.digestsPerInput_grinding (F : Setting I Mg kMin) {ρ : GrindRoles n}
+    (hρ : ∀ j, GrindRoles.WF (P j) (ρ j)) (split : ∀ j, (F.compModel j).GrindSplits (ρ j))
+    (hB : ∀ j (i : (withGrindingP P ρ j).MessageIdx),
+      ((F.write j ⟨i.1, i.2⟩).widen (ρ j i.1) ((hρ j).not_check_message ⟨i.1, i.2⟩)).B ≤ F.B) :
+    (F.grinding hρ split hB).model.senc.digestsPerInput = (∑ q : t.Leaf, n q.label) * F.nd :=
+  rfl
+
+end Grinding
 
 end GordieHowe.SPBCS

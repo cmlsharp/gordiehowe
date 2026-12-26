@@ -209,6 +209,20 @@ theorem pullFam₂_symm_natural {A : ι' → Sort u} {C : (j : ι') → A j → 
   | .node _ _ _, .left q, a, c => pullFam₂_symm_natural g q a c
   | .node _ _ _, .right q, a, c => pullFam₂_symm_natural g q a c
 
+/-- **A dependent map of two arguments commutes with `pullFam₂`.** -/
+theorem pullFam₂_symm_natural₂ {A : ι' → Sort u} {C : (j : ι') → A j → Sort v}
+    {D : (j : ι') → A j → Sort w} {E : (j : ι') → A j → Sort w'}
+    (g : (j : ι') → (a : A j) → C j a → D j a → E j a) :
+    {t : SPTerm ι} → (q : (t.map f).Leaf) → (a : A q.label) → (c : C q.label a) →
+    (d : D q.label a) →
+    (pullFam₂ f A E q a).symm
+        (g _ (pullFam f A q a) (pullFam₂ f A C q a c) (pullFam₂ f A D q a d)) =
+      g q.label a c d
+  | .nil, q, _, _, _ => nomatch q
+  | .leaf _, .here _, _, _, _ => rfl
+  | .node _ _ _, .left q, a, c, d => pullFam₂_symm_natural₂ g q a c d
+  | .node _ _ _, .right q, a, c, d => pullFam₂_symm_natural₂ g q a c d
+
 /-- **A function into a fixed type of values at a leaf of the renamed term** is the function at
 the leaf it comes from. -/
 theorem pullFam₂_symm_apply_eq {A : ι' → Sort u} {B C : (j : ι') → A j → Sort v} {E : Sort w}

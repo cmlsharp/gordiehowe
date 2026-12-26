@@ -5,7 +5,7 @@ module
 
 public import GordieHowe.Language.RealizedProgram.Encoding
 
-gh_format 7
+gh_format 8
 
 @[expose] public section
 
@@ -94,7 +94,7 @@ def «p.y» : Predicate :=
 
 /-- A GKR circuit of the program. -/
 def «c.A» : Circuit :=
-  { name := "A", domain := 0, predicates := [], entries := [.realization (.logup 0 0 none)], inputs := [.pub 15 1 1, .realizationPub (.weights 0 none) 2 32, .committed 3 34 16, .committed 4 50 16, .committed 6 66 31, .committed 7 97 32, .committed 8 129 16, .committed 9 145 16, .committed 10 161 16, .committed 11 177 16, .committed 12 193 31, .committed 13 224 31, .committed 14 255 32, .batchPads 0 287 13], publicInputs := 34, inputCount := 300, layers := 9, wires := 757 }
+  { name := "A", domain := 0, predicates := [], entries := [.realization (.logup 0 0)], inputs := [.pub 15 1 1, .realizationPub (.weights 0) 2 32, .committed 3 34 16, .committed 4 50 16, .committed 6 66 31, .committed 7 97 32, .committed 8 129 16, .committed 9 145 16, .committed 10 161 16, .committed 11 177 16, .committed 12 193 31, .committed 13 224 31, .committed 14 255 32, .batchPads 0 287 13], publicInputs := 34, inputCount := 300, layers := 9, wires := 757 }
 
 /-- The realized program of `conv-equal-batch-wide`. Sealed: importers see the name, not the body; only the modules that check the program import it with `import all`. -/
 @[no_expose, irreducible] def program : RealizedProgram :=
@@ -137,10 +137,9 @@ def «c.A» : Circuit :=
     batches := [{ name := "equal.conv.spectra", domain := 0, operands := .columns, degree := 2, instances := 32, width := 4, rounds := 3, pads := 13, skipDomain := "integers", parts := [2], merged := false, terminal := .products }],
     circuits := [
       «c.A»],
-    realizationCircuits := [((.logup 0 0 none), 0)],
+    realizationCircuits := [((.logup 0 0), 0)],
     convs := [{ source := 0, read := 1, products := 2, blocks := 1, left := 16, right := 16, length := 32, root := 549755813888, direct := false }],
     rangeMessages := [],
-    redraws := [],
     sealing := .unsealed }
 
 end GordieHowe.Generated.ConvEqualBatch.QROMParams.Program

@@ -173,11 +173,11 @@ noncomputable abbrev bindingScheme (maxAttempts : ℕ) :=
     (bindingMsg (GordieHowe.MLDSA.Spec.expandS _root_.MLDSA.mldsa44)
       (GordieHowe.MLDSA.Spec.expandMask _root_.MLDSA.mldsa44))
 
-/-- **The setting of `convertedScheme`**: the configuration's setting with merges
-(`ProofSystemTranscript.setting`) at the converted base messages' length `2 + 32` and `32`-byte
-Fiat–Shamir salts. -/
+/-- **The setting of `convertedScheme`**: the grinding of the configuration's setting with merges at
+the IOP's grinding points (`ProofSystemTranscript.grinding`), at the converted base messages' length
+`2 + 32` and `32`-byte Fiat–Shamir salts. -/
 abbrev convertedSetting :=
-  (ringTranscript (2 + 32) C).setting 32 (ringMergeBounds C msgLen_le)
+  (ringTranscript (2 + 32) C).grinding 32 (ringMergeBounds C msgLen_le)
 
 /-- **The non-interactive proofs of `convertedSetting`** (`SPBCS.NIProof` of its model, at the
 transcript's digest length `k`, Merkle salts of `2k` bytes, `32`-byte Fiat–Shamir salts, `2^40`-byte
@@ -189,13 +189,14 @@ noncomputable abbrev convertedNIProof : Type :=
 /-- **The canonical preimage table of `convertedSetting`** (`ProofSystemTranscript.preimages`):
 the preimage samplers of the setting's challenge samplers, from which the zero-knowledge simulator
 draws each round's stream at its simulated challenge. -/
-abbrev convertedPreimages : (convertedSetting C).model.Preimages :=
+abbrev convertedPreimages : (convertedSetting C).Preimages :=
   (ringTranscript (2 + 32) C).preimages 32 (ringMergeBounds C msgLen_le)
 
-/-- **The setting of `bindingScheme`**: the configuration's setting with merges at the ring-binding
-base messages' length `2 + ringMsgLen` and `32`-byte Fiat–Shamir salts. -/
+/-- **The setting of `bindingScheme`**: the grinding of the configuration's setting with merges
+(`ProofSystemTranscript.grinding`) at the ring-binding base messages' length `2 + ringMsgLen` and
+`32`-byte Fiat–Shamir salts. -/
 abbrev bindingSetting :=
-  (ringTranscript (2 + ringMsgLen) C).setting 32 (ringMergeBounds C bindingLen_le)
+  (ringTranscript (2 + ringMsgLen) C).grinding 32 (ringMergeBounds C bindingLen_le)
 
 /-! ## The base signer's facts -/
 
@@ -267,14 +268,12 @@ theorem bindingScheme.completeWithin (maxAttempts : ℕ) :
 /-- **Completeness per key of the converted ML-DSA-44 ring signature** (`completeAtWithin_ofBase` at
 `BaseSigner.refuseAtWithin_one`): at every number of attempts, every key and every supported ring
 holding it, `convertedScheme` refuses with probability at most `1` (`BaseSigner.refuseAtWithin_one`)
-and is rejected with probability at most the base signer's correctness error `0` plus the honest
-prover's completeness error `0`, spBCS's overrun and key-collision terms and `0 / 2^(8 · 32)`. -/
+and is rejected with probability at most the base signer's correctness error `0` plus spBCS's
+completeness error `ringCompletenessError` at the honest prover's completeness error `0` and `0`
+oracle queries. -/
 theorem convertedScheme.completeAtWithin (maxAttempts : ℕ) :
     (convertedScheme C maxAttempts).CompleteAtWithin 1
-      (0 + (((0 : ℝ≥0) : ℝ≥0∞) +
-        (convertedSetting C).model.overrun +
-        SPBCS.keyCollision ((ringIop (2 + 32) C).term.size (ringIop (2 + 32) C).rounds)
-          (ringTranscript (2 + 32) C).k + ((0 + 0 : ℕ) : ℝ≥0∞) / 2 ^ (8 * 32))) := by
+      (0 + (convertedSetting C).model.ringCompletenessError 0 0) := by
   have h : (convertedScheme C maxAttempts).CompleteAtWithin 1 _ :=
     completeAtWithin_ofBase _ _ _ (BaseSigner.refuseAtWithin_one _ _)
       (baseSigner_correctWithin _ C _ _)
@@ -284,16 +283,14 @@ theorem convertedScheme.completeAtWithin (maxAttempts : ℕ) :
             (GordieHowe.MLDSA.Spec.expandMask _root_.MLDSA.mldsa44)))
         ((ringTranscript (2 + 32) C).completeFor_toArgument (ringProofFormat C msgLen_le)
           (ringHonest (2 + 32) C) (ringHonest_errorBound _ C) _))
+  rw [ENNReal.coe_zero] at h
   exact h
 
 /-- **Completeness per key of the ring-binding ML-DSA-44 ring signature** (`completeAtWithin_ofBase`
 at `BaseSigner.refuseAtWithin_one`): as `convertedScheme.completeAtWithin`, for `bindingScheme`. -/
 theorem bindingScheme.completeAtWithin (maxAttempts : ℕ) :
     (bindingScheme C maxAttempts).CompleteAtWithin 1
-      (0 + (((0 : ℝ≥0) : ℝ≥0∞) +
-        (bindingSetting C).model.overrun +
-        SPBCS.keyCollision ((ringIop (2 + ringMsgLen) C).term.size (ringIop (2 + ringMsgLen) C).rounds)
-          (ringTranscript (2 + ringMsgLen) C).k + ((0 + 0 : ℕ) : ℝ≥0∞) / 2 ^ (8 * 32))) := by
+      (0 + (bindingSetting C).model.ringCompletenessError 0 0) := by
   have h : (bindingScheme C maxAttempts).CompleteAtWithin 1 _ :=
     completeAtWithin_ofBase _ _ _ (BaseSigner.refuseAtWithin_one _ _)
       (baseSigner_correctWithin _ C _ _)
@@ -304,6 +301,7 @@ theorem bindingScheme.completeAtWithin (maxAttempts : ℕ) :
         ((ringTranscript (2 + ringMsgLen) C).completeFor_toArgument
           (ringProofFormat C bindingLen_le)
           (ringHonest (2 + ringMsgLen) C) (ringHonest_errorBound _ C) _))
+  rw [ENNReal.coe_zero] at h
   exact h
 
 /-- **Anonymity against full key exposure (BKM06 Definition 4, `Q` adaptive challenges) of the

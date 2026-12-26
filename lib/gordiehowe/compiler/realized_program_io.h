@@ -175,14 +175,12 @@ inline void put(W &w, const RealRef &x) {
   w.u(x.kind);
   w.u(x.a);
   w.u(x.b);
-  w.u(x.redraw);
   w.s(x.name);
 }
 inline void get(R &r, RealRef &x) {
   x.kind = r.e<RealRef::Kind>(RealRef::kLinkPublics);
   x.a = r.id();
   x.b = r.id();
-  x.redraw = r.id();
   x.name = r.s();
 }
 
@@ -715,7 +713,7 @@ inline void get_index_maps(R &r, std::vector<std::vector<size_t>> &maps) {
 }  // namespace io_internal
 
 // The format's tag and version; bumped when the layout changes.
-inline constexpr uint64_t kProgramFormat = 18;
+inline constexpr uint64_t kProgramFormat = 19;
 
 inline std::vector<uint8_t> write_program(const Program &p) {
   using namespace io_internal;
@@ -863,10 +861,6 @@ inline std::vector<uint8_t> write_program(const Program &p) {
         w4.u(e.second);
       });
     });
-  });
-  w.list(p.redraws, [](W &w2, const std::pair<Id, Id> &x) {
-    w2.u(x.first);
-    w2.u(x.second);
   });
   w.u(p.sealed);
   w.list(p.range_messages, [](W &w2, const RangeMessage &x) {
@@ -1043,10 +1037,6 @@ inline std::optional<Program> read_program(const std::vector<uint8_t> &b) {
       }, 1);
     });
   });
-  r.list(p.redraws, [](R &r2, std::pair<Id, Id> &x) {
-    x.first = r2.id();
-    x.second = r2.id();
-  }, 1);
   p.sealed = r.flag();
   r.list(p.range_messages, [](R &r2, RangeMessage &x) {
     x.name = r2.s();

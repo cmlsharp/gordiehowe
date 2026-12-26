@@ -9,8 +9,7 @@
 // counts, domains and fields, the hash `h2p.shake` with its Keccak table
 // and padding, the selection `h2p.select`, the crossing and the statement:
 // Lean `FalconHNames`) are shared by both schemas; each schema adds its
-// domain `A`'s objects and the second draw's (a program drawing the
-// selection's challenge twice). The constants are value aliases at their
+// domain `A`'s objects. The constants are value aliases at their
 // reading positions (falcon_hash.h, falcon_native.h, falcon_emulated.h); an
 // index map is a bit view's (its value named), the `.reindex` heading a
 // named shared expression or the `.reindex` a selector reaches; the Keccak
@@ -47,10 +46,6 @@ inline NamingField family(std::string field, Kind kind, std::vector<std::string>
 inline NamingField grid(std::string field, Kind kind, size_t rows,
                         std::vector<std::string> names) {
   return NamingField{std::move(field), kind, std::move(names), Form::kGrid, rows};
-}
-inline NamingField redraw(NamingField f) {
-  f.redraw = true;
-  return f;
 }
 // The index map of the `.reindex` at PATH below the left side of predicate
 // PRED.
@@ -92,10 +87,6 @@ inline std::vector<NamingField> falcon_common_naming_fields(
     std::vector<std::string> a_source_preds) {
   using namespace names_internal;
   const Edge F = Edge::kFirst, S = Edge::kSecond, Sh = Edge::kShared;
-  // The second draw's copy of the selection's route (none at a program
-  // drawing the selection's challenge once).
-  NamingField second_draws = list("secondDrawPreds", Kind::kPred, {"h2p.select#2.route"});
-  second_draws.optional_members = second_draws.names;
   // Each round's constant `ι` reads; rounds 20 and 22 read the constants of
   // rounds 6 and 5 again (deduplicated), each named at its own round.
   std::vector<std::string> round_constants;
@@ -122,7 +113,6 @@ inline std::vector<NamingField> falcon_common_naming_fields(
       NamingField{"sourceChallenges", Kind::kChal, {}, Form::kSourceChallenges},
       NamingField{"realizationPreds", Kind::kPred, {}, Form::kRealizationPreds},
       list("aSourcePreds", Kind::kPred, std::move(a_source_preds)),
-      second_draws,
       // Keccak.KeccakTableNames: the round table.
       one("keccakOnesState", Kind::kConst, "h2p.shake.blocks.r0.constant.left.second.first.second.first.first"),
       one("keccakZerosState", Kind::kConst, "h2p.shake.blocks.r0.constant.right"),
@@ -253,28 +243,18 @@ inline std::vector<FixedSourceSlot> falcon_common_fixed_slots() {
           {"statement.hhat", SourceRole::kStmtMember, 0, "StmtSlot.hhat"}};
 }
 
-// What both schemas share besides the fields: the second draw of the
-// selection's challenge (Lean `FalconNSecondDrawNames`,
-// `FalconESecondDrawNames`), the facts class's proofs (Lean
-// `FalconHNamesFacts`, Names/CommonFacts.lean, extended by each schema's
-// facts class), the covering fact's fields and the grid of the rounds'
-// source-role slots (Lean `FalconRoleSlots`, Names/Roles.lean). SCHEMA,
-// SCHEMA_REDRAW, MODULE and FACTS_CLASS name the schema's Lean class, its
-// redraw extension, the module declaring its facts class and that class.
-inline NamingSchema falcon_schema(std::string schema, std::string schema_redraw,
-                                  std::string module, std::string description,
-                                  std::string facts_class,
+// What both schemas share besides the fields: the facts class's proofs
+// (Lean `FalconHNamesFacts`, Names/CommonFacts.lean, extended by each
+// schema's facts class), the covering fact's fields and the grid of the
+// rounds' source-role slots (Lean `FalconRoleSlots`, Names/Roles.lean).
+// SCHEMA, MODULE and FACTS_CLASS name the schema's Lean class, the module
+// declaring its facts class and that class.
+inline NamingSchema falcon_schema(std::string schema, std::string module,
+                                  std::string description, std::string facts_class,
                                   std::vector<NamingField> fields) {
   using namespace names_internal;
-  // The second draw's predicate, challenge and the value holding it.
-  fields.push_back(redraw(one("selectRouteCopy", Kind::kPred, "h2p.select#2.route")));
-  fields.push_back(redraw(one("selectDeltaCopy", Kind::kChal, "h2p.select#2.delta")));
-  fields.push_back(redraw(one("selectDeltaCopyValue", Kind::kValue, "h2p.select#2.delta")));
   NamingSchema out{std::move(schema), "", std::move(module), std::move(description),
                    std::move(fields)};
-  out.schema_redraw = std::move(schema_redraw);
-  out.redraws = {{"selectDelta", "selectDeltaCopy", "selectDeltaValue", "selectDeltaCopyValue",
-                  {{"selectRoute", "selectRouteCopy"}}}};
   out.facts_class = std::move(facts_class);
   out.facts = {{"selectPreds_eq", "rfl"},
                {"hashPreds_toList", "by decide +kernel"},
@@ -283,12 +263,7 @@ inline NamingSchema falcon_schema(std::string schema, std::string schema_redraw,
                {"selCells_ne", "by decide"},
                {"selCells_notHash", "by decide +kernel"},
                {"preds_cover", "by decide +kernel"}};
-  out.facts_cover = {"hashPreds", "selectPreds", "macEqual", "realizationPreds", "aSourcePreds",
-                     "secondDrawPreds"};
-  out.name_facts = {
-      {"secondDrawPreds_eq",
-       "**The second draw's predicates** are the copy of the selection's route, by name.",
-       "names.secondDrawPreds = [names.selectRouteCopy]", "by decide", {}, false, true}};
+  out.facts_cover = {"hashPreds", "selectPreds", "macEqual", "realizationPreds", "aSourcePreds"};
   // The rounds' word slots, row = permutation (the absorb, then the ten
   // squeezes), above the squeezed state's words.
   RoleSlotGrid &g = out.role_slots;
@@ -420,7 +395,7 @@ inline NamingSchema falcon_native_names() {
   };
   fields.insert(fields.end(), norm.begin(), norm.end());
   NamingSchema out = falcon_schema(
-      "GordieHowe.Falcon512.FalconNNames", "GordieHowe.Falcon512.FalconNSecondDrawNames",
+      "GordieHowe.Falcon512.FalconNNames",
       "GordieHowe.Applications.Falcon512.Names.NativeFacts", "The native naming schema",
       "GordieHowe.Falcon512.FalconNNamesFacts", std::move(fields));
   out.facts.push_back({"normValues_eq", "rfl"});
@@ -480,7 +455,7 @@ inline NamingSchema falcon_emulated_names() {
   };
   fields.insert(fields.end(), algebra.begin(), algebra.end());
   NamingSchema out = falcon_schema(
-      "GordieHowe.Falcon512.FalconENames", "GordieHowe.Falcon512.FalconESecondDrawNames",
+      "GordieHowe.Falcon512.FalconENames",
       "GordieHowe.Applications.Falcon512.Names.EmulatedFacts", "The emulated naming schema",
       "GordieHowe.Falcon512.FalconENamesFacts", std::move(fields));
   out.facts.push_back({"aValues_eq", "rfl"});

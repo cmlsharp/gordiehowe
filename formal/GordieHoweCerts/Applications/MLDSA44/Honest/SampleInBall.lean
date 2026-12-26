@@ -5,7 +5,7 @@ module
 
 public import GordieHoweCerts.Applications.MLDSA44.Honest.HashVal
 public import GordieHoweCerts.Applications.MLDSA44.Honest.Select
-public import GordieHoweCerts.Applications.MLDSA44.Frontend.SampleRedraw
+public import GordieHoweCerts.Applications.MLDSA44.Frontend.Sample
 
 @[expose] public section
 
@@ -133,9 +133,6 @@ instance : MldsaHSelHonest Generated.MLDSA44.Native.ROMParams.Program.program wh
   hWordCells_eq := Generated.MLDSA44.Native.ROMParams.Names.hWordCells_eq
   hBitCells_eq := Generated.MLDSA44.Native.ROMParams.Names.hBitCells_eq
   memCells_eq := Generated.MLDSA44.Native.ROMParams.Names.memCells_eq
-
-/-- The native program at the ROM parameters draws SampleInBall once. -/
-instance : MldsaHCopies Generated.MLDSA44.Native.ROMParams.Program.program := .of_nil rfl
 
 /-- **The nodes of domain `H`'s field** the honest values lie in: the selection subfield and the
 packed words lie in the node `GF(2^16)`, and the node `bit` is `{0, 1}`. Facts about the field
@@ -818,21 +815,6 @@ theorem sample_holds {q : RealizedProgram.PredId} (hq : q ∈ [N.selectStart, N.
       tauto
     exact mem_holds_honest hr hh (fun v hv n _ => hVal_selectJ i v hv n)
       (fun v hv n _ => hVal_mem i v hv n) hm
-
-omit htr in
-/-- **The second SampleInBall draw's predicates hold** at the honest values (`MldsaHCopies`): a
-route by `fingerprintOk_honest`, a memory check by `checks_honest`, each at its value. -/
-theorem copies_holds [MldsaHCopies program] {q : RealizedProgram.PredId}
-    (hq : q ∈ N.secondDrawPreds) :
-    program.HoldsWith (program.reader e) (program.predicate q).body := by
-  have hh := hVal_hash (program := program) (F0 := F0) (FH := FH) i
-  have h557 := fun v hv n (_ : n < 312) =>
-    hVal_selectJ (program := program) (F0 := F0) (FH := FH) i v hv n
-  rcases MldsaHCopies.copy_body q hq with ⟨v, hb⟩ | ⟨v, hb⟩
-  · exact selectRoute_of e hb (fingerprintOk_honest hr hh h557
-      (fun v hv w _ => hVal_selectThresholdWords i v hv w) _)
-  · exact memPermutation_of e hb
-      (checks_honest hr hh h557 (fun v hv n _ => hVal_mem i v hv n) _).perm
 
 /-- **Domain `H`'s predicates hold** at the honest values: the hash's rounds, `μ`'s padding and
 SampleInBall's. -/

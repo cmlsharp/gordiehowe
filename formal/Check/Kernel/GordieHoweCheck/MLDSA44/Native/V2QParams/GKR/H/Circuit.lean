@@ -15,8 +15,6 @@ public import GordieHoweCheck.MLDSA44.Native.V2QParams.GKR.H.E8
 public import GordieHoweCheck.MLDSA44.Native.V2QParams.GKR.H.E9
 public import GordieHoweCheck.MLDSA44.Native.V2QParams.GKR.H.E10
 public import GordieHoweCheck.MLDSA44.Native.V2QParams.GKR.H.E11
-public import GordieHoweCheck.MLDSA44.Native.V2QParams.GKR.H.E12
-public import GordieHoweCheck.MLDSA44.Native.V2QParams.GKR.H.E13
 public import GordieHoweCheck.MLDSA44.Native.V2QParams.GKR.H.Header
 meta import GordieHoweCerts.Generated.MLDSA44.Native.V2QParams.GKR.H
 import all GordieHoweCerts.Generated.MLDSA44.Native.V2QParams.Program

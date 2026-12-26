@@ -41,6 +41,23 @@ def _root_.GordieHowe.EvalNums.movesB (n : EvalNums) (nW nL : Nat) : List (Strin
       (if i = 0 then "ligero.eval.round1" else "ligero.eval.round", 1)]) ++
   [("ligero.eval.e", n.k), ("ligero.columns", n.t)]
 
+/-- **The ground points of an evaluation transcript at the numbers `n`**: the last move, the
+column point, is ground at `n`'s grind bits `w` with `n`'s nonce width `nb`; no other challenge
+point is ground (`lib/ligero/ligero_verifier.h:521-524` at v2-grind f34e391a7). -/
+def _root_.GordieHowe.EvalNums.groundB (n : EvalNums) (ms : List Export.Move) : Bool :=
+  (match ms.getLast? with
+    | some (.challenge p) => p.grind == n.w && p.nonceBytes == n.nb
+    | _ => false) &&
+  ms.dropLast.all fun
+    | .challenge p => p.grind == 0
+    | .message _ => true
+
+/-- **The round charges of an evaluation test at the numbers `n`**: the column round's grind
+bits are `n`'s, every other round's `0`. -/
+def _root_.GordieHowe.EvalNums.roundsGroundB (n : EvalNums) (rs : List Export.RoundCharge) :
+    Bool :=
+  rs.all fun r => r.grind == if r.name == "ligero.columns" then n.w else 0
+
 /-- **Two first rounds are the same**: both the field, or both outside the same list. -/
 def _root_.GordieHowe.FirstRound.sameB : FirstRound → FirstRound → Bool
   | .field, .field => true
@@ -52,7 +69,8 @@ def _root_.GordieHowe.FirstRound.sameB : FirstRound → FirstRound → Bool
 evaluation test hold `n`'s four numbers, and each number the plan derives is the definition's
 value at `n`: the encoded block, the rate, the cutoff, the blinding cells, the cube's positions
 and variables, the first round, the rows and their roles, the subfield rows' flag, and the names
-and sizes of the transcript's moves. False at the published opening test. -/
+and sizes of the transcript's moves, and the column point's grind bits and nonce width
+(`EvalNums.groundB`, `EvalNums.roundsGroundB`). False at the published opening test. -/
 def Export.Domain.statesEvalB (d : Export.Domain) (n : EvalNums) : Bool :=
   match d.openingTest with
   | .v1 => false
@@ -66,7 +84,8 @@ def Export.Domain.statesEvalB (d : Export.Domain) (n : EvalNums) : Bool :=
     e.rows == e.witnessRows + 3 && d.ligero.nrow == e.rows && e.leaf.rows == e.rows &&
     e.fstar == 0 && e.maskR == 1 && e.maskRPrime == 2 && e.firstWitness == 3 &&
     e.subfieldRows == (e.prefixCells != 0) &&
-    e.transcript.map Export.Move.sizeB == n.movesB e.witnessRows e.linearRows
+    e.transcript.map Export.Move.sizeB == n.movesB e.witnessRows e.linearRows &&
+    n.groundB e.transcript && n.roundsGroundB e.rounds
 
 /-- **The plan's evaluation records state the parameters' numbers** at every evaluation
 opening of the parameters, domain by domain. -/

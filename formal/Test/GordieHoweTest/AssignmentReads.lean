@@ -33,7 +33,6 @@ reads from the prefix-table lists used by public expressions. -/
   realizationCircuits := []
   convs := []
   rangeMessages := []
-  redraws := []
   sealing := .unsealed
 
 example : assignmentReadsB program [[0], [1], [1, 0], [1, 0, 1, 0]] = true := by

@@ -21,6 +21,11 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <atomic>
+#include <cmath>
+#include <functional>
+#include <thread>
+#include <vector>
 
 #include "algebra/fp.h"
 #include "algebra/static_string.h"
@@ -667,6 +672,193 @@ TEST(Transcript, PointBudgetExtension) {
   Elt e[16];
   te.elt(e, 16, F);
   EXPECT_FALSE(te.exhausted());
+}
+
+// The test of a ground point reads the first W bits, the most significant
+// bit of the first byte first.
+TEST(Grind, BitPositions) {
+  const uint8_t zero[2] = {0, 0};
+  for (unsigned w = 0; w <= 16; ++w) EXPECT_TRUE(grind_ok(zero, w)) << w;
+  // w = 9: the first byte and the top bit of the second.
+  const uint8_t low7[2] = {0x00, 0x7f}, top[2] = {0x00, 0x80},
+                first[2] = {0x01, 0x00};
+  EXPECT_TRUE(grind_ok(low7, 9));
+  EXPECT_FALSE(grind_ok(top, 9));
+  EXPECT_FALSE(grind_ok(first, 9));
+  // w = 5: the top five bits of the first byte.
+  const uint8_t b07[1] = {0x07}, b08[1] = {0x08};
+  EXPECT_TRUE(grind_ok(b07, 5));
+  EXPECT_FALSE(grind_ok(b08, 5));
+  // w = 8 reads one byte only.
+  const uint8_t second[2] = {0x00, 0xff};
+  EXPECT_TRUE(grind_ok(second, 8));
+  EXPECT_EQ(grind_test_bytes(0), 0u);
+  EXPECT_EQ(grind_test_bytes(1), 1u);
+  EXPECT_EQ(grind_test_bytes(8), 1u);
+  EXPECT_EQ(grind_test_bytes(9), 2u);
+  EXPECT_EQ(grind_test_bytes(16), 2u);
+}
+
+// The nonce width is the least whose search fails with probability at most
+// 2^-(8 k), by the exact failure probability.
+TEST(Grind, NonceWidthMeetsCompleteness) {
+  for (size_t k : {size_t(32), size_t(48)}) {
+    EXPECT_EQ(grind_nonce_bytes(0, k), 0u);
+    for (unsigned w = 1; w <= kMaxGrindBits; ++w) {
+      const size_t nb = grind_nonce_bytes(w, k);
+      ASSERT_GE(nb, 1u);
+      ASSERT_LE(nb, 8u);
+      // (1 - 2^-w)^(2^(8 nb)) <= 2^-(8 k).
+      const double fail = grind_failure_log2(w, k);
+      EXPECT_LE(fail, -8.0 * double(k)) << w << " " << k;
+      // One byte fewer does not suffice (nb is the least).
+      const double fewer = std::ldexp(1.0, int(8 * (nb - 1))) *
+                           std::log2(1 - std::ldexp(1.0, -int(w)));
+      EXPECT_GT(fewer, -8.0 * double(k)) << w << " " << k;
+    }
+  }
+  EXPECT_EQ(grind_nonce_bytes(8, 32), 2u);
+  EXPECT_EQ(grind_nonce_bytes(8, 48), 3u);
+  EXPECT_EQ(grind_nonce_bytes(10, 32), 3u);
+  EXPECT_EQ(grind_nonce_bytes(12, 48), 3u);
+}
+
+// A runner of real threads for the parallel search.
+class ThreadRunner : public parallel::Runner {
+ public:
+  void run(size_t n, const std::function<void(size_t)> &fn) override {
+    std::vector<std::thread> th;
+    std::atomic<size_t> next{0};
+    for (size_t i = 0; i < 4; ++i)
+      th.emplace_back([&] {
+        for (size_t c = next++; c < n; c = next++) fn(c);
+      });
+    for (auto &t : th) t.join();
+  }
+};
+
+// The challenge stream of KEY and SEED, by cSHAKE256 directly.
+template <class Hash>
+std::vector<uint8_t> stream_of(const uint8_t *key, const uint8_t *seed,
+                               size_t n) {
+  std::vector<uint8_t> in(key, key + Hash::kDigestSize);
+  in.insert(in.end(), seed, seed + Hash::kDigestSize);
+  cSHAKE_Instance x;
+  check(cSHAKE256_Initialize(
+            &x, 0, nullptr, 0,
+            reinterpret_cast<const BitSequence *>(kFSXOFCustomization),
+            8 * (sizeof(kFSXOFCustomization) - 1)) == 0,
+        "init");
+  check(cSHAKE256_Update(&x, in.data(), 8 * in.size()) == 0, "update");
+  check(cSHAKE256_Final(&x, nullptr) == 0, "final");
+  std::vector<uint8_t> out(n);
+  check(cSHAKE256_Squeeze(&x, out.data(), 8 * n) == 0, "squeeze");
+  return out;
+}
+
+template <class Hash>
+void check_grind(unsigned w, size_t salt) {
+  using T = BasicTranscript<Hash>;
+  auto seed = kat_seed<Hash>();
+  seed.bytes[0] = static_cast<uint8_t>(salt);
+  T t((uint8_t *)"grind", 5, seed);
+  uint8_t e[37];
+  for (size_t i = 0; i < sizeof(e); ++i) e[i] = static_cast<uint8_t>(i * salt);
+  t.write(e, sizeof(e));
+  // An open point before the search: the search closes it.
+  uint8_t pre[3];
+  t.bytes(pre, sizeof(pre));
+  const auto found = t.grind(w);
+  ASSERT_TRUE(found.has_value());
+  const size_t nb = grind_nonce_bytes(w, Hash::kDigestSize);
+  ASSERT_EQ(found->size(), nb);
+  // The counter it found.
+  uint64_t j = 0;
+  for (size_t i = 0; i < nb; ++i) j |= uint64_t((*found)[i]) << (8 * i);
+
+  // The same search on the pool.
+  {
+    T tp = t.clone();
+    ThreadRunner r;
+    parallel::Scope sc(&r);
+    EXPECT_EQ(tp.grind(w), found);
+  }
+  // The nonce found passes, and every smaller counter fails.
+  for (uint64_t c = 0; c <= j; ++c) {
+    std::vector<uint8_t> nonce(nb);
+    for (size_t i = 0; i < nb; ++i) nonce[i] = uint8_t(c >> (8 * i));
+    T tc = t.clone();
+    EXPECT_EQ(tc.ground(nonce.data(), w), c == j) << c;
+  }
+  // The point after the nonce: its key is the transcript's digest after the
+  // nonce's write; its first ceil(w / 8) stream bytes are the test's, and
+  // the challenges read the bytes after them.
+  T tk = t.clone();
+  tk.write(found->data(), nb);
+  uint8_t key[Hash::kDigestSize];
+  tk.get(key);
+  const size_t gb = grind_test_bytes(w);
+  const auto want = stream_of<Hash>(key, seed.bytes, gb + 40);
+  EXPECT_TRUE(grind_ok(want.data(), w));
+  T tg = t.clone();
+  ASSERT_TRUE(tg.ground(found->data(), w));
+  uint8_t ch[40];
+  tg.bytes(ch, sizeof(ch));
+  EXPECT_EQ(std::memcmp(ch, want.data() + gb, sizeof(ch)), 0);
+  // A flipped nonce bit gives another key; here its test fails.
+  if (w >= 8) {
+    for (size_t bit = 0; bit < 8 * nb; ++bit) {
+      std::vector<uint8_t> f = *found;
+      f[bit / 8] ^= uint8_t(1u << (bit % 8));
+      T tf = t.clone();
+      uint8_t fk[Hash::kDigestSize];
+      T tw = t.clone();
+      tw.write(f.data(), nb);
+      tw.get(fk);
+      const bool pass = grind_ok(stream_of<Hash>(fk, seed.bytes, gb).data(), w);
+      EXPECT_EQ(tf.ground(f.data(), w), pass);
+    }
+  }
+}
+
+TEST(Grind, SearchAndCheckSha256) {
+  for (unsigned w : {1u, 5u, 8u, 9u, 12u})
+    for (size_t salt : {size_t(1), size_t(2)}) check_grind<SHA256>(w, salt);
+}
+
+TEST(Grind, SearchAndCheckSha384) {
+  for (unsigned w : {1u, 8u, 9u, 10u})
+    for (size_t salt : {size_t(3), size_t(4)}) check_grind<SHA384>(w, salt);
+}
+
+// w = 0: no nonce, no test bytes, the transcript unchanged.
+TEST(Grind, ZeroBitsIsNoGrind) {
+  using T = BasicTranscript<SHA256>;
+  T a((uint8_t *)"z", 1, kat_seed<SHA256>());
+  T b((uint8_t *)"z", 1, kat_seed<SHA256>());
+  const auto n = a.grind(0);
+  ASSERT_TRUE(n.has_value());
+  EXPECT_TRUE(n->empty());
+  EXPECT_TRUE(a.ground(nullptr, 0));
+  uint8_t x[16], y[16];
+  a.bytes(x, 16);
+  b.bytes(y, 16);
+  EXPECT_EQ(std::memcmp(x, y, 16), 0);
+}
+
+// A ground point grants its test bytes: its challenges may read the budget.
+TEST(Grind, TestBytesAreGranted) {
+  using T = BasicTranscript<SHA256>;
+  T t((uint8_t *)"g", 1, kat_seed<SHA256>());
+  t.set_stream_budget(64);
+  const auto n = t.grind(9);
+  ASSERT_TRUE(n.has_value());
+  ASSERT_TRUE(t.ground(n->data(), 9));
+  uint8_t x[64];
+  t.bytes(x, 64);
+  EXPECT_FALSE(t.exhausted());
+  t.bytes(x, 1);
+  EXPECT_TRUE(t.exhausted());
 }
 } // namespace
 } // namespace proofs

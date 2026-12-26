@@ -4,6 +4,7 @@
 module
 
 public import GordieHowe.Model.IOP.OneMove
+public import GordieHowe.Model.IOP.CausalGrind
 public import GordieHowe.Model.IOP.PartCharges
 public import GordieHowe.Model.IOP.Relabel
 public import GordieHowe.SPBCS.SealedIso
@@ -58,6 +59,34 @@ def sealRounds (n : ι → ℕ) (j : SealIdx ι) : ℕ :=
 def sealP {n : ι → ℕ} (P : (j : ι) → ProtocolSpec (n j)) (j : SealIdx ι) :
     ProtocolSpec (sealRounds n j) :=
   sumSpec P (fun _ => sealSpec) j
+
+/-- **The grinding roles of a sealed composite**: the components keep their roles `ρ`, and the
+seal leaf has no grinding (its one round is a prover round with nothing to grind). Defined by cases
+on the sum, as `sealP`, so `sealRoles ρ (.inl j)` reduces to `ρ j` at a variable `j`. -/
+def sealRoles {n : ι → ℕ} (ρ : GrindRoles n) : GrindRoles (sealRounds n) := fun j =>
+  Sum.casesOn (motive := fun j => Fin (sealRounds n j) → GrindRound) j ρ fun _ _ => .off
+
+/-- **The roles of a sealed composite are well formed** when the composite's are: the seal leaf
+has no grinding. -/
+theorem sealRoles_wf {n : ι → ℕ} {P : (j : ι) → ProtocolSpec (n j)} {ρ : GrindRoles n}
+    (h : ∀ j, GrindRoles.WF (P j) (ρ j)) : ∀ j, GrindRoles.WF (sealP P j) (sealRoles ρ j)
+  | .inl j => h j
+  | .inr () =>
+    { check_dir := fun _ _ h => nomatch h
+      check_after_nonce := fun _ _ h => nomatch h
+      nonce_before_check := fun _ _ h => nomatch h }
+
+/-- **The sealed components with grinding are the components with grinding, sealed**, at every
+label (by cases: `sealP` and `sealRoles` reduce at `Sum.inl` and `Sum.inr`). -/
+theorem withGrindingP_sealP_apply {n : ι → ℕ} (P : (j : ι) → ProtocolSpec (n j)) (ρ : GrindRoles n)
+    (j : SealIdx ι) : withGrindingP (sealP P) (sealRoles ρ) j = sealP (withGrindingP P ρ) j := by
+  cases j <;> rfl
+
+/-- **The sealed components with grinding are the components with grinding, sealed**
+(`withGrindingP_sealP_apply`). -/
+theorem withGrindingP_sealP {n : ι → ℕ} (P : (j : ι) → ProtocolSpec (n j)) (ρ : GrindRoles n) :
+    withGrindingP (sealP P) (sealRoles ρ) = sealP (withGrindingP P ρ) :=
+  funext (withGrindingP_sealP_apply P ρ)
 
 variable {n : ι → ℕ} (P : (j : ι) → ProtocolSpec (n j))
 
@@ -248,6 +277,8 @@ end GordieHowe.SPBCS
 
 namespace GordieHowe.IOP.SPTerm.Leaf
 
+universe u v
+
 variable {ι ι' : Type} (f : ι → ι')
 
 /-- **A leaf of a renamed term has the path bytes of the leaf it comes from.** -/
@@ -258,4 +289,35 @@ theorem pathBytes_pull : {t : SPTerm ι} → (q : (t.map f).Leaf) →
   | .node _ _ _, left q => congrArg (0 :: ·) (pathBytes_pull q)
   | .node _ _ _, right q => congrArg (1 :: ·) (pathBytes_pull q)
 
+/-- **A function of the label and a label-indexed value, read at the leaf a leaf of the renamed
+term comes from** (`pullFam`), takes the same value. -/
+theorem apply_pullFam {F : ι' → Sort u} {M : Sort v} (G : (j : ι') → F j → M) :
+    {t : SPTerm ι} → (q : (t.map f).Leaf) → (a : F q.label) →
+      G (f (pull f q).label) (pullFam f F q a) = G q.label a
+  | .nil, q, _ => nomatch q
+  | .leaf _, here _, _ => rfl
+  | .node _ _ _, left q, a => apply_pullFam G q a
+  | .node _ _ _, right q, a => apply_pullFam G q a
+
 end GordieHowe.IOP.SPTerm.Leaf
+
+namespace GordieHowe.IOP
+
+variable {ι ι' : Type} (f : ι → ι') {n' : ι' → ℕ} {P' : (j : ι') → ProtocolSpec (n' j)}
+  [∀ j i, Fintype ((P' j).Challenge i)]
+
+/-- **The challenges without grinding of a renamed composite, read at the composite**, are the
+challenges of the renamed composite read at the composite, without grinding at the renamed roles
+(by induction on the term, as `Chs.relabel`). -/
+theorem Chs.dropGrinding_relabel_symm (r' : GrindRoles n') :
+    {t : SPTerm ι} → (ch : Chs (withGrindingP P' r') (t.map f)) →
+      Chs.dropGrinding (P := fun j => P' (f j)) (r := fun j => r' (f j))
+          ((Chs.relabel (P' := withGrindingP P' r') f).symm ch) =
+        (Chs.relabel (P' := P') f).symm (Chs.dropGrinding (r := r') ch)
+  | .nil, _ => funext fun c => nomatch c.leaf
+  | .leaf _, _ => funext fun ⟨.here _, _⟩ => rfl
+  | .node _ _ _, ch => funext fun
+    | ⟨.left q, i⟩ => congrFun (Chs.dropGrinding_relabel_symm r' ch.left) ⟨q, i⟩
+    | ⟨.right q, i⟩ => congrFun (Chs.dropGrinding_relabel_symm r' ch.right) ⟨q, i⟩
+
+end GordieHowe.IOP

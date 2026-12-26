@@ -1350,11 +1350,8 @@ void family_records(EmitTable<F> &t, const ir::Program &p, const ir::Circuit &pc
       b.fam.block = SIZE_MAX;
       for (size_t i = 0; i < pc.inputs.size(); ++i) {
         const auto &in = pc.inputs[i];
-        // The weights at the entry's challenge: the table's own, or a
-        // second draw's (RealRef::redraw).
         if (in.kind == ir::InputBlock::kRealizationPub &&
-            in.real.kind == ir::RealRef::kWeights && in.real.a == ce.real.a &&
-            in.real.redraw == ce.real.redraw)
+            in.real.kind == ir::RealRef::kWeights && in.real.a == ce.real.a)
           b.fam.block = i;
       }
       if (b.fam.block == SIZE_MAX)
@@ -1567,7 +1564,7 @@ class RelMirror {
     } else if (ce.kind != ir::CircuitEntry::kRealization) {
       return g.kind == Fam::kNone ? "" : at + "a record on a placed entry";
     } else if (ce.real.kind == ir::RealRef::kLogup && g.kind == Fam::kLogup) {
-      why = logup_error(ce.real.a, ce.real.b, ce.real.redraw, blk, zu, st);
+      why = logup_error(ce.real.a, ce.real.b, blk, zu, st);
     } else if (ce.real.kind == ir::RealRef::kMacH && g.kind == Fam::kMacH) {
       why = mach_error(ce.real.a, blk, zu, st);
     } else if (ce.real.kind == ir::RealRef::kLinkTree && g.kind == Fam::kLinkTree) {
@@ -1874,11 +1871,7 @@ class RelMirror {
     }
     return sp.back() == std::make_pair(size_t(0), n);
   }
-  // REDRAW: the challenge of a second draw at which the entry states the
-  // sum (kNone: the table's own challenge); it is then the second copy of
-  // the table's challenge in the program's redraws.
-  std::string logup_error(size_t tt, size_t gg, ir::Id redraw,
-                          const typename EmitTable<F>::Block &blk,
+  std::string logup_error(size_t tt, size_t gg, const typename EmitTable<F>::Block &blk,
                           const std::vector<std::pair<size_t, size_t>> &zu, EntryStats *st) {
     const auto &g = blk.fam;
     const FamilyLog &lg = blk.log;
@@ -1894,18 +1887,10 @@ class RelMirror {
     }
     if (tb.alpha >= p_.challenges.size() || p_.challenges[tb.alpha].field != circ_field())
       return "field";
-    size_t at_chal = tb.alpha;
-    if (redraw != kNone) {
-      if (std::find(p_.redraws.begin(), p_.redraws.end(),
-                    std::make_pair(ir::Id(tb.alpha), redraw)) == p_.redraws.end() ||
-          redraw >= p_.challenges.size() || p_.challenges[redraw].field != circ_field())
-        return "redraw";
-      at_chal = redraw;
-    }
     // 2. alpha.
     size_t ua = 0;
     if (!value_node(g.alpha, &ua) || p_.values[ua].kind != ir::Value::kChallenge ||
-        p_.values[ua].ref != at_chal || value_field(ua) != circ_field() || len(g.alpha) < 1)
+        p_.values[ua].ref != tb.alpha || value_field(ua) != circ_field() || len(g.alpha) < 1)
       return "alpha";
     // 3. the needles.
     const ir::TableGroup &gr = tb.groups[gg];
@@ -1936,7 +1921,7 @@ class RelMirror {
     if (g.block >= in_.size()) return "weights";
     const ir::InputBlock &wb = in_[g.block];
     if (wb.kind != ir::InputBlock::kRealizationPub || wb.real.kind != ir::RealRef::kWeights ||
-        wb.real.a != tt || wb.real.redraw != redraw || wb.n != T || wb.at < 1 ||
+        wb.real.a != tt || wb.n != T || wb.at < 1 ||
         wb.at + T > pc_->public_inputs)
       return "weights";
     // 6. the tree.

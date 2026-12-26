@@ -98,15 +98,10 @@ compiler::LigeroTarget domain_target(uint16_t app_half = 0) {
   return ligero_target<P>();
 }
 
-// Measurement: the strengthening policy the environment variables
-// GH_ALLOW_SECOND_LOOKUP ("0" or "1") and GH_MIN_SKIP_WIDTH (a power of
-// two) name for the parameter sets of the V2 format, each in place of the
-// set's when it is set and not empty. Read at each call.
-inline std::optional<bool> allow_second_lookup_override() {
-  const char *e = std::getenv("GH_ALLOW_SECOND_LOOKUP");
-  if (e == nullptr || *e == 0) return std::nullopt;
-  return std::string(e) != "0";
-}
+// Measurement: the strengthening policy the environment variable
+// GH_MIN_SKIP_WIDTH (a power of two) names for the parameter sets of the V2
+// format, in place of the set's when it is set and not empty. Read at each
+// call.
 inline std::optional<unsigned> min_skip_width_override() {
   const char *e = std::getenv("GH_MIN_SKIP_WIDTH");
   if (e == nullptr || *e == 0) return std::nullopt;
@@ -164,17 +159,14 @@ DomainProfile<F, RSF, typename P::ProtocolHash> domain_profile(
     if (app_half == 0) app_half = P::kFormat.falcon_native_field_target_half;
   }
   p.target = domain_target<P>(app_half);
-  p.allow_second_lookup =
-      P::kFormat.allow_second_lookup || app.allow_second_lookup;
   p.min_skip_width = app.min_skip_width != 0 ? app.min_skip_width
                                              : P::kFormat.min_skip_width;
-  if (P::kFormat.single_hand) {
-    if (const auto a = allow_second_lookup_override())
-      p.allow_second_lookup = *a;
+  if (P::kFormat.single_hand)
     if (const auto w = min_skip_width_override()) p.min_skip_width = *w;
-  }
   p.polynomial_test = P::kFormat.polynomial_test;
   p.evaluation_test = P::kFormat.evaluation_test;
+  p.column_grind_bits = P::kFormat.column_grind_bits;
+  p.column_grind_gain = P::kFormat.column_grind_gain;
   p.rate_max = P::kTableauSearch.rate_max;
   p.work_percent = P::kTableauSearch.work_percent;
   p.saving_percent = P::kTableauSearch.saving_percent;

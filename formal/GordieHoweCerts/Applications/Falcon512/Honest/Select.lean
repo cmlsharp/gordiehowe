@@ -247,19 +247,6 @@ theorem select_holds (hL : L ≤ 32) (hy : y.Valid)
   selectMatches.holds_of_run FalconHBase.refsOrdered selConsts (by norm_num) (by decide)
     (run_honest hL hy hh hsel _)
 
-/-- **The honest selection's route holds at every challenge value**: where a predicate `p` is the
-selection's route at the value `v` (`hm`: `SelectMatches` at `SelectShape.withDelta`, the route's
-copy at a redraw), it holds at the source environment of honest values (`run_honest`). -/
-theorem selectRouteAt_holds {p v : ℕ}
-    (hm : program.SelectMatches 717 512 16 N.selectStart N.selectStep N.selectDone p
-      (N.selShape.withDelta v)) (hL : L ≤ 32) (hy : y.Valid)
-    (hh : ∀ v, IsHashValue (program := program) v → val v = hashVal (program := program) y v)
-    (hsel : ∀ v ∈ SelCells program,
-      val v = selVal program FH FA y v) :
-    program.HoldsAt (program.srcEnv interp x val c π) (program.predicate p).body :=
-  (hm.holds_of_run FalconHBase.refsOrdered (selConsts.withDelta v) (by norm_num) (by decide)
-    (run_honest hL hy hh hsel _)).2.2.2
-
 end Holds
 
 end GordieHowe.Falcon512

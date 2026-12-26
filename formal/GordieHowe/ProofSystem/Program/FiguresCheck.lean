@@ -61,6 +61,10 @@ theorem byteLenN_eq (n : ℕ) : byteLenN n = Rejection.byteLen n := by
   rw [byteLenN, sizeN_eq]
   rfl
 
+/-- **The column point's load is the numbers'** (`OpeningFig.columnLoad`). -/
+theorem columnLoadN_eq (f : OpeningFig) : columnLoadN f = ofLoad f.columnLoad := by
+  cases f <;> simp [columnLoadN, OpeningFig.columnLoad, byteLenN_eq]
+
 theorem samplerOkB_iff (rd : Load) (c : ℕ) (s : Sampler) :
     samplerOkB (ofLoad rd) c s = true ↔ samplerOk rd c s := by
   rcases s with _ | _ | (_ | _ | _) <;> simp [samplerOkB, samplerOk]
@@ -134,19 +138,24 @@ theorem chalList_idx (k : Fin ir.phases) :
     · rw [dite_eq_right_of_eq_false (eq_false h)]
       simp only [Option.map_none, Function.comp_apply, h, beq_iff_eq, ite_false, ih]
 
+/-- **The checker's source test is `IsSourceChal`.** -/
+theorem isSourceChal_eq (j : ℕ) : isSourceChal ir j = decide (ir.IsSourceChal j) := by
+  simp only [isSourceChal, IsSourceChal]
+  by_cases h1 : j < ir.challenges.length <;> by_cases h2 : 1 ≤ (ir.challenge j).phase <;>
+    by_cases h3 : (ir.challenge j).phase ≤ ir.phases <;> simp [h1, h2, h3]
+
 theorem phaseTermsN_eq (cf : ℕ → ℕ) (src : ℕ → ℕ × ℕ) (k : Fin ir.phases) :
     phaseTermsN ir cf src k = ir.phaseTerms cf src k := by
-  rw [phaseTermsN, phaseTerms, ← chalList_idx, List.flatMap_map]
-  congr 1
-  refine List.flatMap_congr fun j _ => ?_
+  rw [phaseTermsN, phaseTerms, basePhaseTerms, ← chalList_idx, List.flatMap_map]
+  congr 2
+  funext j
   simp only [isSourceChal_eq, decide_eq_true_eq]
 
 theorem phaseErrorsB_iff (cf : ℕ → ℕ) (src : ℕ → ℕ × ℕ) (num e : ℕ) :
     phaseErrorsB ir cf src num e = true ↔ ir.PhaseErrorsOk cf src num e := by
   rw [phaseErrorsOk_iff]
-  simp only [phaseErrorsB, Bool.and_eq_true, and_assoc]
-  refine and_congr_right fun _ => and_congr_right fun _ => ?_
-  simp only [List.all_eq_true, List.mem_range, Bool.and_eq_true, decide_eq_true_eq]
+  simp only [phaseErrorsB, List.all_eq_true, List.mem_range, Bool.and_eq_true, decide_eq_true_eq]
+  refine and_congr_left fun _ => ?_
   constructor
   · intro h k
     obtain ⟨h1, h2⟩ := h k k.2
@@ -175,6 +184,17 @@ theorem chalLoadN_eq (rdl : ℕ → Load) :
     congr 1
     refine List.map_congr_left fun j _ => ?_
     simp [samplerLoadN_eq, nsmulL_eq]
+
+/-- **Phase `k + 1`'s challenge round's load is the numbers'** (`phaseLoad`). -/
+theorem phaseLoadN_eq (L : Load) (k : Fin ir.phases) :
+    phaseLoadN ir (ofLoad L) k = ofLoad (ir.phaseLoad L k) := by
+  have hl := congrArg List.length (chalList_idx ir k)
+  rw [List.length_map] at hl
+  rw [phaseLoadN, phaseLoad, ← hl, nsmulL_eq]
+  generalize L.nsmul (ir.chalList k).length = B
+  induction ir.phaseGrindList k generalizing B with
+  | nil => rfl
+  | cons g l ih => exact ih (Load.add ⟨1, IOP.grindTestBytes g.bits⟩ B)
 
 /-- **The readers' test** is the reader loads'. -/
 theorem readersB_iff (rdl : ℕ → Load) (cf : ℕ → ℕ) :
@@ -561,7 +581,7 @@ the certificate's, whose reader load is the field reader's and whose domain numb
 theorem loadFig_eq (hbat : ir.batchesB = true) (x : DomainFig) (hx : x.N = N)
     (hf : R.cert.fig = x.fig) (hl : ofLoad R.cod.rd.load = x.load) (L : ℕ) :
     ofLoad (R.loadFig L) = x.loadFig L := by
-  rw [DomainFig.loadFig, ← hf, ← hl, byteLenN_eq, hx, ← readsNonzeroB_eq R hbat]
+  rw [DomainFig.loadFig, ← hf, ← hl, columnLoadN_eq, hx, ← readsNonzeroB_eq R hbat]
   unfold FieldReady.loadFig FieldReady.nonzeroFacet
   cases R.readsNonzeroB <;> rfl
 

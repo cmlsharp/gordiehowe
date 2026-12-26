@@ -262,49 +262,17 @@ class ProgramBuilder : Lowering {
         chals_.push_back(id);
       }
     // Every expression's DAG edges, so that a node read twice is shared.
-    // The expressions of a gadget's second copy (round_target.h: the ones
-    // that read a redraw's challenge) are counted after all the others and
-    // apart from them, so that a second copy changes no other expression's
-    // form: a node the rest of the program reads once stays inline whatever
-    // the copies read, and a node only the copies read is shared when they
-    // read it twice.
-    std::set<size_t> redraws;
-    for (const auto &st : cs_.records().strengthened)
-      for (const std::string &r : st.redraws)
-        for (size_t c : chals_)
-          if (N[c].name == r) redraws.insert(c);
-    std::map<size_t, bool> redraw_memo;
-    std::function<bool(size_t)> reads_redraw = [&](size_t id) -> bool {
-      if (redraws.count(id)) return true;
-      auto it = redraw_memo.find(id);
-      if (it != redraw_memo.end()) return it->second;
-      redraw_memo[id] = false;
-      bool r = false;
-      if (N[id].kind != Kind::kPublicMessage)
-        for (size_t d : N[id].deps) r = r || reads_redraw(d);
-      return redraw_memo[id] = r;
-    };
-    for (const bool second : {false, true}) {
-      if (second && redraws.empty()) break;
-      with_domain_all([&](const auto &d) {
-        const auto degs = d.predicate_degrees();
-        const auto &preds = d.predicates();
-        for (size_t i = 0; i < preds.size(); ++i) {
-          bool copy = false;
-          if (degs.size() != preds.size())
-            export_fail("domain " + d.name + ": " +
-                        std::to_string(degs.size()) + " degree records for " +
-                        std::to_string(preds.size()) + " predicates");
-          for (const auto &[c, deg] : degs[i].second)
-            copy = copy || redraws.count(c) != 0;
-          if (copy == second) count_refs(*preds[i].e, second);
-        }
-        for (const auto &[id, e] : public_exprs(d))
-          if (reads_redraw(id) == second) count_refs(*e, second);
-        for (const auto &[id, e] : expr_values(d))
-          if (reads_redraw(id) == second) count_refs(*e, second);
-      });
-    }
+    with_domain_all([&](const auto &d) {
+      const auto degs = d.predicate_degrees();
+      const auto &preds = d.predicates();
+      if (degs.size() != preds.size())
+        export_fail("domain " + d.name + ": " + std::to_string(degs.size()) +
+                    " degree records for " + std::to_string(preds.size()) +
+                    " predicates");
+      for (size_t i = 0; i < preds.size(); ++i) count_refs(*preds[i].e);
+      for (const auto &[id, e] : public_exprs(d)) count_refs(*e);
+      for (const auto &[id, e] : expr_values(d)) count_refs(*e);
+    });
     // The values, in node order.
     for (size_t d = 0; d < cs_.num_domains(); ++d)
       with_domain(d, [&](const auto &dm) { domain_values(dm); });
@@ -1890,25 +1858,16 @@ class ProgramBuilder : Lowering {
   Ex convert(const Domain<F> &d, const ExprPtr<F> &x) {
     return node(d, *x);
   }
-  // SECOND: X is read by a second copy's expression (run): a node the rest
-  // of the program reads keeps its count.
+  // The reads of X and, at its first read, of its kids (run).
   template <class F>
-  void count_refs(const ExprNode<F> &x, bool second) {
-    if (second) {
-      if (auto it = refs_.find(&x); it != refs_.end() && it->second > 0) return;
-      if (copy_refs_[&x]++ > 0) return;
-    } else if (refs_[&x]++ > 0) {
-      return;
-    }
-    for (const auto &k : x.kids) count_refs(*k, second);
+  void count_refs(const ExprNode<F> &x) {
+    if (refs_[&x]++ > 0) return;
+    for (const auto &k : x.kids) count_refs(*k);
   }
-  // Whether node X is read twice: by the program without the second
-  // copies, or, read by them alone, by them.
+  // Whether node X is read twice.
   bool read_twice(const void *x) const {
     const auto it = refs_.find(x);
-    if (it != refs_.end() && it->second > 0) return it->second > 1;
-    const auto c = copy_refs_.find(x);
-    return c != copy_refs_.end() && c->second > 1;
+    return it != refs_.end() && it->second > 1;
   }
   template <class F>
   Ex node(const Domain<F> &d, const ExprNode<F> &x) {
@@ -4721,21 +4680,6 @@ class ProgramBuilder : Lowering {
     link_circuits(vid);
     for (const auto &[name, di] : real_circuits_)
       P_.realization_circuits.push_back({real_circuit(name), Id(di)});
-    // The second draws: each challenge of a gadget drawn again with its
-    // second copy's, by index.
-    for (const auto &st : cs_.records().strengthened)
-      for (size_t i = 0; i < st.redraws.size() && i < st.challenges.size(); ++i) {
-        Id a = kNone, b = kNone;
-        for (size_t j = 0; j < chals_.size(); ++j) {
-          if (N[chals_[j]].name == st.challenges[i]) a = Id(j);
-          if (N[chals_[j]].name == st.redraws[i]) b = Id(j);
-        }
-        if (a == kNone || b == kNone)
-          gap("the second draw of '" + st.challenges[i] + "' ('" +
-              st.redraws[i] + "') names no challenge of the program");
-        else
-          P_.redraws.push_back({a, b});
-      }
     P_.sealed = cs_.sealed();
     certificates();
     for (size_t d = 0; d < cs_.num_domains(); ++d) {
@@ -5564,13 +5508,6 @@ class ProgramBuilder : Lowering {
           alpha_done[a] = true;
         }
       }
-    // A second draw's challenge value is its first copy's owner's.
-    for (auto &[id, v] : vals_) {
-      if (N[id].kind != Kind::kChallenge) continue;
-      const size_t c0 = first_copy(id);
-      if (c0 == id) continue;
-      if (auto f = fixed.find(c0); f != fixed.end()) v.owner = f->second;
-    }
     // assert_in's multiplicities: its first request's. The powers of gamma
     // are a source value (the packed requests read them).
     std::set<size_t> source_values;
@@ -5601,10 +5538,6 @@ class ProgramBuilder : Lowering {
   // or the MAC's cross-field equal (its key); or unmodeled (alpha:<D> when
   // an assert_in lookup reads it, and assert_in's gamma).
   void challenge_role(size_t c, ir::Challenge &ch) {
-    // A second draw's challenge (round_target.h) has its first copy's role
-    // and owner: the copies are told apart by the plan's record of the
-    // redraws, not by their owner.
-    c = first_copy(c);
     const Node &n = cs_.nodes()[c];
     using R = ir::Challenge::Role;
     if (!n.realization) {
@@ -5642,66 +5575,17 @@ class ProgramBuilder : Lowering {
     gap("the realization challenge '" + n.name + "' has no owner");
   }
 
-  // The challenge node whose second draw challenge node C is (the round
-  // target's record: PlanRecords::strengthened), or C.
-  size_t first_copy(size_t c) const {
-    const auto &N = cs_.nodes();
-    for (const auto &st : cs_.records().strengthened)
-      for (size_t i = 0; i < st.redraws.size() && i < st.challenges.size(); ++i)
-        if (st.redraws[i] == N[c].name)
-          for (size_t x : chals_)
-            if (N[x].name == st.challenges[i]) return x;
-    return c;
-  }
-  // The record of NAME as the second copy's part of a lookup's second draw
-  // (PlanRecords::lookup_copies), or null: NAME is a first copy's part or
-  // no lookup's.
-  const PlanRecords::LookupCopy *lookup_copy(const std::string &name) const {
-    for (const auto &lc : cs_.records().lookup_copies)
-      if (lc.second == name) return &lc;
-    return nullptr;
-  }
-  // The index of the challenge that is the second draw the part NAME of a
-  // lookup's second copy is declared under, which is the redraw of the
-  // table's challenge ALPHA (an index).
-  Id redraw_of(size_t alpha, const std::string &name) {
-    const auto &N = cs_.nodes();
-    const PlanRecords::LookupCopy *lc = lookup_copy(name);
-    if (lc != nullptr)
-      for (const auto &st : cs_.records().strengthened)
-        for (size_t i = 0;
-             i < st.redraws.size() && i < st.challenges.size(); ++i)
-          if (st.challenges[i] == N[chals_.at(alpha)].name &&
-              st.redraws[i] == lc->redraw)
-            for (size_t j = 0; j < chals_.size(); ++j)
-              if (N[chals_[j]].name == st.redraws[i]) return Id(j);
-    gap("the lookup's part '" + name + "' is of no second draw of its "
-        "table's challenge");
-    return kNone;
-  }
-  // The first copy's part of the same table and group as NAME, a part of a
-  // lookup's second draw (its weights range.weights:<table>#2, a group's
-  // circuit range.lookup:<group>#2), by the amplifier's record; NAME itself
-  // otherwise.
-  std::string first_copy_name(const std::string &name) const {
-    const PlanRecords::LookupCopy *lc = lookup_copy(name);
-    return lc != nullptr ? lc->first : name;
-  }
-
   // The structured realization circuit NAME (the Lean's RealCircuit): a
-  // table group's LogUp sum (a second draw's sum of the group is the same
-  // table's and group's: first_copy_name), or a MAC's H part stated by the
+  // table group's LogUp sum, or a MAC's H part stated by the
   // compiler's own circuit, or unmodeled (an assert_in lookup), numbered in
   // order of appearance.
   ir::RealRef real_circuit(const std::string &name) {
     ir::RealRef r;
     r.name = name;
-    if (auto it = logup_of_.find(first_copy_name(name)); it != logup_of_.end()) {
+    if (auto it = logup_of_.find(name); it != logup_of_.end()) {
       r.kind = ir::RealRef::kLogup;
       r.a = Id(it->second.first);
       r.b = Id(it->second.second);
-      if (first_copy_name(name) != name)
-        r.redraw = redraw_of(tables_.at(it->second.first).alpha, name);
       return r;
     }
     for (const auto &m : cs_.records().macs)
@@ -5725,7 +5609,7 @@ class ProgramBuilder : Lowering {
   ir::RealRef real_pub(const std::string &name) {
     ir::RealRef r;
     r.name = name;
-    auto it = weights_of_.find(first_copy_name(name));
+    auto it = weights_of_.find(name);
     if (it == weights_of_.end()) {
       r.kind = ir::RealRef::kUnmodeled;
       r.a = Id(unmodeled_index(name));
@@ -5733,8 +5617,6 @@ class ProgramBuilder : Lowering {
     }
     r.kind = ir::RealRef::kWeights;
     r.a = Id(it->second);
-    if (first_copy_name(name) != name)
-      r.redraw = redraw_of(tables_.at(it->second).alpha, name);
     return r;
   }
 
@@ -5811,9 +5693,6 @@ class ProgramBuilder : Lowering {
   std::map<std::vector<size_t>, Id> idx_;
   std::map<size_t, Ex> derived_, pub_ex_;
   std::map<const void *, size_t> refs_;
-  // The reads by the second copies' expressions of the nodes they alone
-  // read (count_refs).
-  std::map<const void *, size_t> copy_refs_;
   std::map<const void *, Ex> memo_;
   // The spectrally realized convolutions by source conv node (SpecConv);
   // the realized reading's conversions (realized_).

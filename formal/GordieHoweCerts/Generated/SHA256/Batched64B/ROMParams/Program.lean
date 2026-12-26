@@ -5,7 +5,7 @@ module
 
 public import GordieHowe.Language.RealizedProgram.Encoding
 
-gh_format 7
+gh_format 8
 
 @[expose] public section
 
@@ -7795,7 +7795,6 @@ def exprsChunk0 : List Expr :=
     realizationCircuits := [],
     convs := [],
     rangeMessages := [],
-    redraws := [],
     sealing := .unsealed }
 
 end GordieHowe.Generated.SHA256.Batched64B.ROMParams.Program

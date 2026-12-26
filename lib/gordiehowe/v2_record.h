@@ -39,6 +39,13 @@ struct V2DomainRecord {
   // interleaving and the record the count. Every other point has COUNT one.
   // ELEMENT_BYTES is the field's serialized element size, the bytes one
   // draw of an element without rejection reads.
+  // A ground point (GRIND = w, 1 to kMaxGrindBits; 0: none; random/
+  // transcript.h's grind): the prover's nonce of NONCE_BYTES bytes
+  // (grind_nonce_bytes(w, digest)) is written to the transcript right
+  // before the point; the point's first ceil(w / 8) stream bytes are its
+  // grind test, which passes iff their first w bits (most significant bit
+  // of the first byte first) are zero, and the point's draws read the
+  // stream after them. STREAM_BYTES counts the test's bytes.
   struct Point {
     enum Kind { kField, kOutside, kColumns } kind = kField;
     std::string name;
@@ -47,6 +54,8 @@ struct V2DomainRecord {
     std::vector<uint64_t> excluded;
     size_t choose = 0, of = 0;
     size_t element_bytes = 0, stream_bytes = 0;
+    unsigned grind = 0;
+    size_t nonce_bytes = 0;
     bool operator==(const Point &) const = default;
   };
   // COUNT prover messages of ELEMENTS field elements each; a COUNT above
@@ -60,7 +69,8 @@ struct V2DomainRecord {
   // COUNT rounds of one error each, exact:
   //   kField  NUM / |K| + NONZERO / (|K| - 1);
   //   kPower  NUM / |K|^POWER;
-  //   kRatio  NUM / DEN.
+  //   kRatio  NUM / DEN;
+  // each times 2^-GRIND (a ground point's round: GRIND its bits; 0: none).
   // NUM and DEN are decimal naturals of any size.
   struct Round {
     enum Kind { kField, kPower, kRatio } kind = kField;
@@ -69,14 +79,15 @@ struct V2DomainRecord {
     std::string num = "0", den = "0";
     uint64_t nonzero = 0;
     size_t power = 1;
+    unsigned grind = 0;
     bool operator==(const Round &) const = default;
   };
 
   // The domain's per-round target and strengthening policy: the target
   // 2^-(HALF / 2), its numerator floor(|K| / 2^(HALF / 2)) (the largest B
   // with B / |K| at most the target), and the policy
-  // (DomainProfile::allow_second_lookup, ::min_skip_width). HALF is 0 for a
-  // domain without a target.
+  // (DomainProfile::min_skip_width). HALF is 0 for a domain without a
+  // target.
   // On the ladder's last rung the target is TARGET_SET_NUM / TARGET_DEN
   // exactly (TARGET_DEN in decimal: one less than the order of the smallest
   // field among the system's domains), HALF is the largest half-bit rung
@@ -87,10 +98,10 @@ struct V2DomainRecord {
   size_t target_half = 0;
   uint64_t target_num = 0, target_nonzero = 0, target_set_num = 0;
   std::string target_den;
-  bool allow_second_lookup = true;
   unsigned min_skip_width = 1;
   // The domain's own rounds besides the opening test's (DomainPlan::
-  // own_rounds), as rounds of kind kField.
+  // own_rounds), as rounds of kind kField; a ground phase's with its
+  // grind (CompilePlan::phase_grind).
   std::vector<Round> own_rounds;
 
   // The evaluation test (LigeroMode::poly_evaluation; ligero/

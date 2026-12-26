@@ -51,8 +51,7 @@ of domain `A`, the operands of every cross-field `equal`, the statement of a key
 what the honest prover reads of it, the predicates that are no source predicates (the realization's
 and the MAC's role predicates), and the kinds, sizes and classes of the values the honest values are
 read through. The program-wide facts every honest strategy reads are the honest roles
-(`RealizedProgram.HonestRoles`). SampleInBall's second draw, if any, is a set of copies
-(`copies`). -/
+(`RealizedProgram.HonestRoles`). -/
 class MldsaNativeHonest (F0 FH : outParam FieldInterp) where
   /-- The realized program's prime-subfield nodes. -/
   PN : ℕ → List String
@@ -86,17 +85,11 @@ class MldsaNativeHonest (F0 FH : outParam FieldInterp) where
   /-- The realization's predicates and the MAC's role predicates are no source predicates. -/
   realPreds : ∀ q ∈ N.realizationPreds.map RealizedProgram.Id.val,
     program.inSource (program.predicate q) = false
-  /-- Every predicate is domain `H`'s (`N.hPreds`), `mac.equal`, a realization predicate, one of
-  domain `A`'s source predicates or one of the second SampleInBall draw's (an emitted name fact).
-  -/
+  /-- Every predicate is domain `H`'s (`N.hPreds`), `mac.equal`, a realization predicate or one of
+  domain `A`'s source predicates (an emitted name fact). -/
   preds_cover : ∀ q < N.predicateCount, ((N.hPreds.lo : ℕ) ≤ q ∧ q ≤ N.hPreds.hi) ∨ q = N.macEqual ∨
     q ∈ N.realizationPreds.map RealizedProgram.Id.val ∨ q ∈ N.aSourcePreds.map
-        RealizedProgram.Id.val ∨
-    q ∈ N.secondDrawPreds.map RealizedProgram.Id.val
-  /-- The predicates of SampleInBall's second draw (`N.secondDrawPreds`; none at the V1 profiles,
-  `h2c.sample.mem#2` and `h2c.sample.select#2.route` at V2) are routes and memory checks at their
-  copies' values (`MldsaHCopies`), so they hold at the honest values (`copies_holds`). -/
-  copies : MldsaHCopies program
+        RealizedProgram.Id.val
   /-- `key.a_hat` and `key.t1` are opaque statement values. -/
   keyKinds : (program.value N.keyAHat).kind = .pub (.opaque "key.a_hat" []) ∧
     (program.value N.keyT1).kind = .pub (.opaque "key.t1" [])

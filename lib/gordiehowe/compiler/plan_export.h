@@ -85,7 +85,7 @@ inline constexpr char kLeanLicenseHeader[] =
 // literal: a module written for another format fails there, with that
 // message. A change of any printed description record changes the number,
 // here and in the Lean.
-inline constexpr unsigned kLeanDescriptionFormat = 7;
+inline constexpr unsigned kLeanDescriptionFormat = 8;
 inline std::string lean_format_line() {
   return "gh_format " + std::to_string(kLeanDescriptionFormat) + "\n\n";
 }
@@ -864,6 +864,20 @@ class Exporter : Lowering {
       plan.f("sealing", seal);
     }
     if (cs_.canonical_columns()) plan.f("canonicalColumns", "true");
+    // The ground phases (CompilePlan::phase_grind, compiler/round_target.h;
+    // absent: none): each phase's grind bits w and its nonce's bytes. The
+    // nonces follow the seed in phase order; a ground phase's nonce is
+    // written to the transcript right before the phase's challenge point.
+    if (!cs_.phase_grinds().empty()) {
+      Term g = Term::list();
+      for (const auto &[k, w] : cs_.phase_grinds())
+        g.push(Term::obj()
+                   .f("phase", std::to_string(k))
+                   .f("bits", std::to_string(w))
+                   .f("nonceBytes", std::to_string(grind_nonce_bytes(
+                                        w, S::Hash::kDigestSize))));
+      plan.f("phaseGrinds", g);
+    }
     plan.f("challenges", challenges())
         .f("messages", list_of(cs_.messages(), [&](size_t x) {
              Term m = Term::obj();
@@ -1153,9 +1167,6 @@ class Exporter : Lowering {
         if (v2.link_single.on)
           out.f("linkCircuit", v2_single_hand_term<Term>(v2.link_single));
       }
-      // The gadgets of the domain drawn more than once (absent: none).
-      if (Term st = strengthened(cs_.domain(di).name); !st.items.empty())
-        out.f("strengthened", st);
       if (!p.bit_checks.empty())
         out.f("bitChecks",
               list_of(p.bit_checks, [&](const DomainPlan::BitCheck &c) {
@@ -1449,56 +1460,6 @@ class Exporter : Lowering {
       if (cs_.domain(d).field_id == n.field && cs_.domain(d).fobj == n.fobj)
         return cs_.domain(d).name;
     return "";
-  }
-
-  // The round target's second draws among the gadgets of domain DOMAIN
-  // (PlanRecords::strengthened, compiler/round_target.h), one record per
-  // gadget: its name, the challenges of its first copy and the pairs of a
-  // challenge of its first copy with the challenge of its second (each
-  // another challenge node of the program, drawn at the same challenge
-  // point of the phase).
-  Term strengthened(const std::string &domain) const {
-    const auto &N = cs_.nodes();
-    Term l = Term::list();
-    for (const auto &st : cs_.records().strengthened) {
-      if (st.challenges.empty() || st.challenges.size() != st.redraws.size())
-        export_fail("the gadget '" + st.gadget +
-                    "' is drawn again with no challenge of its own");
-      std::string dom;
-      for (size_t i = 0; i < st.challenges.size(); ++i) {
-        size_t id = N.size();
-        for (size_t x = 0; x < N.size(); ++x)
-          if (N[x].kind == Kind::kChallenge && N[x].name == st.challenges[i])
-            id = x;
-        if (id == N.size())
-          export_fail("the gadget '" + st.gadget + "' is drawn again at '" +
-                      st.challenges[i] + "', which is no challenge");
-        std::string at;
-        for (size_t d = 0; d < cs_.num_domains(); ++d)
-          if (cs_.domain(d).field_id == N[id].field &&
-              cs_.domain(d).fobj == N[id].fobj) {
-            at = cs_.domain(d).name;
-            break;
-          }
-        if (i == 0)
-          dom = at;
-        else if (at != dom)
-          export_fail("the gadget '" + st.gadget +
-                      "' is drawn again at challenges of two domains");
-      }
-      if (dom != domain) continue;
-      Term chals = Term::list(), pairs = Term::list();
-      for (size_t i = 0; i < st.challenges.size(); ++i) {
-        chals.push(Term::a(str(st.challenges[i])));
-        pairs.push(Term::a("(" + str(st.challenges[i]) + ", " +
-                           str(st.redraws[i]) + ")"));
-      }
-      l.push(Term::obj()
-                 .f("gadget", str(st.gadget))
-                 .f("challenges", chals)
-                 .f("redraws", pairs));
-    }
-    return l;
   }
 
   Term macs() const {

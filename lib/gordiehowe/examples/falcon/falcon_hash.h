@@ -368,12 +368,6 @@ inline void falcon_hash_shape_inputs(const Scope &cs) {
   request_value("h2p.select.done.constant.right");
   request_value("h2p.select.route.constant.left.second.first.second.second.first.first.second.first");
   request_value("h2p.select.route.constant.left.second.first.second.first");
-  // The second draw of the selection's challenge (a program drawing it
-  // twice; absent elsewhere): its value, whose shape facts the naming
-  // schema's redraw reads, and the route's copy.
-  request_value("h2p.select#2.delta");
-  inputs.predicates.push_back("h2p.select#2.route");
-  inputs.optional = {"h2p.select#2.delta", "h2p.select#2.route"};
   cs.shape_inputs(inputs);
 }
 

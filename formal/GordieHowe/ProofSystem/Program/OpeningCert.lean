@@ -40,11 +40,21 @@ def kind : OpeningCert → OpeningKind
   | .ligero _ => .ligero
   | .eval _ => .eval
 
+/-- **The column point's numbers of the certificate**: the evaluation numbers when their column
+point is ground (`0 < w`), none at Ligero (`lib/gordiehowe/domain.h:758-763`). -/
+def columnGrind : OpeningCert → Option EvalNums
+  | .ligero _ => none
+  | .eval n => if 0 < n.w then some n else none
+
 /-- **The certificate's numbers for the figures** (`FigCheck.OpeningFig`): a Ligero certificate's
 numbers (`LigeroCert.nums`), or the evaluation numbers. -/
 def fig : OpeningCert → FigCheck.OpeningFig
   | .ligero c => .ligero c.nums
   | .eval n => .eval n
+
+/-- **The certificate's column point is its figures'** (`OpeningFig.columnGrind`). -/
+theorem columnGrind_eq_fig (c : OpeningCert) : c.columnGrind = c.fig.columnGrind := by
+  cases c <;> rfl
 
 /-- **The certificate is of the kind `k` and fits the field** whose point domain has `q` points:
 a Ligero certificate's layout facts (`LigeroCert.validB`), or the evaluation numbers' fit

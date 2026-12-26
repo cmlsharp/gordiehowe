@@ -15,7 +15,7 @@ The node digests of a Merkle tree (`MerkleTree.nodeDigest`) and its leaf digests
 classical oracle programs over the domain-separated oracle, with their results and query counts:
 `heapProg n ld` computes the heap of node digests from the leaf digests `ld` (one `node` query per
 inner node), `leafProg a` the digest of one leaf (one `leaf` query), `treeHeapProg` both. The
-compiled honest provers (`GordieHowe.SPBCS.niProver`) and the simulators run them, whatever the
+compiled honest provers (`GordieHowe.SPBCS.Grinding.niProver`) and the simulators run them, whatever the
 opening format (`GordieHowe/SPBCS/Merkle/Opening.lean`).
 -/
 

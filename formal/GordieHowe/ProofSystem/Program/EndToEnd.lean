@@ -15,7 +15,8 @@ public import GordieHowe.ProofSystem.Program.Transcript.MergeGuarantees
 
 The paper's `thm:e2e` for every proof system of a valid realized program (`GordieHowe.RealizedProgram.ProofSystem`) whose
 domains are forked circuit proofs (`GordieHowe.RealizedProgram.ProofSystem.FieldBranches`): spBCS at
-a transcript `TD` of the proof system's multi-circuit IOP with forked domains, its statement read
+a transcript `TD` of the proof system's multi-circuit IOP with forked domains at grinding points
+`pts` (`GordieHowe.RealizedProgram.ProofSystem.IOP.withPoints`), its statement read
 through `f` (`GordieHowe.RealizedProgram.ProofSystem.IOP.comap`, or `GordieHowe.RealizedProgram.ProofSystem.IOP.comapWith` with a statement check `chk`), has the
 guarantees of `GordieHowe.SPBCS.ProofSystemTranscript.Guarantees` when the source program `P₀` is
 
@@ -32,7 +33,10 @@ guarantees of `GordieHowe.SPBCS.ProofSystemTranscript.Guarantees` when the sourc
 
 The IOP, its soundness and its honest prover are those at the soundness lowering
 (`GordieHowe.RealizedProgram.ProofSystem.soundLowering`), because the guarantees are stated at one
-IOP. The honest prover reads no lowering: at every lowering it is the protocol's
+IOP. The grinding points `pts` change only the rounds' grinding roles, not the soundness data or
+the honest prover (`GordieHowe.RealizedProgram.ProofSystem.IOP.Sound.withPoints`,
+`GordieHowe.RealizedProgram.ProofSystem.IOP.Honest.withPoints`). The honest prover reads no lowering:
+at every lowering it is the protocol's
 (`GordieHowe.RealizedProgram.ProofSystem.FieldBranches.honest_honestAt`), and so is the verifier
 (`GordieHowe.RealizedProgram.ProofSystem.FieldBranches.verifier_iopOf`).
 
@@ -69,7 +73,9 @@ variable {P : ProofParams} {ir : RealizedProgram} {I : Interp} {B : ir.ProofSyst
 
 section Comap
 
-variable (TD : SPBCS.ProofSystemTranscript ((F.iopOf (B.soundLowering hS)).comap f)) (kS : ℕ)
+variable (pts : List ((F.iopOf (B.soundLowering hS)).shape.Idx × GrindPoint))
+  (TD : SPBCS.ProofSystemTranscript (((F.iopOf (B.soundLowering hS)).withPoints pts).comap f))
+  (kS : ℕ)
   (hb : TD.MergeBounds kS)
 
 /-- **The end-to-end theorem, knowledge soundness** (the paper's `thm:e2e`(2)): if the source
@@ -81,7 +87,7 @@ error of the proof system (`thm:backend`(2)). -/
 @[headline]
 theorem e2e_knowledge (hg : ∀ x w, (f x, w) ∈ relOf rel → (x, g x w) ∈ rel') {kq : ℕ}
     (hkq : TD.QueryBudget kS hb kq) :
-    TD.KnowledgeGuarantees kS hb ((F.soundAt FS hS).comap f) rel' g hkq :=
+    TD.KnowledgeGuarantees kS hb (((F.soundAt FS hS).withPoints pts).comap f) rel' g hkq :=
   SPBCS.ProofSystemTranscript.knowledgeGuarantees _ hg hkq
 
 /-- **The end-to-end theorem** (the paper's `thm:e2e`): if the source program is round-by-round
@@ -98,10 +104,10 @@ theorem e2e (hg : ∀ x w, (f x, w) ∈ relOf rel → (x, g x w) ∈ rel') {kq :
     (hkq : TD.QueryBudget kS hb kq) {pB : ℕ} (hf : TD.ProofFormat kS hb pB) {DS : B.DomainSims} (HD : B.HonestDomains DS)
     {FSm : F.ForkSims} (FH : ∀ d, F.ForkDomainHonest d (HD d).In (HD d).dom (FSm d)) (H : ir.HonestCore I relH)
     {errc : ℝ≥0} (hc : H.Complete fun _ => errc) :
-    TD.Guarantees kS hb ((F.soundAt FS hS).comap f) rel' g hkq hf
-      ((F.honestAt (B.soundLowering hS) HD FH H).comap f) errc :=
-  SPBCS.ProofSystemTranscript.guarantees ((F.soundAt FS hS).comap f) hg hkq hf
-    ((F.honestAt (B.soundLowering hS) HD FH H).comap f)
+    TD.Guarantees kS hb (((F.soundAt FS hS).withPoints pts).comap f) rel' g hkq hf
+      (((F.honestAt (B.soundLowering hS) HD FH H).withPoints pts).comap f) errc :=
+  SPBCS.ProofSystemTranscript.guarantees (((F.soundAt FS hS).withPoints pts).comap f) hg hkq hf
+    (((F.honestAt (B.soundLowering hS) HD FH H).withPoints pts).comap f)
     ((F.errorBound_honestAt (B.soundLowering hS) HD FH H hc).comap f)
 
 /-- **The end-to-end theorem for an honest prover with coins** (the paper's `thm:e2e`, with the
@@ -119,10 +125,11 @@ theorem e2e_coins (hg : ∀ x w, (f x, w) ∈ relOf rel → (x, g x w) ∈ rel')
     {J Ω : Type} [Fintype Ω] [DecidableEq Ω] [Nonempty Ω] {relJ : Set (ir.Valuation I × J)}
     {inp : J → Ω → Inp}
     {errc : ℝ≥0} (hc : H.CoinComplete relJ inp fun _ => errc) :
-    TD.CoinGuarantees kS hb ((F.soundAt FS hS).comap f) rel' g hkq hf
-      ((F.honestAt (B.soundLowering hS) HD FH H).comap f) {p | (f p.1, p.2) ∈ relJ} inp errc :=
-  SPBCS.ProofSystemTranscript.coinGuarantees ((F.soundAt FS hS).comap f) hg hkq hf
-    ((F.honestAt (B.soundLowering hS) HD FH H).comap f)
+    TD.CoinGuarantees kS hb (((F.soundAt FS hS).withPoints pts).comap f) rel' g hkq hf
+      (((F.honestAt (B.soundLowering hS) HD FH H).withPoints pts).comap f)
+      {p | (f p.1, p.2) ∈ relJ} inp errc :=
+  SPBCS.ProofSystemTranscript.coinGuarantees (((F.soundAt FS hS).withPoints pts).comap f) hg hkq hf
+    (((F.honestAt (B.soundLowering hS) HD FH H).withPoints pts).comap f)
     ((F.coinErrorBound_honestAt (B.soundLowering hS) HD FH H hc).comap f)
 
 /-- **The end-to-end theorem from the source program's guarantees** (the paper's `thm:e2e`, with
@@ -142,11 +149,12 @@ theorem e2e_source (hg : ∀ x w, (f x, w) ∈ relOf rel → (x, g x w) ∈ rel'
     {St : Structure} {G : Gens} {D : CDerivations} (R : ir.CompletionReady I primeNodes St G D)
     {Ω : Type} [Fintype Ω] [DecidableEq Ω] [Nonempty Ω]
     {Hs : ir.SourceProver I Inp Ω} {errc : ℝ≥0} (hs : ir.SourceComplete I relH Hs errc) :
-    TD.CoinGuarantees kS hb ((F.soundAt FS hS).comap f) rel' g hkq hf
-      ((F.honestAt (B.soundLowering hS) HD FH
-        (HonestCore.ofCompletion R.model R.macsRealizable R.noLinks R.facts hs.toExecutionCore)).comap f)
+    TD.CoinGuarantees kS hb (((F.soundAt FS hS).withPoints pts).comap f) rel' g hkq hf
+      (((F.honestAt (B.soundLowering hS) HD FH
+        (HonestCore.ofCompletion R.model R.macsRealizable R.noLinks R.facts
+          hs.toExecutionCore)).withPoints pts).comap f)
       {p | (f p.1, p.2) ∈ relH} WithCoins.mk errc :=
-  F.e2e_coins FS hS f TD kS hb hg hkq hf HD FH _
+  F.e2e_coins FS hS f pts TD kS hb hg hkq hf HD FH _
     (HonestCore.ofCompletion_coinComplete R.model R.macsRealizable R.noLinks R.facts _
       hs.coinComplete)
 
@@ -154,7 +162,9 @@ end Comap
 
 section ComapWith
 
-variable (chk : Stmt → Bool) (TD : SPBCS.ProofSystemTranscript ((F.iopOf (B.soundLowering hS)).comapWith f chk))
+variable (chk : Stmt → Bool) (pts : List ((F.iopOf (B.soundLowering hS)).shape.Idx × GrindPoint))
+  (TD : SPBCS.ProofSystemTranscript
+    (((F.iopOf (B.soundLowering hS)).withPoints pts).comapWith f chk))
   (kS : ℕ) (hb : TD.MergeBounds kS)
 
 /-- **The end-to-end theorem, knowledge soundness, with a statement check** (`e2e_knowledge` with
@@ -163,7 +173,7 @@ the statement read through `f` and checked by `chk`, `IOP.comapWith`). -/
 theorem e2eWith_knowledge
     (hg : ∀ x w, chk x = true ∧ (f x, w) ∈ relOf rel → (x, g x w) ∈ rel') {kq : ℕ}
     (hkq : TD.QueryBudget kS hb kq) :
-    TD.KnowledgeGuarantees kS hb ((F.soundAt FS hS).comapWith f chk) rel' g hkq :=
+    TD.KnowledgeGuarantees kS hb (((F.soundAt FS hS).withPoints pts).comapWith f chk) rel' g hkq :=
   SPBCS.ProofSystemTranscript.knowledgeGuarantees _ hg hkq
 
 /-- **The end-to-end theorem with a statement check** (`e2e` with the statement read through `f`
@@ -173,10 +183,11 @@ theorem e2eWith (hg : ∀ x w, chk x = true ∧ (f x, w) ∈ relOf rel → (x, g
     (hkq : TD.QueryBudget kS hb kq) {pB : ℕ} (hf : TD.ProofFormat kS hb pB) {DS : B.DomainSims} (HD : B.HonestDomains DS)
     {FSm : F.ForkSims} (FH : ∀ d, F.ForkDomainHonest d (HD d).In (HD d).dom (FSm d)) (H : ir.HonestCore I relH)
     {errc : ℝ≥0} (hc : H.Complete fun _ => errc) :
-    TD.Guarantees kS hb ((F.soundAt FS hS).comapWith f chk) rel' g hkq hf
-      ((F.honestAt (B.soundLowering hS) HD FH H).comapWith f chk) errc :=
-  SPBCS.ProofSystemTranscript.guarantees ((F.soundAt FS hS).comapWith f chk) hg hkq hf
-    ((F.honestAt (B.soundLowering hS) HD FH H).comapWith f chk)
+    TD.Guarantees kS hb (((F.soundAt FS hS).withPoints pts).comapWith f chk) rel' g hkq hf
+      (((F.honestAt (B.soundLowering hS) HD FH H).withPoints pts).comapWith f chk) errc :=
+  SPBCS.ProofSystemTranscript.guarantees (((F.soundAt FS hS).withPoints pts).comapWith f chk) hg
+    hkq hf
+    (((F.honestAt (B.soundLowering hS) HD FH H).withPoints pts).comapWith f chk)
     ((F.errorBound_honestAt (B.soundLowering hS) HD FH H hc).comapWith f chk)
 
 /-- **The end-to-end theorem for an honest prover with coins, with a statement check** (`e2e_coins`
@@ -188,11 +199,12 @@ theorem e2eWith_coins (hg : ∀ x w, chk x = true ∧ (f x, w) ∈ relOf rel →
     {J Ω : Type} [Fintype Ω] [DecidableEq Ω] [Nonempty Ω] {relJ : Set (ir.Valuation I × J)}
     {inp : J → Ω → Inp}
     {errc : ℝ≥0} (hc : H.CoinComplete relJ inp fun _ => errc) :
-    TD.CoinGuarantees kS hb ((F.soundAt FS hS).comapWith f chk) rel' g hkq hf
-      ((F.honestAt (B.soundLowering hS) HD FH H).comapWith f chk)
+    TD.CoinGuarantees kS hb (((F.soundAt FS hS).withPoints pts).comapWith f chk) rel' g hkq hf
+      (((F.honestAt (B.soundLowering hS) HD FH H).withPoints pts).comapWith f chk)
       (checkedRel f chk relJ) inp errc :=
-  SPBCS.ProofSystemTranscript.coinGuarantees ((F.soundAt FS hS).comapWith f chk) hg hkq hf
-    ((F.honestAt (B.soundLowering hS) HD FH H).comapWith f chk)
+  SPBCS.ProofSystemTranscript.coinGuarantees (((F.soundAt FS hS).withPoints pts).comapWith f chk)
+    hg hkq hf
+    (((F.honestAt (B.soundLowering hS) HD FH H).withPoints pts).comapWith f chk)
     ((F.coinErrorBound_honestAt (B.soundLowering hS) HD FH H hc).comapWith f chk)
 
 end ComapWith

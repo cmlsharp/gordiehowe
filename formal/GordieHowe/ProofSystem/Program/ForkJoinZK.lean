@@ -40,7 +40,7 @@ variable {Stmt W : Type} {rel : Set (Stmt × W)} (C : IOP Stmt W rel)
 /-- **The prefix's transcript** from the domains' oracle messages `O`, their commit rounds `r` and
 the application phase's transcript. -/
 def prefixTr (O : C.Com) (r : ∀ d, (C.circuit d).Rounds) (trApp : C.app.spec.Transcript (Fin.last C.app.n)) :
-    (C.P .pre).Transcript (Fin.last (C.rounds .pre)) :=
+    (C.base .pre).Transcript (Fin.last (C.rounds .pre)) :=
   Transcript.join (P₁ := commitSpec C.Com) (P₂ := C.commitRounds ++ C.app.spec) (fun _ => O)
     (Transcript.join (joinN C.m r) trApp)
 
@@ -48,12 +48,12 @@ def prefixTr (O : C.Com) (r : ∀ d, (C.circuit d).Rounds) (trApp : C.app.spec.T
 join part's transcript. -/
 def assemble (O : C.Com) (r : ∀ d, (C.circuit d).Rounds)
     (trApp : C.app.spec.Transcript (Fin.last C.app.n)) (trs : ∀ d, (C.circuit d).BranchTrs)
-    (trj : ∀ d, (C.circuit d).join.Transcript (Fin.last (C.circuit d).jn)) : FullTr C.P C.term :=
-  FullTr.join (k := .seq) (FullTr.ofLeaf (P := C.P) (j := .pre) (C.prefixTr O r trApp))
+    (trj : ∀ d, (C.circuit d).join.Transcript (Fin.last (C.circuit d).jn)) : FullTr C.base C.term :=
+  FullTr.join (k := .seq) (FullTr.ofLeaf (P := C.base) (j := .pre) (C.prefixTr O r trApp))
     (FullTr.joinN .par C.m fun d => FullTr.join (k := .seq)
       (FullTr.joinN .par (C.circuit d).nb fun b =>
-        FullTr.ofLeaf (P := C.P) (j := .br d b) (trs d b))
-      (FullTr.ofLeaf (P := C.P) (j := .jn d) (trj d)))
+        FullTr.ofLeaf (P := C.base) (j := .br d b) (trs d b))
+      (FullTr.ofLeaf (P := C.base) (j := .jn d) (trj d)))
 
 /-- **The prefix's messages after the first** do not read the commitment. -/
 theorem prefixTr_apply_ne (O O' : C.Com) (r : ∀ d, (C.circuit d).Rounds)
@@ -89,7 +89,7 @@ theorem joinCh_assemble (O : C.Com) (r : ∀ d, (C.circuit d).Rounds)
   change ((Chs.partN .par C.m ((C.assemble O r trApp trs trj).right.challenges) d).right.at
     (.here (IOP.Shape.Idx.jn (S := C.shape) d))) i = _
   rw [← h]
-  change (((FullTr.joinN (P := C.P) .par C.m (c := C.domainTerm) _).partN .par C.m d).challenges.right.at
+  change (((FullTr.joinN (P := C.base) .par C.m (c := C.domainTerm) _).partN .par C.m d).challenges.right.at
     (.here (IOP.Shape.Idx.jn (S := C.shape) d))) i = _
   rw [FullTr.partN_joinN]
   rfl
@@ -102,8 +102,8 @@ theorem view_assemble_congr (O O' : C.Com) (r : ∀ d, (C.circuit d).Rounds)
     (trj : ∀ d, (C.circuit d).join.Transcript (Fin.last (C.circuit d).jn))
     (h : ∀ d, ∀ j ∈ (C.oracle d).queries (fun i => trj d i.1),
       (C.oracle d).leaf (O d) j = (C.oracle d).leaf (O' d) j) :
-    C.toCausalIOP.views.view (C.assemble O r trApp trs trj) =
-      C.toCausalIOP.views.view (C.assemble O' r trApp trs trj) := by
+    C.baseCausalIOP.views.view (C.assemble O r trApp trs trj) =
+      C.baseCausalIOP.views.view (C.assemble O' r trApp trs trj) := by
   have hq : ∀ q : C.term.Leaf, q ≠ C.preLeafT →
       C.assemble O r trApp trs trj q = C.assemble O' r trApp trs trj q := fun q hq => by
     rcases q with p | p
@@ -141,7 +141,7 @@ theorem view_assemble_congr (O O' : C.Com) (r : ∀ d, (C.circuit d).Rounds)
 /-! ### The honest run assembled -/
 
 variable {C} {S : C.SimData} {I : Type} {relI : Set (Stmt × I)} (Hc : C.Honest S I relI)
-  (y : I) (c : Hc.Coins) (x : Stmt) (ch : Chs C.P C.term)
+  (y : I) (c : Hc.Coins) (x : Stmt) (ch : Chs C.base C.term)
 
 /-- Domain `d`'s honest commit rounds at the composite challenges. -/
 abbrev Honest.roundsAt (d : Fin C.m) : (C.circuit d).Rounds :=
@@ -182,7 +182,7 @@ theorem run_eq_assemble :
     refine FullTr.ext_node (FullTr.ext_partN .par _ fun b => ?_) (FullTr.ext_leaf ?_)
     · change _ = (FullTr.joinN .par (C.circuit d).nb
         (c := fun b => leaf (IOP.Shape.Idx.br (S := C.shape) d b))
-        fun b => FullTr.ofLeaf (P := C.P) (j := .br d b) (Hc.trsAt y c x ch d b)).partN .par _ b
+        fun b => FullTr.ofLeaf (P := C.base) (j := .br d b) (Hc.trsAt y c x ch d b)).partN .par _ b
       rw [FullTr.partN_joinN]
       refine FullTr.ext_leaf ?_
       change ((((honest Hc y c).run x ch).right.partN .par C.m d).left.partN .par _ b) _ = _
@@ -204,7 +204,7 @@ variable (C) in
 /-- **The composite transcript of the domains' views** and the application phase's transcript
 (`assemble` at `fakeCom`). -/
 def assembleView (trApp : C.app.spec.Transcript (Fin.last C.app.n)) (v : ∀ d, (C.oracle d).View) :
-    FullTr C.P C.term :=
+    FullTr C.base C.term :=
   C.assemble (C.fakeCom v) (fun d => (v d).rounds) trApp (fun d => (v d).trs) (fun d => (v d).join)
 
 /-- Domain `d`'s honest view at the composite challenges. -/
@@ -215,8 +215,8 @@ abbrev Honest.viewAt (d : Fin C.m) : (C.oracle d).View :=
 /-- **The view of the honest run** is the view of the transcript assembled from the application
 phase's honest transcript and the domains' honest views. -/
 theorem view_run :
-    C.toCausalIOP.views.view ((honest Hc y c).run x ch) =
-      C.toCausalIOP.views.view (C.assembleView (Hc.appTr y c x ch) (Hc.viewAt y c x ch)) := by
+    C.baseCausalIOP.views.view ((honest Hc y c).run x ch) =
+      C.baseCausalIOP.views.view (C.assembleView (Hc.appTr y c x ch) (Hc.viewAt y c x ch)) := by
   rw [run_eq_assemble]
   refine C.view_assemble_congr _ _ _ _ _ _ fun d j hj => ?_
   have hch : (fun i : (C.circuit d).join.ChallengeIdx => Hc.joinAt y c x ch d i.1) = C.joinCh d ch :=
@@ -231,9 +231,9 @@ variable (S) in
 /-- **The simulated view** at the challenges `ch` and the coins `s`: the application phase's
 simulator, every domain's simulator on the public input the simulated application transcript
 fixes, and the view of the assembled transcript. -/
-def simAt (x : Stmt) (ch : Chs C.P C.term) (s : S.app.SimCoins × ∀ d, (S.sim d).Coins) :
-    CausalView C.toCausalIOP.views :=
-  C.toCausalIOP.views.view (C.assembleView (S.app.sim x (C.appCh ch) s.1) fun d =>
+def simAt (x : Stmt) (ch : Chs C.base C.term) (s : S.app.SimCoins × ∀ d, (S.sim d).Coins) :
+    CausalView C.baseCausalIOP.views :=
+  C.baseCausalIOP.views.view (C.assembleView (S.app.sim x (C.appCh ch) s.1) fun d =>
     (S.sim d).sim (C.app.pub d x (S.app.sim x (C.appCh ch) s.1)) (chN C.m (C.commitCh ch) d)
       (fun b => C.branchCh d b ch) (C.joinCh d ch) (s.2 d))
 
@@ -245,16 +245,16 @@ Running time: one uniform draw of the challenges, one run of the application pha
 and of every domain's simulator (their own Running time paragraphs), the verifier's computation of
 the public inputs (`PhaseStep.pub`), and the assembly of the view, which copies transcript entries;
 polynomial. This running time is argued here, not proved in Lean. -/
-def simulator : CausalJointSimulator C.toCausalIOP.views Stmt :=
+def simulator : CausalJointSimulator C.baseCausalIOP.views Stmt :=
   CausalJointSimulator.ofChallenges (S.app.SimCoins × ∀ d, (S.sim d).Coins) (simAt S)
 
 /-- **Outside the completeness events the honest view has the simulator's law**: on the relation,
 at challenges `ch` avoiding the application phase's completeness events, the view of the honest run
 over uniform coins has the law of `simAt x ch` (the application phase's simulator, then every
 domain's perfect simulator on the public input it fixes, `IdentDistrib.dependent`). -/
-theorem view_identDistrib {x : Stmt} {y : I} (hy : (x, y) ∈ relI) {ch : Chs C.P C.term}
+theorem view_identDistrib {x : Stmt} {y : I} (hy : (x, y) ∈ relI) {ch : Chs C.base C.term}
     (hgood : Hc.app.Avoids x y (C.appCh ch)) :
-    (fun c => C.toCausalIOP.views.view ((honest Hc y c).run x ch)) =ᵈ simAt S x ch := by
+    (fun c => C.baseCausalIOP.views.view ((honest Hc y c).run x ch)) =ᵈ simAt S x ch := by
   have key := (IdentDistrib.dependent
     (f₁ := fun π => (Hc.app.prover x y π).transcript (C.appCh ch))
     (g₁ := S.app.sim x (C.appCh ch))
@@ -275,7 +275,7 @@ theorem view_identDistrib {x : Stmt} {y : I} (hy : (x, y) ∈ relI) {ch : Chs C.
         (fun b => C.branchCh d b ch) (C.joinCh d ch) (s₂ d))
     (Hc.app.identDistrib x y hy _) fun π =>
       IdentDistrib.pi fun d => Hc.perfect d _ _ (Hc.app.dom_honest x y hy π _ hgood d) _ _ _).comp
-    fun v => C.toCausalIOP.views.view (C.assembleView v.1 v.2)
+    fun v => C.baseCausalIOP.views.view (C.assembleView v.1 v.2)
   refine IdentDistrib.trans (IdentDistrib.of_equiv Hc.coinsEquiv fun c => ?_)
     (key.trans (IdentDistrib.of_equiv (Equiv.refl _) fun _ => rfl))
   rw [view_run]
@@ -286,7 +286,7 @@ completeness error `e`** (CY24 Definition 23.1.8 for composites, `CausalHVZK`) a
 with error the application phase's completeness error `e` (`hE`: the completeness events together
 have probability at most `e`). -/
 theorem hvzk_of_errorBound {e : Stmt → ℝ≥0} (hE : Hc.app.ErrorBound e) :
-    CausalHVZKStmt C.toCausalIOP.views relI (honest Hc) id (simulator S) e :=
+    CausalHVZKStmt C.baseCausalIOP.views relI (honest Hc) id (simulator S) e :=
   CausalHVZK.of_offExceptions (fun x y ch => ¬ Hc.app.Avoids x y (C.appCh ch))
     (fun x y hy => prob_not_avoids_of_errorBound Hc hE x y hy) fun _ _ hy _ hch =>
       view_identDistrib Hc hy (not_not.mp hch)
@@ -299,8 +299,14 @@ variable {J Ω : Type} [Fintype Ω] [Nonempty Ω] {relJ : Set (Stmt × J)}
 inputs `inp y ω`: at the coins `(ω, c)`, the honest prover (`honest`) at `inp y ω` and the honest
 prover's coins `c`. -/
 def coinHonest (inp : J → Ω → I) (y : J) (ρ : Ω × Hc.Coins) :
-    CausalProver C.P C.term Stmt :=
+    CausalProver C.base C.term Stmt :=
   honest Hc (inp y ρ.1) ρ.2
+
+/-- **The honest prover with coins and grinding**: `coinHonest`, each ground point's nonce found
+by the prover's search (`CausalProver.withGrinding`). -/
+def coinHonestSearch (inp : J → Ω → I) (y : J) (ρ : Ω × Hc.Coins) :
+    CausalProver C.P C.term Stmt :=
+  (coinHonest Hc inp y ρ).withGrinding C.grind
 
 /-- **Honest-verifier zero knowledge of a multi-circuit IOP with forked domains over the prover's
 coins** (CY24 Definition 23.1.8 for composites, `CausalHVZK`): for honest inputs `J` read with
@@ -308,7 +314,7 @@ uniform coins `ω` as the honest inputs `inp y ω`, the honest prover with coins
 zero knowledge at `simulator` with error the application phase's completeness error over the
 coins `e` (`hE`). The exception event reads the coins `ω` (`CausalHVZK.of_offExceptions_coins`). -/
 theorem hvzk_coins {inp : J → Ω → I} {e : Stmt → ℝ≥0} (hE : Hc.app.CoinErrorBound relJ inp e) :
-    CausalHVZKStmt C.toCausalIOP.views relJ (coinHonest Hc inp) id (simulator S) e :=
+    CausalHVZKStmt C.baseCausalIOP.views relJ (coinHonest Hc inp) id (simulator S) e :=
   CausalHVZK.of_offExceptions_coins (honest := fun y ω c => honest Hc (inp y ω) c)
     (fun x y ω ch => (x, inp y ω) ∉ relI ∨ ¬ Hc.app.Avoids x (inp y ω) (C.appCh ch))
     (fun x y hy => prob_not_avoids_coins Hc hE x y hy) fun _ _ _ _ _ hn =>
@@ -320,9 +326,9 @@ completeness error over the coins `e` (`hE`), over uniform coins `ω`, honest co
 (`completeness_coins` at every value of the honest coins). -/
 theorem completeness_coinHonest {inp : J → Ω → I} {e : Stmt → ℝ≥0}
     (hE : Hc.app.CoinErrorBound relJ inp e) (x : Stmt) (y : J) (hy : (x, y) ∈ relJ) :
-    Pr[q ← (Ω × Hc.Coins) × Chs C.P C.term :
-        C.verifier x ((coinHonest Hc inp y q.1).run x q.2) ≠ true] ≤ e x := by
-  rw [← QROM.probUniform_equiv (A := (Ω × Chs C.P C.term) × Hc.Coins)
+    Pr[q ← (Ω × Hc.Coins) × Chs C.base C.term :
+        C.baseVerifier x ((coinHonest Hc inp y q.1).run x q.2) ≠ true] ≤ e x := by
+  rw [← QROM.probUniform_equiv (A := (Ω × Chs C.base C.term) × Hc.Coins)
     ⟨fun a => ((a.1.1, a.2), a.1.2), fun q => ((q.1.1, q.2), q.1.2), fun _ => rfl, fun _ => rfl⟩]
   exact QROM.probUniform_prod_le _ fun c => completeness_coins Hc hE c x y hy
 

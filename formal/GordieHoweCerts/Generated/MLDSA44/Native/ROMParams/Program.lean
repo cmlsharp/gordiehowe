@@ -5,7 +5,7 @@ module
 
 public import GordieHowe.Language.RealizedProgram.Encoding
 
-gh_format 7
+gh_format 8
 
 @[expose] public section
 
@@ -1871,7 +1871,7 @@ def «p.mac.equal» : Predicate :=
 
 /-- A GKR circuit of the program. -/
 def «c.A» : Circuit :=
-  { name := "A", domain := 0, predicates := [1, 2, 3], entries := [.pred 1, .pred 2, .pred 3, .realization (.logup 0 0 none)], inputs := [.pub 572 1 128, .pub 573 129 128, .pub 574 257 128, .pub 584 385 1, .pub 586 386 115, .pub 587 501 1, .realizationPub (.weights 0 none) 502 512, .committed 58 1014 1024, .committed 59 2038 512, .committed 60 2550 1024, .committed 62 3574 6144, .committed 63 9718 1024, .committed 567 10742 128, .committed 575 10870 1024, .committed 576 11894 1024, .committed 577 12918 1024, .committed 578 13942 1024, .committed 580 14966 1024, .committed 581 15990 1024, .committed 582 17014 1024, .committed 583 18038 1024, .committed 585 19062 512, .pad 573 19574 128, .pad 574 19702 128, .pad 586 19830 115, .batchPads 0 19945 29], publicInputs := 1014, inputCount := 19974, layers := 16, wires := 105115 }
+  { name := "A", domain := 0, predicates := [1, 2, 3], entries := [.pred 1, .pred 2, .pred 3, .realization (.logup 0 0)], inputs := [.pub 572 1 128, .pub 573 129 128, .pub 574 257 128, .pub 584 385 1, .pub 586 386 115, .pub 587 501 1, .realizationPub (.weights 0) 502 512, .committed 58 1014 1024, .committed 59 2038 512, .committed 60 2550 1024, .committed 62 3574 6144, .committed 63 9718 1024, .committed 567 10742 128, .committed 575 10870 1024, .committed 576 11894 1024, .committed 577 12918 1024, .committed 578 13942 1024, .committed 580 14966 1024, .committed 581 15990 1024, .committed 582 17014 1024, .committed 583 18038 1024, .committed 585 19062 512, .pad 573 19574 128, .pad 574 19702 128, .pad 586 19830 115, .batchPads 0 19945 29], publicInputs := 1014, inputCount := 19974, layers := 16, wires := 105115 }
 
 /-- A GKR circuit of the program. -/
 def «c.H» : Circuit :=
@@ -3280,10 +3280,9 @@ def «c.H» : Circuit :=
     circuits := [
       «c.A»,
       «c.H»],
-    realizationCircuits := [((.logup 0 0 none), 0), ((.macH 272), 1)],
+    realizationCircuits := [((.logup 0 0), 0), ((.macH 272), 1)],
     convs := [],
     rangeMessages := [],
-    redraws := [],
     sealing := .unsealed }
 
 end GordieHowe.Generated.MLDSA44.Native.ROMParams.Program

@@ -56,6 +56,8 @@ inline std::vector<Part> parts_of(const ProofBytes &pb) {
     at += n;
   };
   part("seed", -1, pb.seed);
+  for (size_t k = 1; k < pb.grind.size(); ++k)
+    part("grind_p" + std::to_string(k), -1, pb.grind[k]);
   for (size_t k = 1; k < pb.late.size(); ++k)
     part("late_p" + std::to_string(k), -1, pb.late[k]);
   for (size_t d = 0; d < pb.domains.size(); ++d) {
@@ -71,6 +73,7 @@ inline std::vector<Part> parts_of(const ProofBytes &pb) {
     part(db.name + ".linear", i, z.y_dot);
     part(db.name + ".quad0", i, z.y_quad_0);
     part(db.name + ".quad2", i, z.y_quad_2);
+    part(db.name + ".grind", i, z.grind);
     part(db.name + ".salts", i, z.nonces);
     part(db.name + ".columns", i, z.columns + z.column_runs);
     part(db.name + ".path_count", i, z.path_count);

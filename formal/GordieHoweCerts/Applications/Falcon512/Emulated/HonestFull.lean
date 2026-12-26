@@ -107,11 +107,6 @@ class FalconEHonestFull (PN : outParam (ℕ → List String)) where
   /-- The realization's predicates are no source predicates. -/
   realPreds : ∀ q ∈ N.realizationPreds.map RealizedProgram.Id.val,
     program.inSource (program.predicate q) = false
-  /-- Each predicate of the second draw is the selection's route at some challenge value (none
-  where the program draws the selection's challenge once). -/
-  secondDraw_routes : ∀ q ∈ N.secondDrawPreds.map RealizedProgram.Id.val, ∃ v,
-    program.SelectMatches 717 512 16 N.selectStart N.selectStep N.selectDone q
-      (N.selShape.withDelta v)
   /-- The program's number of predicates. -/
   predicates_length : program.predicates.length = N.predicateCount
   /-- The statement's one member check: the key below `q`. -/
@@ -141,8 +136,7 @@ variable (i : HonestIn) {x : program.Valuation interp} {c : ∀ k, (program.layo
 
 /-- **Every source predicate holds** at the source environment of the honest values at the key's
 statement: the hash (`shake_holds_honest`), the selection (`select_holds`) and domain `A`'s
-predicates and the crossing (`GordieHoweCerts/Applications/Falcon512/Emulated/HonestAlgebra.lean`),
-and the second draw's routes (`selectRouteAt_holds`). -/
+predicates and the crossing (`GordieHoweCerts/Applications/Falcon512/Emulated/HonestAlgebra.lean`). -/
 theorem source_holds (hx : x = stmtOf i.y.pk) {q : ℕ} (hq : q < program.predicates.length)
     (hs : program.inSource (program.predicate q) = true) :
     program.HoldsAt (program.srcEnv interp x (honestVal program FH FA i) c π)
@@ -153,7 +147,7 @@ theorem source_holds (hx : x = stmtOf i.y.pk) {q : ℕ} (hq : q < program.predic
   have hk : keyOf x = some i.y.pk := by rw [hx]; exact keyOf_stmtOf _
   rcases FalconHNamesFacts.preds_cover (program := program) q
       ((FalconEHonestFull.predicates_length (program := program) (PN := PN)) ▸ hq) with
-      hH | hS | rfl | hR | hA | hD
+      hH | hS | rfl | hR | hA
   · exact shake_holds_honest i.hL hh hH
   · obtain ⟨s1, s2, s3, s4⟩ := select_holds (x := x) (c := c) (π := π) i.hL i.valid hh hsel
     rw [FalconHNamesFacts.selectPreds_eq (program := program)] at hS
@@ -181,8 +175,6 @@ theorem source_holds (hx : x = stmtOf i.y.pk) {q : ℕ} (hq : q < program.predic
     · exact hr _ (by simp)
     · exact sig_honest ha i.valid hk
     · exact high2_honest ha i.valid
-  · obtain ⟨v, hm⟩ := FalconEHonestFull.secondDraw_routes (program := program) (PN := PN) q hD
-    exact selectRouteAt_holds hm i.hL i.valid hh hsel
 
 end Holds
 

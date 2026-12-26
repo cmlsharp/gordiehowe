@@ -414,7 +414,7 @@ struct ListRadiusCase {
   }
 
   // A codeword of a uniform polynomial of degree < BLOCK, added to row I.
-  void add_codeword(std::vector<Elt> &tableau, size_t i) const {
+  void add_codeword(parallel::Buffer<Elt> &tableau, size_t i) const {
     std::vector<Elt> v(param.block_enc);
     for (size_t j = 0; j < param.block; ++j) v[j] = F.of_scalar_field(random());
     rs.make(param.block, param.block_enc)->interpolate(v.data());
@@ -492,7 +492,7 @@ void test_list_radius(const ReedSolomonFactory &rs, const Field &F) {
     // past the block off by one): its own repetition's check fails at every
     // opened column.
     for (size_t j = 0; j < reps; ++j) {
-      EXPECT_FALSE(c.run(&why, [&](std::vector<Elt> &t,
+      EXPECT_FALSE(c.run(&why, [&](parallel::Buffer<Elt> &t,
                                    std::vector<Elt>(&)[2]) {
         for (size_t x = p.block; x < p.block_enc; ++x)
           F.add(t[(p.ildt + j) * p.block_enc + x], F.one());
@@ -521,7 +521,7 @@ void test_list_radius(const ReedSolomonFactory &rs, const Field &F) {
     // A committed piece row (A, C or B of either mask) other than the one
     // the responses use: still a codeword, so only the mask check sees it.
     for (size_t piece = 0; piece < 6; ++piece) {
-      EXPECT_FALSE(c.run(&why, [&](std::vector<Elt> &t,
+      EXPECT_FALSE(c.run(&why, [&](parallel::Buffer<Elt> &t,
                                    std::vector<Elt>(&)[2]) {
         c.add_codeword(t, p.ipiece + piece);
       })) << piece;
@@ -536,7 +536,7 @@ void test_list_radius(const ReedSolomonFactory &rs, const Field &F) {
     // which the prover checks; its pieces are covered above.)
     const std::vector<Elt> y = LigeroCommon<Field>::split_points(p, rs, F);
     for (size_t e : {p.block, p.block - p.nreq}) {
-      EXPECT_FALSE(c.run(&why, [&](std::vector<Elt> &,
+      EXPECT_FALSE(c.run(&why, [&](parallel::Buffer<Elt> &,
                                    std::vector<Elt>(&masks)[2]) {
         for (size_t i = 0; i < p.dblock; ++i)
           F.add(masks[0][i], LigeroCommon<Field>::power(y[i], e, F));

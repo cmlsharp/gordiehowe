@@ -69,17 +69,6 @@ def tableSize (t : ℕ) : ℕ :=
 /-- **The challenge `α` of table `t`.** -/
 def alphaOf (t : ℕ) : ℕ := (ir.table t).alpha
 
-/-- **The challenge of copy `redraw` of table `t`'s LogUp identity**: the table's challenge `α`
-for the first copy (`none`), the challenge `j` of the second draw for `some j`. -/
-def copyChal (t : ℕ) (redraw : Option ℕ) : ℕ := redraw.getD (ir.alphaOf t)
-
-/-- **Copy `redraw` of table `t` is one the program draws**: the first copy, or the second at the
-redraw of the table's challenge (`redrawOf`). -/
-def copyOkB (t : ℕ) (redraw : Option ℕ) : Bool :=
-  match redraw with
-  | none => true
-  | some j => ir.redrawOf (ir.alphaOf t) == some j
-
 /-- **Group `g` of table `t`.** -/
 def groupOf (t g : ℕ) : TableGroup := (ir.table t).groups.getD g default
 

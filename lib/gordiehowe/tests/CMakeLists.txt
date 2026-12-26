@@ -129,7 +129,7 @@ target_link_libraries(gordiehowe_mac_modular_test ml_dsa sha3)
 # and the MAC refuses a side without a Boolean constraint.
 gordiehowe_add_test(gordiehowe_mac_boolean_test SETS rom_emu qrom_emu)
 target_link_libraries(gordiehowe_mac_boolean_test ml_dsa sha3)
-# The round target (compiler/round_target.h): the challenges' second draws,
+# The round target (compiler/round_target.h): the phase grinds,
 # independent MAC keys, skip widths and coordinate points, on a system of
 # two domains at the V2 parameters.
 gordiehowe_add_test(gordiehowe_round_target_test SETS rom_emu qrom_emu)

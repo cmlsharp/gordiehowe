@@ -73,8 +73,8 @@ variable (c : ℕ) (ar : CodeArith) (cd : CircuitData)
 /-! ## The range LogUp -/
 
 /-- **A range LogUp entry checks.** -/
-def logupB (k t g : ℕ) (w : Option ℕ) (lc : LogupCert) (as : List Assert) : Bool :=
-  okB (ir.logupE c ar cd k t g w lc as)
+def logupB (k t g : ℕ) (lc : LogupCert) (as : List Assert) : Bool :=
+  okB (ir.logupE c ar cd k t g lc as)
 
 /-! ## The MAC H half -/
 

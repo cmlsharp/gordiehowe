@@ -32,8 +32,7 @@ open GordieHowe.Bits
 variable (program : RealizedProgram) [N : MldsaNNames program] in
 /-- **The read records** of a memory-check predicate at the challenge value `v` (`295`
 coordinates: per step `(j_t, read_value_t, origin_t)`, then per cell `(k, c_enc_k,
-final_origin_k)`), shifted by `v`: `h2c.sample.mem` at `v = sampleMemDeltaValue`, its redraw's copy
-`h2c.sample.mem#2` at the copy's value. -/
+final_origin_k)`), shifted by `v`: `h2c.sample.mem` at `v = sampleMemDeltaValue`. -/
 def memR (v : RealizedProgram.ValueId) : RealizedProgram.Expr :=
   .add (.reindex N.deltaBroadcast295Idx (.leaf v)) (.add (.add
     (.reindex N.identity295Idx (.concat (.reindex N.first39Idx (.ref N.memSelectedAddresses))
@@ -323,7 +322,7 @@ def samLowered (e : program.Env interp) : (samM program F0 FH).Lowered where
   origin t := program.evalE (program.reader e) 1 (.leaf N.memOrigin) t
 
 /-- **The challenge value `v` of a memory check**, read as a scalar (`δ` of the memory check at
-`v = sampleMemDeltaValue`, `h2c.sample.mem.delta`; the redraw's at the copy's value). -/
+`v = sampleMemDeltaValue`, `h2c.sample.mem.delta`). -/
 def memDelta (v : RealizedProgram.ValueId) (rd : program.Valuation interp) : (interp 1).K :=
   program.evalE rd 1 (.leaf v) 0
 
@@ -739,8 +738,7 @@ theorem writes_eq {v : RealizedProgram.ValueId} (e : program.Env interp) :
 
 /-- **A memory-check predicate at the challenge value `v`**: where the predicate `p`, of body the
 memory check's at `v` (`memR`, `memW`), holds, the read records' product and the write records'
-product agree at `v`'s value (characteristic two); `h2c.sample.mem` at `sampleMemDeltaValue`, its
-redraw's copy at the copy's value. -/
+product agree at `v`'s value (characteristic two); `h2c.sample.mem` at `sampleMemDeltaValue`. -/
 theorem permRow {e : program.Env interp} {p : RealizedProgram.PredId} {v : RealizedProgram.ValueId}
     (hp : program.HoldsAt e (program.predicate p).body)
     (hbody : ∃ t, (program.predicate p).body = .equal N.domainH (.add (.prod 295 (memR program v))
@@ -777,7 +775,7 @@ theorem permRow {e : program.Env interp} {p : RealizedProgram.PredId} {v : Reali
 
 /-- **The memory check's constraints hold** (`SampleInBall.Checks`) at the program's cells and the
 value of `v`, where domain `H`'s core holds and a memory-check predicate `p` at `v` holds
-(`permRow`): `δ = h2c.sample.mem.delta` with `h2c.sample.mem`, or the redraw with its copy. -/
+(`permRow`): `δ = h2c.sample.mem.delta` with `h2c.sample.mem`. -/
 theorem checks {e : program.Env interp} (hs : HSatCore e) {p : RealizedProgram.PredId}
     {v : RealizedProgram.ValueId} (hp : program.HoldsAt e (program.predicate p).body)
     (hbody : ∃ t, (program.predicate p).body = .equal N.domainH (.add (.prod 295 (memR program v))

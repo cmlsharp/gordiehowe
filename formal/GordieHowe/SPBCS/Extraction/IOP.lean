@@ -87,6 +87,11 @@ namespace Entry
 
 variable {nTrees : ℕ} {nLeaves : Fin nTrees → ℕ}
 
+/-- **Whether an entry is queried**: always the non-oracle part, a leaf when `leafQ` holds. -/
+def queried (leafQ : (τ : Fin nTrees) → Fin (nLeaves τ) → Bool) : Entry nTrees nLeaves → Bool
+  | nonOracle => true
+  | leaf τ l => leafQ τ l
+
 /-- An entry is the non-oracle part (`none`) or a leaf of a table of trees. -/
 def equivOption : Entry nTrees nLeaves ≃ Option (LeafPos nTrees nLeaves) where
   toFun
@@ -110,6 +115,13 @@ inductive EntryValue (NonOracle : Type) (nTrees : ℕ) (Leaf : Fin nTrees → Ty
   | nonOracle (value : NonOracle)
   /-- A leaf of the tree `tree`. -/
   | leaf (tree : Fin nTrees) (value : Leaf tree)
+
+/-- **The entries of a message's parts**: the non-oracle part, and each leaf with its tree. -/
+def MessageParts.entry {NonOracle : Type} {nTrees : ℕ} {nLeaves : Fin nTrees → ℕ}
+    {Leaf : Fin nTrees → Type} (m : MessageParts NonOracle nTrees nLeaves Leaf) :
+    Entry nTrees nLeaves → EntryValue NonOracle nTrees Leaf
+  | .nonOracle => .nonOracle m.nonOracle
+  | .leaf τ l => .leaf τ (m.leaves τ l)
 
 /-! ### The shape of a message -/
 

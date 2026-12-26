@@ -188,20 +188,19 @@ coordinates times the weights' inputs. -/
   let a := as.headD default
   (a.Z, a.U, .add lc.tree.rootTE.1 (.scale cd.neg1 (.mul lc.tree.rootTE.2 (teW lc.sum))))
 
-/-- **The guards of a range LogUp entry** of copy `w` (`none`: at the table's challenge; `some j`:
-at the challenge `j` of its second draw): each pointer of the record against the printed program
-(see the module docstring); the copy is one the program draws (`copyOkB`), its challenge node holds
-the copy's challenge (`copyChal`) and its weights block is the copy's. A table whose rows are not a
+/-- **The guards of a range LogUp entry**: each pointer of the record against the printed program
+(see the module docstring); its challenge node holds the table's challenge (`alphaOf`) and its
+weights block is the table's. A table whose rows are not a
 range is refused through its groups' entries (`rangeRowsB`): a table with no group has no such
 entry, asserts nothing and passes. -/
-@[expose] def logupGuardE (k t g : ℕ) (w : Option ℕ) (lc : LogupCert) (as : List Assert) :
+@[expose] def logupGuardE (k t g : ℕ) (lc : LogupCert) (as : List Assert) :
     Except CertFailure Unit :=
   let E := cd.table
   let env := cd.env ar
   let T := ir.tableSize t
   let fail (r : FamReason) : CertFailure := ⟨k, 0, .family r⟩
   seqE (guardE (Nat.blt t ir.tables.length && Nat.blt g (ir.groupCountOf t) && ir.rangeRowsB t &&
-      Nat.beq (ir.chalField (ir.alphaOf t)) (ir.circField c) && ir.copyOkB t w) (fail .kind))
+      Nat.beq (ir.chalField (ir.alphaOf t)) (ir.circField c)) (fail .kind))
     (seqE (guardE (Nat.blt lc.alpha E.size && (E.get lc.alpha).cut &&
         Nat.ble 1 (E.get lc.alpha).len &&
         match (E.get lc.alpha).node with
@@ -209,7 +208,7 @@ entry, asserts nothing and passes. -/
           Nat.blt u ir.values.length && Nat.beq (ir.valueField u) (ir.circField c) &&
             E.eqB env lc.alpha (.leaf u) &&
             match (ir.value u).kind with
-            | .challenge j => Nat.beq j (ir.copyChal t w)
+            | .challenge j => Nat.beq j (ir.alphaOf t)
             | _ => false
         | _ => false) (fail .alpha))
       (seqE (guardE (Nat.beq lc.needles.length (ir.members t g).length &&
@@ -224,18 +223,18 @@ entry, asserts nothing and passes. -/
                 Nat.ble (ir.value p.1).size T) (fail .hists))
           (seqE (guardE (Nat.blt lc.weights (ir.circuit c).inputs.length &&
               match (ir.circuit c).inputs.getD lc.weights default with
-              | .realizationPub (.weights t' w') a n =>
-                Nat.beq t' t && w' == w && Nat.beq n T && Nat.ble 1 a &&
+              | .realizationPub (.weights t') a n =>
+                Nat.beq t' t && Nat.beq n T && Nat.ble 1 a &&
                   Nat.ble (a + n) (ir.circuit c).publicInputs
               | _ => false) (fail .weights))
             (seqE (guardE (Nat.beq lc.tree.dens.length (ir.groupCount t g) && lc.tree.okB)
                 (fail .tree))
               (guardE (Nat.beq as.length 1) (fail .asserts)))))))
 
-/-- **A range LogUp entry of copy `w` checks**, as its twin: its guards, its cuts, its item. -/
-@[expose] def logupE (k t g : ℕ) (w : Option ℕ) (lc : LogupCert) (as : List Assert) :
+/-- **A range LogUp entry checks**, as its twin: its guards, its cuts, its item. -/
+@[expose] def logupE (k t g : ℕ) (lc : LogupCert) (as : List Assert) :
     Except CertFailure Unit :=
-  seqE (ir.logupGuardE c ar cd k t g w lc as)
+  seqE (ir.logupGuardE c ar cd k t g lc as)
     (seqE (mapE (fun r => ⟨k, 0, .rel r⟩)
       (relOkE cd.w cd.dag cd.consts ar (ir.logupCuts c cd t g lc) []))
       (mapE (fun r => ⟨k, 0, .rel r⟩) (relOkE cd.w cd.dag cd.consts ar [] [logupItem cd lc as])))
@@ -394,11 +393,10 @@ nodes' wire trees (`logupCutsT_eq`). -/
 
 /-- **The family cuts of entry `k`**: a range LogUp's, a MAC H's, a link tree's; none for any
 other entry. Wires are read by key (`logupCutsT`, `macHCutsT`), so a slice's cost does not grow with
-its offset. A LogUp entry's cuts ignore its copy on purpose: they are the group's, the same for both copies; the
-copy is checked by the entry's guard (`logupGuardE`, used by `logupAt_of_logupB`). -/
+its offset. -/
 @[expose] def famCuts (k : ℕ) : List (Wire × TE) :=
   match (ir.circuit c).entries.getD k default, (cd.entries.getD k default).fam with
-  | .realization (.logup t g _), some (.logup lc) => ir.logupCutsT c cd t g lc
+  | .realization (.logup t g), some (.logup lc) => ir.logupCutsT c cd t g lc
   | .realization (.macH p), some (.macH mc) => ir.macHCutsT ar cd p mc
   | .realization (.linkTree p t), some (.linkTree lt) =>
     match ir.linkOfCirc? c p with
@@ -416,8 +414,8 @@ check of its assertion items (an alignment entry's pairs read their inputs). -/
   | .alignment n, .alignment b =>
     seqE (guardE (ir.fillerGuardB c n b en.asserts) ⟨k, 0, .family .filler⟩)
       (rel (en.asserts.map fun a => (a.Z, a.U, .wire 0 1 a.U)))
-  | .realization (.logup t g w), .logup lc =>
-    seqE (ir.logupGuardE c ar cd k t g w lc en.asserts) (rel [logupItem cd lc en.asserts])
+  | .realization (.logup t g), .logup lc =>
+    seqE (ir.logupGuardE c ar cd k t g lc en.asserts) (rel [logupItem cd lc en.asserts])
   | .realization (.macH p), .macH mc =>
     seqE (ir.macHGuardE c ar cd k p mc en.asserts) (rel [macHItem cd mc en.asserts])
   | .realization (.linkTree p t), .linkTree lt =>
