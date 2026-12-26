@@ -6,121 +6,38 @@ Sharp and Paul Grubbs.
 **This is research code, not for production use.** It has not been audited,
 and its interfaces, proof formats and parameters may change without notice.
 
-## GordieHowe V2
+This README describes GordieHowe V2, the current version. Two parameter sets select it:
 
-This repository includes a second version of the proof system. V2 proofs are less than half the
-size of V1 proofs and take less time to produce and to check. Its security theorems are machine-checked for the emulated ML-DSA-44 and
-Falcon-512 proofs of possession and for the ML-DSA-44 and Falcon-512 ring signatures, at both V2
-parameter sets. The native proofs of possession and the mDL presentation do not have V2 theorems
-yet (see [Formalization](#formalization)).
+- `v2` uses SHA-256, GF(2^128) for hashing, fields of 122 to 138 bits for the lattice proofs, and
+  the P-256 base field for ECDSA.
+- `v2q` uses SHA-384, GF(2^256) for hashing, and fields of 253 to 272 bits for the lattice proofs.
 
-V2 is selected by two new parameter sets:
+Knowledge soundness in bits of the emulated ML-DSA-44 and Falcon-512 proofs of possession, in the
+random-oracle model (ROM) and the quantum random-oracle model (QROM), at the default per-round
+target and at the highest one (see [Soundness targets](#soundness-targets)):
 
-- `v2` uses 128-bit fields and SHA-256.
-- `v2q` uses 256-bit fields and SHA-384. It gives up to 125.9 bits of security in the quantum
-  random-oracle model (QROM): the bound of the machine-checked QROM knowledge-soundness theorem
-  for the emulated ML-DSA-44 and Falcon-512 proofs of possession, evaluated at the highest
-  per-round target, 2/(2^256 - 1).
+| Parameter set | ROM, default | ROM, highest | QROM, default | QROM, highest |
+|---|---|---|---|---|
+| `v2` | 123.0 | 126.6 | 60.2 | 62.2 |
+| `v2q` | 191.7 | 191.7 | 124.2 | 125.9 |
 
-The V1 parameter sets, `narrow` and `wide`, are unchanged by V2 and produce the same proofs as
-before.
+The `v2q` ROM figure is set by the 48-byte digest.
 
-Every figure in this section is from one benchmark run on one x86-64 host.
+Zero knowledge is statistical (everlasting). It holds against computationally unbounded
+adversaries that make a bounded number of oracle queries, with an error that grows with that
+number. It is machine-checked for the emulated proofs of possession, in the ROM at `v2` and in the
+QROM at `v2q`.
 
-### Results at a glance
+The earlier version, V1, keeps its parameter sets `narrow` and `wide`, which produce the same proofs
+as before. `narrow` corresponds to `v2` and `wide` to `v2q`. V2 proofs are less than half the size of V1
+proofs at the corresponding set and take less time to produce and to check.
 
-Times are in milliseconds.
+## Results
 
-| Statement | Version | Proof | Prove, 1 thread | Prove, 4 threads | Verify, 1 thread | Verify, 4 threads |
-|---|---|---|---|---|---|---|
-| ECDSA mDL presentation | V1 | 282 KB | 99.5 | 44.9 | 50.8 | 22.9 |
-| | V2 | 98 KB | 63.9 | 25.2 | 17.0 | 7.7 |
-| ML-DSA-44 proof of possession | V1 | 218 KB | 54.3 | 23.6 | 25.0 | 10.6 |
-| | V2 | 87 KB | 41.2 | 16.0 | 11.2 | 5.0 |
-| Falcon-512 proof of possession | V1 | 203 KB | 37.5 | 14.4 | 17.3 | 6.8 |
-| | V2 | 82 KB | 30.2 | 10.9 | 7.9 | 3.6 |
-| SLH-DSA-SHA2-128s proof of possession | V2 | 246 KB | 1482.0 | 524.3 | 243.3 | 94.3 |
-
-On the mDL presentation, Longfellow V2 produces a 137 KB proof in 181 ms and verifies it in
-103 ms on the same host, on one thread. The sections below give the exact figures, the measurement
-protocol and the differences between the two systems.
-
-### Relation to Longfellow V2
-
-GordieHowe began as a fork of [Longfellow](https://github.com/google/longfellow-zk), the
-proof system of Frigo and shelat for mobile driving licence (mDL) presentations. Longfellow has
-since merged a second version into the main branch of its repository. It is not yet in a tagged
-release. GordieHowe V2 adopts that version's main ideas and combines them with the parts of
-GordieHowe that Longfellow does not have.
-
-From Longfellow V2:
-
-- **Polynomial batching of the opening test.** The prover commits to its witness as rows of a
-  Reed–Solomon code and opens a few columns. One random polynomial combination of the rows now
-  serves the checks that previously needed separate responses.
-- **A sumcheck with one evaluation claim per layer,** and a final check that is linear in the
-  committed values. The earlier form carried two claims per layer and needed committed products.
-- **A seal.** A final digest over the closing digests of the transcript's branches, appended to
-  the proof. It removes the sum of all round errors from the classical knowledge bound, so that
-  bound no longer grows with the number of rounds.
-- **A link in the exponent** between values held in two different fields (see
-  [Linking the two fields](#linking-the-two-fields)).
-
-Kept from GordieHowe:
-
-- **Hashing outside the sumcheck.** The intermediate values of SHA-256 are committed and checked
-  by a batched zero check. Longfellow evaluates the hash inside its sumcheck.
-- **Parallel proving and verification.** The transcript forks and joins, so independent parts of
-  a proof are produced and checked on separate threads.
-- **Lookups,** and a message authentication code that links values held in two different fields.
-- **Statements over fields of odd characteristic,** which the ML-DSA and Falcon proofs use.
-- **A parameter set for quantum adversaries.**
-- **A compiler.** Statements are written as programs and compiled to circuits.
-
-New in GordieHowe V2:
-
-- **An evaluation test.** The opening test's linear constraints are reduced, by a short masked
-  sumcheck, to a single row combination. The verifier then opens fewer columns.
-- **An early batching response.** The prover answers the batching challenge immediately after
-  committing, which fixes the committed witness before any later challenge is drawn.
-- **A second batching inside the evaluation test.** The evaluation test's response is also a
-  second random combination of the witness rows. This removes a list-size term from the
-  soundness analysis without adding a row or a response to the proof.
-- **A per-application soundness target** (see below).
-
-### Soundness targets
-
-The verifier's challenges arrive in rounds. For each round there is a probability that an unlucky
-challenge lets a false statement through. The *per-round soundness target* is the largest such
-probability the compiler will allow in any round. Each application states its target. The compiler
-strengthens individual rounds until they meet it, and stops with an error that names the round if
-it cannot.
-
-The proofs of possession, the mDL and the ML-DSA-44 and Falcon-512 ring signatures use 2^-123 at
-`v2` and 2^-251 at `v2q`. A field with fewer than 2^123 elements cannot meet 2^-123. Falcon-512
-in its native encoding has one such field, and at `v2` the rounds over that field have the target
-2^-118.5, in the proof of possession and in the native ring signature. Higher targets are
-available at a cost in prover time (see [Higher targets](#higher-targets)).
-
-### Results
-
-Reading the tables:
-
-- *mDL presentation*: a proof that the prover holds an ISO 18013-5 mobile driving licence signed
-  by a given issuer, revealing one attribute.
-- *Proof of possession*: a proof that the prover holds a valid signature on a hidden message under
-  a public key. The signature schemes are ML-DSA-44, Falcon-512, SLH-DSA-SHA2-128s and
-  SLH-DSA-SHAKE-128s.
-- *Emulated* and *native* are two encodings of the lattice signature's arithmetic. The emulated
-  form works in an extension of the Goldilocks field and emulates the scheme's integers there.
-  The native form works in an extension of the scheme's own prime field. SLH-DSA verification
-  consists of hashing, and its proof uses one binary field.
-- Times are medians of 27 proofs, in milliseconds, measured under the `performance` CPU governor.
-  Prover time covers witness generation, commitment and proving.
-- Proof sizes are in bytes, at a fixed random seed. Across the 27 seeds of a row, the size varies
-  by at most 4.1 KB.
-
-V2:
+Every figure in this README is from one benchmark run on one host with an AMD EPYC 9754
+(128 cores), under the `performance` CPU governor. Times are medians of 27 proofs, in milliseconds. Prover time covers witness
+generation, commitment and proving. Proof sizes are in bytes at a fixed seed, and vary by at most
+2.9 KB across seeds.
 
 | Statement, parameter set | Proof (B) | Prove, 1 thread | Prove, 4 threads | Verify, 1 thread | Verify, 4 threads |
 |---|---|---|---|---|---|
@@ -138,25 +55,21 @@ V2:
 | SLH-DSA-SHA2-128s, `v2q` | 503,065 | 2625.1 | 898.3 | 559.9 | 226.6 |
 | SLH-DSA-SHAKE-128s, `v2q` | 634,249 | 4502.9 | 1583.7 | 1049.8 | 407.6 |
 
-V1, built from the same commit:
-
-| Statement, parameter set | Proof (B) | Prove, 1 thread | Prove, 4 threads | Verify, 1 thread | Verify, 4 threads |
-|---|---|---|---|---|---|
-| ECDSA mDL, `narrow` | 282,170 | 99.5 | 44.9 | 50.8 | 22.9 |
-| ML-DSA-44 emulated, `narrow` | 218,310 | 54.3 | 23.6 | 25.0 | 10.6 |
-| Falcon-512 emulated, `narrow` | 203,342 | 37.5 | 14.4 | 17.3 | 6.8 |
-| ML-DSA-44 native, `narrow` | 165,757 | 59.9 | 26.8 | 31.3 | 14.2 |
-| Falcon-512 native, `narrow` | 184,600 | 71.6 | 32.8 | 36.9 | 16.7 |
-| ML-DSA-44 emulated, `wide` | 564,128 | 135.0 | 57.1 | 58.9 | 26.9 |
-| Falcon-512 emulated, `wide` | 525,448 | 83.1 | 30.4 | 36.7 | 14.0 |
-| ML-DSA-44 native, `wide` | 438,729 | 220.3 | 99.8 | 104.2 | 51.7 |
-| Falcon-512 native, `wide` | 432,677 | 594.6 | 262.8 | 282.1 | 154.4 |
-
-`narrow` corresponds to `v2` and `wide` to `v2q`. The V1 per-round target is 2^-113.5 at `narrow`.
+- The *mDL presentation* proves that the prover holds an ISO 18013-5 mobile driving licence
+  signed by a given issuer, revealing one attribute.
+- A *proof of possession* proves that the prover holds a valid signature on a hidden message
+  under a public key.
+- *Emulated* and *native* are two encodings of a lattice signature's arithmetic. The emulated
+  form emulates the scheme's integers in an extension of the Goldilocks field. The native form
+  works in an extension of the scheme's own prime field. SLH-DSA verification is hashing, and its
+  proof uses one binary field.
 
 ### Memory
 
-Peak resident memory in megabytes (10^6 bytes), at the default targets.
+Peak resident memory in megabytes (10^6 bytes). The prover and the verifier each run in their own
+process, which loads the compiled statement from a file and proves or verifies once. The figure is
+the median over three processes of the largest resident set, so it includes the program and the
+loaded statement. Compiling the statement is a separate step, done once in advance.
 
 | Statement, parameter set | Prove, 1 thread | Prove, 4 threads | Verify, 1 thread | Verify, 4 threads |
 |---|---|---|---|---|
@@ -173,195 +86,154 @@ Peak resident memory in megabytes (10^6 bytes), at the default targets.
 | Falcon-512 native, `v2q` | 85 | 87 | 41 | 48 |
 | SLH-DSA-SHA2-128s, `v2q` | 1512 | 1670 | 919 | 919 |
 | SLH-DSA-SHAKE-128s, `v2q` | 2465 | 2541 | 1542 | 1543 |
-| ECDSA mDL, `narrow` | 37 | 47 | 26 | 26 |
-| ML-DSA-44 emulated, `narrow` | 39 | 48 | 27 | 30 |
-| Falcon-512 emulated, `narrow` | 36 | 40 | 27 | 30 |
-| ML-DSA-44 native, `narrow` | 39 | 48 | 25 | 29 |
-| Falcon-512 native, `narrow` | 46 | 55 | 29 | 36 |
-| ML-DSA-44 emulated, `wide` | 51 | 67 | 35 | 38 |
-| Falcon-512 emulated, `wide` | 47 | 55 | 31 | 35 |
-| ML-DSA-44 native, `wide` | 47 | 61 | 31 | 34 |
-| Falcon-512 native, `wide` | 76 | 92 | 46 | 55 |
-
-The prover and the verifier each run in their own process. The process loads the compiled statement
-from a file and then proves or verifies once. The figure is the largest resident set of the process
-over its whole life, so it includes the program and the loaded statement. Each figure is the median
-of three processes. Compiling the statement happens once, in advance, and is not included.
 
 ### Comparison with Longfellow V2
 
 Both systems prove the mDL presentation of the same document, with one attribute, on the same
-host. Longfellow V2 is at commit `f3e77e22` of longfellow-zk. It has no multi-threaded prover or
-verifier, so it has no four-thread figures.
+host. Longfellow V2 is at commit `f3e77e22` of longfellow-zk, and its prover and verifier run on one
+thread.
 
 | | Proof (B) | Prove, 1 thread | Prove, 4 threads | Verify, 1 thread | Verify, 4 threads | Per-round soundness |
 |---|---|---|---|---|---|---|
 | Longfellow V2 | 136,623 | 181.2 | | 103.0 | | 2/(2^128 - 1) |
 | GordieHowe V2 | 98,067 | 63.7 | 25.3 | 16.9 | 7.7 | 2^-123 |
-| GordieHowe V2, highest target | 98,148 | 73.7 | 26.7 | 16.9 | 7.7 | 2/(2^128 - 1) |
+| GordieHowe V2, Longfellow's target | 98,148 | 73.7 | 26.7 | 16.9 | 7.7 | 2/(2^128 - 1) |
 
-How the measurement was made:
-
-- **Timed region.** For the prover: witness generation, commitment and proving. For the verifier:
-  setup and verification. Loading the circuit, parsing the document and serializing the proof are
-  outside the timed region on both sides. Including document parsing and serialization adds at most
-  0.3 ms to each figure.
-- **Protocol.** Three processes per configuration, each with warm-up proofs followed by nine
-  measured ones, the two systems interleaved.
+- **Timed region.** The prover's witness generation, commitment and proving, and the verifier's
+  setup and verification. Document parsing and proof serialization would add at most 0.3 ms.
+- **Protocol.** Three processes per configuration, each with warm-up proofs and nine measured
+  ones, the two systems interleaved.
 - **Where the time goes,** on one thread. Commitment takes 28.2 ms in Longfellow V2 and 24.9 ms in
   GordieHowe V2. The rest of proving takes 153.0 ms and 38.8 ms.
+- **The circuits differ.** Both hash the complete signed object in a 40-block SHA-256 circuit, verify the
+  issuer's and the device's ECDSA signatures, compare the validity dates with a public time,
+  check the document type and recompute the disclosed attribute's digest. Each circuit also
+  makes checks of its own.
 
-What differs between the two sides:
+## Design
 
-- **The circuits.** Each system uses its own circuit for the presentation. Both hash the complete
-  signed object in a buffer of 40 SHA-256 blocks, verify the issuer's and the device's ECDSA
-  signatures, compare the validity dates with a public time, check the document type, and
-  recompute the disclosed attribute's digest. The two lists of checks are not identical.
-- **The soundness targets,** as the last column shows. The third row is GordieHowe V2 at
-  Longfellow V2's per-round soundness.
-- **The random generators.** Each system uses its own.
+GordieHowe began as a fork of [Longfellow](https://github.com/google/longfellow-zk), the proof
+system of Frigo and shelat for mDL presentations. V2 adopts the main ideas of Longfellow V2: the
+polynomial batching of the opening test, a sumcheck that carries one claim per layer, a final seal
+over the proof, which GordieHowe extends to the branches of its forked transcript, and a link in
+the exponent between two fields.
 
-### Higher targets
+GordieHowe V2 differs from Longfellow V2 in the following ways.
 
-Raising the per-round target above the default costs prover time, because the compiler uses
-narrower steps in the zero check. The highest target is 2 divided by the number of possible
-challenges in the smallest field. For `v2` that is 2/(2^128 - 1).
+The proof system:
 
-| Statement, parameter set | Largest round error | Proof (B) | Prove, 1 thread | Prove, 4 threads | Verify, 1 thread | Verify, 4 threads |
-|---|---|---|---|---|---|---|
-| ECDSA mDL, `v2` | 2^-126.99 | 98,148 | 73.5 | 26.7 | 17.0 | 7.7 |
-| ML-DSA-44 emulated, `v2` | 2^-126.99 | 86,021 | 50.0 | 17.9 | 11.3 | 5.1 |
-| Falcon-512 emulated, `v2` | 2^-126.99 | 81,461 | 36.1 | 13.0 | 7.9 | 3.6 |
-| ML-DSA-44 emulated, `v2q` | 2^-254.99 | 190,019 | 123.8 | 42.4 | 28.2 | 12.4 |
-| Falcon-512 emulated, `v2q` | 2^-254.99 | 176,243 | 81.7 | 26.4 | 17.5 | 7.4 |
+- **A zerocheck for low-degree constraints.** Low-degree constraints, such as the rounds of a
+  hash function, are dispatched by batched zerochecks over committed values, with a univariate
+  skip in the first round. Longfellow V2 evaluates them as layers of its sumcheck circuit.
+- **Lookups,** checked by a log-derivative argument.
+- **An improved Polygero.** The proximity test runs immediately after the commitment, which fixes
+  the decoding before any later challenge. A short masked sumcheck then checks the linear
+  constraints. It ends in one combination of the rows, and fresh uniform weights in that combination
+  also bind every witness row to the decoded candidate. The analysis then needs only enough agreeing
+  columns to decode the rows with a bounded number of errors, every round has a round-by-round
+  error, and the verifier opens fewer columns. At Longfellow's mDL parameters our analysis needs 46
+  columns in place of 84.
+- **Grinding.** The prover searches for a nonce before some challenges. In the column round this
+  lowers the number of opened columns. In any other phase whose challenges exceed the target, such
+  as a lookup's, it takes the place of a second draw.
+- **A per-round soundness target** that each application states (see below).
+- **A forked transcript.** Independent parts of a proof are produced and checked on separate
+  threads.
 
-### Linking the two fields
+Fields:
 
-A statement such as the mDL uses two fields: a binary field for hashing and a prime field for
-elliptic-curve arithmetic. Some values, such as a message digest, appear in both, and the proof
-must show that the two copies are equal. GordieHowe has two ways to do this.
+- **Proofs over extensions of small prime fields,** those of the Goldilocks prime and of the
+  Falcon and ML-DSA moduli, which the lattice proofs use. Longfellow V2's applications prove over
+  GF(2^128) and the P-256 base field.
+- **A choice of field link.** GordieHowe links two fields either by a message authentication code,
+  as Longfellow V1 does, or by Longfellow V2's link in the exponent, and each statement picks one.
 
-- **A message authentication code (MAC).** This is the default. It works for any pair of fields
-  and for any use of the linked values.
-- **A link in the exponent,** the technique of Longfellow V2. It gives a smaller proof, and it
-  applies only when the linked values are used by the sumcheck circuit alone.
+Security analysis:
 
-An application chooses between them. The mDL application uses the exponent link at `v2`:
+- **An analysis in the quantum random-oracle model,** machine-checked in Lean (see
+  [Formalization](#formalization)). Longfellow V2's machine-checked analysis is in the classical
+  random-oracle model.
+- **A certifying compiler.** The compiler exports a program and its sumcheck circuits to Lean with
+  certificates, and Lean checks that each circuit enforces the checks assigned to it, accepts the
+  honest input and has its listed shape. The headline theorems use these facts as proved results.
+  At V2 the ML-DSA-44 and Falcon-512 proofs of possession and ring signatures are exported.
+  Longfellow V2's Lean results take its compiled circuits as given.
 
-| mDL, `v2` | Proof (B) | Prove, 1 thread | Prove, 4 threads | Verify, 1 thread | Verify, 4 threads |
-|---|---|---|---|---|---|
-| Exponent link | 98,067 | 63.9 | 25.2 | 17.0 | 7.7 |
-| MAC | 105,312 | 68.7 | 25.0 | 16.9 | 7.7 |
+### Soundness targets
 
-The lattice statements use their linked values in modular arithmetic outside the sumcheck circuit,
-so they keep the MAC.
+Each application states a *per-round soundness target*: the largest probability that one
+round's challenge lets a false statement through. The compiler strengthens rounds until they meet
+it, and stops with an error that names the phase if it cannot. The proofs of possession and the
+ML-DSA-44 and Falcon-512 ring signatures use 2^-123 at `v2` and 2^-251 at `v2q`, and the `v2` mDL uses
+2^-123. Falcon-512's native field at `v2`, F_12289^9, has about 2^122.3 elements, and its rounds
+use 2^-118.5. The highest target is 2/(M - 1), with M the order of the
+smallest field in the proof: 2/(2^128 - 1) for the mDL, about 2^-127 for the other `v2`
+statements over fields of 128 bits or more, about 2^-121.3 for Falcon-512 native at `v2`, about
+2^-255 at `v2q`, and about 2^-252 for the native ML-DSA-44 proofs at `v2q`. Reaching it costs prover time: the `v2` mDL proof
+takes 73.7 ms in place of 63.7 ms on one thread (see the Longfellow comparison).
 
-### Formalization
+## Formalization
 
-The V1 parameter sets have machine-checked security theorems in Lean, and those are unaffected by
-V2.
-
-The V2 Lean development is in progress. The following V2 statements have machine-checked
-theorems:
+These V2 statements have machine-checked theorems in Lean:
 
 - **The ML-DSA-44 and Falcon-512 proofs of possession, emulated,** at `v2` and `v2q`: knowledge
   soundness, completeness, everlasting zero knowledge, unconditional witness indistinguishability
-  and weak online simulation extractability. At `v2` the theorems are in the random-oracle model,
-  and at `v2q` in the quantum random-oracle model. The knowledge-soundness theorems are stated at the per-round
-  errors the compiler exports for each statement. Further theorems certify the bit security of
-  knowledge soundness in the random-oracle model: at least 123.05 bits at
-  `v2` and 191.70 at `v2q`. In the quantum random-oracle model they certify at least 124.24 bits
-  at `v2q`.
+  and weak online simulation extractability, in the random-oracle model at `v2` and the quantum
+  random-oracle model (QROM) at `v2q`. Knowledge soundness is certified at 123.05 bits (ML-DSA-44) and 123.09 bits (Falcon-512) at `v2`
+  and 191.70 bits at `v2q` in the random-oracle model, and 124.24 bits at `v2q` in the QROM. At
+  `v2q` the theorems also include Unruh-style simulation extractability in the QROM.
 - **The ML-DSA-44 and Falcon-512 ring signatures, native and carrier,** at `v2` and `v2q`:
   insider and joint unforgeability, anonymity and completeness.
 
-The other V2 statements have no assembled theorem yet: the native proofs of possession, the
-SLH-DSA proofs of possession and the ECDSA mDL presentation. For these, the soundness targets in this section are figures computed by
-the compiler. The native ML-DSA-44 and Falcon-512 proofs of possession are exported at `v2` and
-`v2q`, and Lean checks their programs and the GKR certificates of their circuits. The mDL at
-`v2` uses a link in the exponent between two of its domains. The V2 export does not yet cover
-this link, so the mDL has no V2 Lean configuration or certificate, and the seal over the link is
-not yet proved.
+Lean also checks the programs and GKR certificates of the native ML-DSA-44 and Falcon-512 proofs
+of possession at `v2` and `v2q`, and of the `v2` mDL. The V1 parameter sets keep their own
+machine-checked theorems.
 
 ## Build and test
 
-Requires an x86-64 Linux host, git, and Nix with flakes; the build enters a
-pinned shell (clang 21, CMake and the libraries) and needs no other tools.
+Requires an x86-64 Linux host, git, and Nix with flakes. The build enters a pinned shell (clang 21,
+CMake and the libraries) and needs no other tools.
 
 ```sh
-scripts/build.sh            # build everything and run every test
+scripts/build.sh                                         # build everything and run every test
 nix develop -c ctest --test-dir build -R MLDSAEmulated   # one test
 ```
 
-`--jobs N` sets the build's parallelism (default: every CPU) and
-`--test-jobs N` CTest's (default at most 8). The post-quantum mDL tests
-at the QROM parameters need about 1.2 GB each. On a 64-core host the
-build and tests take about 20 minutes. Without GFNI and AVX-512, three
-GFNI kernel tests report as skipped.
+`--jobs N` sets the build's parallelism (default: every CPU) and `--test-jobs N` CTest's (default at
+most 8). The post-quantum mDL tests at the QROM parameters need about 1.2 GB each. On a 64-core
+host the build and tests take about 20 minutes. Without GFNI and AVX-512, three GFNI kernel tests report as skipped.
 
-### aarch64
-
-On aarch64, GF(2^128) and GF(2^256) arithmetic uses PMULL and the
-bit-sliced kernels use NEON (`lib/sumcheck/skip_neon.h`); defining
-`PROOFS_NO_NEON` selects the portable code. The aarch64 build is a cross
-build on an x86-64 Linux host, in the flake's `aarch64-cross` shell:
-
-```sh
-scripts/cross_aarch64.sh                # lib/: the benches, report_bench and the aarch64 tests
-scripts/cross_aarch64.sh --baselines    # the ML-DSA and Falcon split baselines
-scripts/cross_aarch64.sh --closure build-aarch64   # the /nix/store paths they load
-```
-
-The flags default to a Cortex-A76 (Raspberry Pi 5) with the crypto
-extension; `AARCH64_CXXFLAGS` sets others, which must keep the crypto
-extension. The executables load the shell's aarch64 libraries from
-`/nix/store`, so the target needs Nix and those store paths:
-`nix-store --export $(nix-store -qR PATH...) | ssh HOST nix-store --import`
-copies the paths `--closure` lists with their dependencies, and
-`nix-store --add-root LINK --realise PATH` on the target keeps each from
-garbage collection. The executables then run there from a copy of the
-build directory.
-The shell's OpenSSL is built with its ARMv8 assembly (SHA-2, AES, PMULL);
-`openssl_asm_test` checks it on the target.
+**aarch64.** `scripts/cross_aarch64.sh` cross-builds the benches and the aarch64 tests on an
+x86-64 host, for a Cortex-A76 with the crypto extension by default (`AARCH64_CXXFLAGS` sets
+others, which must keep the crypto extension). GF(2^k) arithmetic uses PMULL and the bit-sliced kernels use NEON. The executables load
+their libraries from `/nix/store`, and `scripts/cross_aarch64.sh --closure build-aarch64` lists
+the store paths to copy to the target.
 
 ## Running an example
 
 ```sh
-nix develop -c build/bench/mldsa_emulated_bench bench --profile narrow --reps 3
+nix develop -c build/bench/mldsa_emulated_bench bench --profile v2 --reps 3
 ```
 
-Each application has such an executable in `build/bench/`; `--profile
-narrow` selects the ROM parameters, `--profile wide` the QROM
-parameters, and `--profile v2` and `--profile v2q` the V2 parameters (the
-profiles of the V2 proof system's components, at the ROM and at the QROM
-parameters' values; `lib/params/param_sets.h`).
-`lib/gordiehowe/examples/README.md` says which file to read in
-each application.
+Each application has such an executable in `build/bench/`. `--profile v2` and `--profile v2q`
+select V2, and `narrow` and `wide` select V1 (`lib/params/param_sets.h`).
+`lib/gordiehowe/examples/README.md` says which file to read in each application.
 
-## Reproducing the papers' tables
-
-`repro.sh` reruns every measurement behind the papers' tables, and
-`repro.sh --smoke` checks each stage for correctness only. The paper's figures
-were measured on a 128-core AMD EPYC 9754 with no other large jobs running;
-`repro.sh` warns when the host could disturb the timings.
+`repro.sh` reruns the measurements behind the V1 paper's tables, and `repro.sh --smoke` checks
+each stage for correctness only.
 
 ## Layout
 
-- `lib/gordiehowe/`: the language, compiler, proof system and tests;
-  `examples/` holds the applications.
-- `lib/`: also the Longfellow files we modified or derived from, at their
-  Longfellow paths, and our host and library code beside them;
-  `docs/longfellow-changes.md` lists each one and its change.
-- `third_party/longfellow/`: the Longfellow files we use unchanged, from
-  Longfellow at d5e6be77.
-- `comparisons/longfellow/`: the Longfellow baselines, on upstream at
-  d5e6be77.
-- `benchmarks/`, `analysis/`: the benchmark driver, comparisons and table
-  scripts.
+- `lib/gordiehowe/`: the language, compiler, proof system and tests. `examples/` holds the
+  applications.
+- `lib/`: the Longfellow files we modified or derived from, at their Longfellow paths, and our
+  host and library code beside them. `docs/longfellow-changes.md` lists each one and its change.
+- `third_party/longfellow/`: the Longfellow files we use unchanged, from Longfellow at d5e6be77.
+- `comparisons/longfellow/`: the Longfellow baselines, on upstream at d5e6be77.
+- `benchmarks/`, `analysis/`: the benchmark driver, comparisons and table scripts.
 - `formal/`: the Lean library (`formal/README.md`).
 
 ## License
 
-Apache License 2.0 (`LICENSE`). Includes code from Longfellow ZK (Google
-LLC, Apache-2.0) and XKCP (CC0 1.0, one file under the CRYPTOGAMS license);
-see `NOTICE`.
+Apache License 2.0 (`LICENSE`). Includes code from Longfellow ZK (Google LLC, Apache-2.0) and XKCP
+(CC0 1.0, one file under the CRYPTOGAMS license). See `NOTICE`.
