@@ -2,6 +2,8 @@
 
 The holder proves knowledge of a pure FIPS 205 signature under a public key, for any of the 12 SHA2/SHAKE, 128/192/256, f/s parameter sets. The public statement binds the parameter set, key, context, message length and visibility. The message is private by default. Disclosed-message mode binds its exact bytes. A single native GordieHowe proof hides the entire signature, including the randomizer, WOTS+ digits and Merkle addresses. The signing interface in the tests requires OpenSSL 3.5 or later. [FIPS 205, §§9–11](https://doi.org/10.6028/NIST.FIPS.205)
 
+The `main` branch supports SLH-DSA-SHA2-128s and SLH-DSA-SHAKE-128s. Its [README](https://github.com/cmlsharp/gordiehowe#results) has their current timings, proof sizes and peak memory. The figures below were measured earlier, on a different machine.
+
 ## Run
 
 From the repository root, build once in the pinned development shell. The default signature suite is `SLH-DSA-SHAKE-128s`.
