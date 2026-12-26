@@ -16,6 +16,8 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
+#include <cstring>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -29,6 +31,8 @@
 #include "gordiehowe/compiler/plan_export.h"
 #include "gordiehowe/compiler/plan_program.h"
 #include "gordiehowe/compiler/plan_proofs.h"
+#include "gordiehowe/compiler/recipes.h"
+#include "gordiehowe/compiler/test_switches.h"
 #include "gordiehowe/compiler/v2_export.h"
 #include "gordiehowe/examples/shared/domain_profile.h"
 #include "gordiehowe/examples/shared/setup.h"
@@ -69,8 +73,8 @@ struct Emulated {
       CompileProfile cp = mac_profile<P>("gh-link-test");
       cp.exponent_link = link;
       (link ? on : off) = std::make_unique<M>(
-          env.hf, env.af, domain_profile<P>(env.hf, env.rsh),
-          domain_profile<P>(env.af, env.rsa.factory()), 96, cp);
+          env.hf, env.af, published_profile<P>(env.hf, env.rsh),
+          published_profile<P>(env.af, env.rsa.factory()), 96, cp);
     }
   }
 };
@@ -86,14 +90,21 @@ struct Native {
       CompileProfile cp = mac_profile<P>("gh-link-test");
       cp.exponent_link = link;
       (link ? on : off) = std::make_unique<M>(
-          env.hf, env.af, domain_profile<P>(env.hf, env.rsh),
-          domain_profile<P>(env.af, env.rsa), 96, cp);
+          env.hf, env.af, published_profile<P>(env.hf, env.rsh),
+          published_profile<P>(env.af, env.rsa), 96, cp);
     }
   }
 };
 
 template <class T>
 const T &systems() {
+  static const T *t = new T();
+  return *t;
+}
+// The same for the exports: compiled, not loaded.
+template <class T>
+const T &exported() {
+  const compiler::RuntimeRoundtripOff compiled;
   static const T *t = new T();
   return *t;
 }
@@ -118,7 +129,7 @@ TYPED_TEST(ExponentLinkExact, Shape) {
 // program states the link's cross equal with its realization, the linked
 // block of A's circuit and the link circuit, a second circuit of H.
 TYPED_TEST(ExponentLinkExact, ExportAccepted) {
-  const auto &s = systems<TypeParam>();
+  const auto &s = exported<TypeParam>();
   link_testing::expect_export(*s.on->c, 0, 1,
                               {"link-two", "v2", "test", "test", 0, 0});
 }
@@ -127,14 +138,14 @@ TYPED_TEST(ExponentLinkExact, ExportAccepted) {
 // GH_V2_EXPORT_DIR's v2-link-exact/).
 TEST(ExponentLinkExactFixture, Export) {
   using S = Native<V2Params>;
-  link_testing::export_fixture(*systems<S>().on->c,
+  link_testing::export_fixture(*exported<S>().on->c,
                                {"link-exact", V2Params::kId, "test", "test", 0, 0},
                                "v2-link-exact");
 }
 // The link circuit's GKR export: an entry per tree whose product tree the
 // C++ mirror of the Lean check accepts, and tampered records refused.
 TYPED_TEST(ExponentLinkExact, LinkCircuitCertificate) {
-  link_testing::expect_link_gkr(*systems<TypeParam>().on->c, 0,
+  link_testing::expect_link_gkr(*exported<TypeParam>().on->c, 0,
                                 {"link-two", "v2", "test", "test", 0, 0});
 }
 TYPED_TEST(ExponentLinkExact, OffKeepsTheMac) {
@@ -145,7 +156,7 @@ TYPED_TEST(ExponentLinkExact, OffKeepsTheMac) {
 // Honest/Nodes certificate) hold each owned key pad's node in its domain's
 // field: the mask's node of A, which no other value of A has.
 TEST(ExponentLinkExactKeyPads, KindAndHonestNode) {
-  const auto &cs = *systems<Native<V2Params>>().on->c;
+  const auto &cs = *exported<Native<V2Params>>().on->c;
   const compiler::ExportMeta meta{"link-two", "v2", "test", "test", 0, 0};
   const compiler::ProgramData p = compiler::build_program(cs, meta);
   const compiler::ProofModuleData d = compiler::proof_module_data(cs, meta, p);
@@ -160,6 +171,42 @@ TEST(ExponentLinkExactKeyPads, KindAndHonestNode) {
         << v.name << " " << v.node_name;
   }
   EXPECT_EQ(pads, 2u);
+}
+// A link's shape has padding after EXACT: whatever it holds, a recipe
+// writes the same bytes, and they read back as the shape.
+TEST(ExponentLinkExactRuntimeFile, ShapeWithoutPadding) {
+  using F = GF2_128<>;
+  using link::Shape;
+  const F f;
+  auto written = [&](uint8_t padding) {
+    Shape s;
+    s.shared = 5;
+    s.trees = 3;
+    s.exact = true;
+    s.stride = 7;
+    constexpr size_t kFirst = offsetof(Shape, exact) + sizeof(bool);
+    static_assert(offsetof(Shape, group_bits) > kFirst);
+    std::memset(reinterpret_cast<uint8_t *>(&s) + kFirst, padding,
+                offsetof(Shape, group_bits) - kFirst);
+    std::vector<uint8_t> out;
+    compiler::RecipeTables t;
+    compiler::RecipeIo<F> a(out, t, f);
+    a(s);
+    return out;
+  };
+  const std::vector<uint8_t> b = written(0x55);
+  EXPECT_EQ(b, written(0xaa));
+  compiler::ByteReader in(b);
+  compiler::RecipeTables t;
+  compiler::RecipeIo<F> a(in, t, f);
+  Shape s;
+  a(s);
+  EXPECT_TRUE(in.done());
+  EXPECT_EQ(s.shared, 5u);
+  EXPECT_EQ(s.trees, 3u);
+  EXPECT_TRUE(s.exact);
+  EXPECT_EQ(s.group_bits, 0u);
+  EXPECT_EQ(s.stride, 7u);
 }
 TYPED_TEST(ExponentLinkExact, Cheaters) {
   link_testing::expect_cheaters(*systems<TypeParam>().on);

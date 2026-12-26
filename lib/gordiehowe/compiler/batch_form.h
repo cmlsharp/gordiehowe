@@ -393,8 +393,9 @@ std::optional<BatchForm<F>> batch_form(const ExprPtr<F> &e, std::string &why,
     for (const auto &[m, c] : a) {
       std::vector<unsigned> mm;
       for (unsigned j : m)
-        mm.push_back(
-            view_atom(j, gather_node<F>({atoms[j]}, shared.vec(), dims)));
+        mm.push_back(view_atom(
+            j,
+            gather_node<F>({atoms[j]}, ViewIndex{{}, 0, shared.vec()}, dims)));
       std::sort(mm.begin(), mm.end());
       Coef cc;
       if (c.scalar && every) {

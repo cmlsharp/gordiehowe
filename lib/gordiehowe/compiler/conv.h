@@ -64,6 +64,7 @@
 #include "gordiehowe/compiler/batch.h"
 #include "gordiehowe/compiler/lowering.h"
 #include "gordiehowe/compiler/op_counts.h"
+#include "gordiehowe/compiler/op_table.h"
 #include "gordiehowe/compiler/placement.h"
 #include "gordiehowe/core.h"
 #include "gordiehowe/domain.h"
@@ -97,6 +98,8 @@ class SpectralConvMap final : public FieldOperandMap<F> {
     std::shared_ptr<const LinearOperator<F>> op = nullptr;
     // OP's name and parameters (the system digest).
     std::vector<uint8_t> op_id = {};
+    // OP's operator, which a runtime file holds (op_table.h).
+    std::shared_ptr<const OpSpec<F>> spec = nullptr;
     size_t words() const { return R * (op ? in_l : l); }
   };
   SpectralConvMap(const F &f, size_t M, const Elt &psi, Side a, Side b,
@@ -104,6 +107,54 @@ class SpectralConvMap final : public FieldOperandMap<F> {
       : f_(f), ntt_(f, M, psi), psi_(psi), M_(M), a_(std::move(a)),
         b_(std::move(b)), z_at_(z_at), words_(words) {}
   std::string name() const override { return "conv_spectral_product"; }
+  // A runtime file's copy: the length, the root, the sides (each operator
+  // by its kind, op_table.h) and the z words.
+  static std::string state_tag() { return "spectral_conv"; }
+  void save(std::vector<uint8_t> &out) const override {
+    save_state_tag<FieldOperandMap<F>, F, SpectralConvMap>(out);
+    OpTable<F> ops;
+    for (const Side *x : {&a_, &b_})
+      if (x->op) {
+        if (x->spec == nullptr)
+          fail("spectral conv map: an operator without its spec");
+        ops.add(x->spec);
+      }
+    ops.save(out);
+    StateIo<Elt> a(out);
+    size_t M = M_, z_at = z_at_, words = words_;
+    Elt psi = psi_;
+    a(M, psi, z_at, words);
+    bool shared = b_.op != nullptr && b_.op == a_.op;
+    a(shared);
+    for (const Side *x : {&a_, &b_}) {
+      Side c = *x;
+      size_t op = c.spec ? ops.add(c.spec) + 1 : 0;
+      a(c.at, c.R, c.l, c.rows, c.in_l, c.op_id, op);
+    }
+  }
+  static std::shared_ptr<const FieldOperandMap<F>> load_state(const F &f,
+                                                              ByteReader &in) {
+    OpTable<F> ops;
+    ops.load(f, in, {});
+    StateIo<Elt> a(in);
+    size_t M = 0, z_at = 0, words = 0;
+    Elt psi{};
+    bool shared = false;
+    a(M, psi, z_at, words, shared);
+    Side sides[2];
+    for (Side &c : sides) {
+      size_t op = 0;
+      a(c.at, c.R, c.l, c.rows, c.in_l, c.op_id, op);
+      if (!in.ok()) return nullptr;
+      if (op != 0) {
+        c.spec = ops.at(op - 1);
+        c.op = c.spec->make(OpArgs{});
+      }
+    }
+    if (shared) sides[1].op = sides[0].op;
+    return std::make_shared<SpectralConvMap>(f, M, psi, std::move(sides[0]),
+                                             std::move(sides[1]), z_at, words);
+  }
   std::vector<uint8_t> params() const override {
     std::vector<uint8_t> out;
     put_u64(out, M_);
@@ -139,8 +190,8 @@ class SpectralConvMap final : public FieldOperandMap<F> {
                            w[z_at_ + b * M_ + j]};
     return out;
   }
-  void adjoint(const F &f, const std::vector<Elt> &weight,
-               const std::vector<Elt> &u, std::vector<Elt> &a,
+  void adjoint(const F &f, const parallel::Buffer<Elt> &weight,
+               const std::vector<Elt> &u, parallel::Buffer<Elt> &a,
                Elt &constant) const override {
     a.assign(words(), f.zero());
     constant = f.zero();
@@ -174,7 +225,7 @@ class SpectralConvMap final : public FieldOperandMap<F> {
   // A += the words' part of G, the adjoint on side S's entries: G itself,
   // or OP^T G.
   static void words_adjoint(const F &f, const Side &s,
-                            const std::vector<Elt> &g, std::vector<Elt> &a) {
+                            const std::vector<Elt> &g, parallel::Buffer<Elt> &a) {
     if (!s.op) {
       for (size_t i = 0; i < g.size(); ++i) f.add(a[s.at + i], g[i]);
       return;
@@ -212,6 +263,98 @@ class SpectralConvMap final : public FieldOperandMap<F> {
 };
 
 // The conv lowering of one domain (realize_convs).
+// The conv realizations' closures as data (recipes.h's RecipeFn).
+namespace conv_recipes {
+
+// C = conv(x, y) row by row, operands of LA and LB coordinates: by the
+// negacyclic transform of length M when PSI is given, schoolbook
+// otherwise.
+template <class F>
+struct Product {
+  struct Params {
+    size_t la = 0, lb = 0, m = 0;
+    std::optional<typename F::Elt> psi;
+    template <class A>
+    void fields(A &a) {
+      a(la, lb, m, psi);
+    }
+  };
+  static auto make(const Params &p, const F &f, const RecipeEnv &) {
+    using Elt = typename F::Elt;
+    const F *pf = &f;
+    const size_t la = p.la, lb = p.lb, M = p.m;
+    const std::optional<Elt> psi = p.psi;
+    return [pf, la, lb, M, psi](const Tensor<Elt> &x, const Tensor<Elt> &y) {
+      const F &f = *pf;
+      const size_t lo = la + lb - 1;
+      const size_t rows = x.size() / la;
+      std::vector<Elt> c(rows * lo, f.zero());
+      if constexpr (ops::kFieldNtt<F>) {
+        if (psi) {
+          const ops::NegacyclicNtt<F> ntt(f, M, *psi);
+          std::vector<Elt> u(M), v(M);
+          for (size_t r = 0; r < rows; ++r) {
+            std::fill(u.begin(), u.end(), f.zero());
+            std::fill(v.begin(), v.end(), f.zero());
+            std::copy(x.begin() + r * la, x.begin() + (r + 1) * la, u.begin());
+            std::copy(y.begin() + r * lb, y.begin() + (r + 1) * lb, v.begin());
+            ntt.forward(u);
+            ntt.forward(v);
+            for (size_t j = 0; j < M; ++j) u[j] = f.mulf(u[j], v[j]);
+            ntt.inverse(u);
+            std::copy(u.begin(), u.begin() + long(lo), c.begin() + r * lo);
+          }
+          return c;
+        }
+      }
+      for (size_t r = 0; r < rows; ++r)
+        for (size_t u = 0; u < la; ++u)
+          for (size_t v = 0; v < lb; ++v)
+            f.add(c[r * lo + u + v], f.mulf(x[r * la + u], y[r * lb + v]));
+      return c;
+    };
+  }
+};
+
+// z = NTT_M(x) NTT_M(y) row by row (the batch form's committed spectra).
+template <class F>
+struct Spectra {
+  struct Params {
+    size_t la = 0, lb = 0, m = 0;
+    typename F::Elt psi{};
+    template <class A>
+    void fields(A &a) {
+      a(la, lb, m, psi);
+    }
+  };
+  static auto make(const Params &p, const F &f, const RecipeEnv &) {
+    using Elt = typename F::Elt;
+    const F *pf = &f;
+    const size_t la = p.la, lb = p.lb, M = p.m;
+    const Elt psi = p.psi;
+    return [pf, la, lb, M, psi](const Tensor<Elt> &x, const Tensor<Elt> &y) {
+      const F &f = *pf;
+      const ops::NegacyclicNtt<F> ntt(f, M, psi);
+      const size_t rows = x.size() / la;
+      std::vector<Elt> z;
+      z.reserve(rows * M);
+      std::vector<Elt> u(M), v(M);
+      for (size_t r = 0; r < rows; ++r) {
+        std::fill(u.begin(), u.end(), f.zero());
+        std::fill(v.begin(), v.end(), f.zero());
+        std::copy(x.begin() + r * la, x.begin() + (r + 1) * la, u.begin());
+        std::copy(y.begin() + r * lb, y.begin() + (r + 1) * lb, v.begin());
+        ntt.forward(u);
+        ntt.forward(v);
+        for (size_t j = 0; j < M; ++j) z.push_back(f.mulf(u[j], v[j]));
+      }
+      return z;
+    };
+  }
+};
+
+}  // namespace conv_recipes
+
 template <class F, class S>
 class ConvRealizer : Lowering {
   using Elt = typename F::Elt;
@@ -408,36 +551,7 @@ class ConvRealizer : Lowering {
   Ref<F> commit_product(const std::string &nm, const Shape &out,
                         const ExprPtr<F> &a, const ExprPtr<F> &b, size_t la,
                         size_t lb, size_t M, const std::optional<Elt> &psi) {
-    const F *pf = &f_;
-    auto fn = [pf, la, lb, M, psi](const Tensor<Elt> &x, const Tensor<Elt> &y) {
-      const F &f = *pf;
-      const size_t lo = la + lb - 1;
-      const size_t rows = x.size() / la;
-      std::vector<Elt> c(rows * lo, f.zero());
-      if constexpr (ops::kFieldNtt<F>) {
-        if (psi) {
-          const ops::NegacyclicNtt<F> ntt(f, M, *psi);
-          std::vector<Elt> u(M), v(M);
-          for (size_t r = 0; r < rows; ++r) {
-            std::fill(u.begin(), u.end(), f.zero());
-            std::fill(v.begin(), v.end(), f.zero());
-            std::copy(x.begin() + r * la, x.begin() + (r + 1) * la, u.begin());
-            std::copy(y.begin() + r * lb, y.begin() + (r + 1) * lb, v.begin());
-            ntt.forward(u);
-            ntt.forward(v);
-            for (size_t j = 0; j < M; ++j) u[j] = f.mulf(u[j], v[j]);
-            ntt.inverse(u);
-            std::copy(u.begin(), u.begin() + long(lo), c.begin() + r * lo);
-          }
-          return c;
-        }
-      }
-      for (size_t r = 0; r < rows; ++r)
-        for (size_t u = 0; u < la; ++u)
-          for (size_t v = 0; v < lb; ++v)
-            f.add(c[r * lo + u + v], f.mulf(x[r * la + u], y[r * lb + v]));
-      return c;
-    };
+    const auto fn = recipe_fn<conv_recipes::Product<F>>({la, lb, M, psi});
     const auto deps = depends_on(Expr<F>(a), Expr<F>(b));
     if (in_sub(a) && in_sub(b))
       return Ref<F>(priv(d_, Subfield{}, nm, out, deps, fn));
@@ -580,7 +694,7 @@ class ConvRealizer : Lowering {
     rel.operands = 3;
     rel.monomials = {{f_.one(), {0, 1}}, {f_.mone(), {2}}};
     std::vector<FieldBatchPart<CF>> parts = {
-        {rel, AffineOperandMap<CF>::columns(cf, rel.name, 3, B * M)}};
+        {rel, std::make_shared<const ColumnMap<CF>>(cf, rel.name, 3, B * M)}};
     OpCounts w = batch_ops<F, typename S::Hash>(
         cf,
         std::make_shared<FieldOperands<CF>>(cf, std::move(parts),
@@ -655,25 +769,7 @@ class ConvRealizer : Lowering {
     const size_t lo = la + lb - 1;
     std::vector<size_t> zdims = out;
     zdims.back() = M;
-    const F *pf = &f_;
-    auto fn = [pf, la, lb, M, psi](const Tensor<Elt> &x, const Tensor<Elt> &y) {
-      const F &f = *pf;
-      const ops::NegacyclicNtt<F> ntt(f, M, psi);
-      const size_t rows = x.size() / la;
-      std::vector<Elt> z;
-      z.reserve(rows * M);
-      std::vector<Elt> u(M), v(M);
-      for (size_t r = 0; r < rows; ++r) {
-        std::fill(u.begin(), u.end(), f.zero());
-        std::fill(v.begin(), v.end(), f.zero());
-        std::copy(x.begin() + r * la, x.begin() + (r + 1) * la, u.begin());
-        std::copy(y.begin() + r * lb, y.begin() + (r + 1) * lb, v.begin());
-        ntt.forward(u);
-        ntt.forward(v);
-        for (size_t j = 0; j < M; ++j) z.push_back(f.mulf(u[j], v[j]));
-      }
-      return z;
-    };
+    const auto fn = recipe_fn<conv_recipes::Spectra<F>>({la, lb, M, psi});
     const auto z = priv(d_, Subfield{}, nm + ".z", Shape(zdims),
                         depends_on(Expr<F>(a), Expr<F>(b)), fn);
     const auto &N = b_.system().graph().nodes;
@@ -690,6 +786,7 @@ class ConvRealizer : Lowering {
         // The operator has no dependencies (row_view), so it instantiates
         // from none.
         s.op = v.op->make(OpArgs{});
+        s.spec = v.op;
         put_str(s.op_id, v.op->name);
         put_u64(s.op_id, v.op->params.size());
         s.op_id.insert(s.op_id.end(), v.op->params.begin(),
@@ -707,6 +804,7 @@ class ConvRealizer : Lowering {
     } else if (sa.op) {
       // One instance of the shared operator.
       sb.op = sa.op;
+      sb.spec = sa.spec;
     }
     tables.push_back(Ref<F, Subfield<>, Committed>(z));
     const size_t z_at = words;

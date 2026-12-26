@@ -8,6 +8,11 @@
 // depends_on, uncommitted expressions, staged operators in circuit-placed
 // predicates, and their errors.
 
+#include <algorithm>
+#include <random>
+#include <tuple>
+#include <vector>
+
 #include "gordiehowe/tests/gordiehowe_test.h"
 
 namespace proofs::gordiehowe {
@@ -324,6 +329,80 @@ TEST(GordieHoweExprOps, ViewsAndAxes) {
 // The errors: shapes that do not broadcast, a bad axis, words of other
 // shapes, a constant wider than the words, an index past the coordinates,
 // parts that do not concatenate.
+// ViewIndex's walk gives the runs that extending each run entry by entry
+// gives, and its other reads agree with the entries.
+TEST(GordieHoweExprOps, ViewIndexRunsAreMaximalAndInOrder) {
+  using Run = std::tuple<size_t, size_t, ptrdiff_t>;
+  std::mt19937 r(11);
+  for (int t = 0; t < 20000; ++t) {
+    ViewIndex x;
+    x.first = r() % 7;
+    const size_t kinds = 1 + r() % 4;
+    for (size_t a = 0; a < kinds; ++a) {
+      AxisMap m{r() % 30 == 0 ? 0 : 1 + r() % 4, r() % 9, {}};
+      if (r() % 4 == 0)
+        for (size_t i = 0; i < m.count; ++i) m.at.push_back(r() % 6);
+      x.axes.push_back(m);
+    }
+    if (r() % 3 == 0) {
+      // A transpose, whose axes continue one another.
+      const size_t p = 1 + r() % 4, q = 1 + r() % 4, w = 1 + r() % 4;
+      x.axes = {{q, w, {}}, {p, q * w, {}}, {w, 1, {}}};
+    }
+    if (r() % 3 == 0) {
+      // A concatenation along the middle axis; its entries, by definition.
+      const size_t p = r() % 4, w = 1 + r() % 3, parts = 1 + r() % 3;
+      std::vector<std::vector<size_t>> dims;
+      for (size_t k = 0; k < parts; ++k) dims.push_back({p, r() % 4, w});
+      x = view_maps::concat(dims, 1).idx;
+      std::vector<size_t> want;
+      for (size_t o = 0; o < p; ++o) {
+        size_t base = 0;
+        for (const auto &d : dims) {
+          for (size_t k = 0; k < d[1] * w; ++k)
+            want.push_back(base + o * d[1] * w + k);
+          base += p * d[1] * w;
+        }
+      }
+      ASSERT_EQ(x.entries(), want);
+    }
+    if (r() % 5 == 0) x = ViewIndex{{}, 0, x.entries()};
+    const std::vector<size_t> e = x.entries();
+    ASSERT_EQ(x.size(), e.size());
+    std::vector<Run> want, got;
+    for (size_t i = 0; i < e.size();) {
+      size_t n = 1;
+      const ptrdiff_t d =
+          i + 1 < e.size() ? ptrdiff_t(e[i + 1]) - ptrdiff_t(e[i]) : 0;
+      while (i + n < e.size() &&
+             ptrdiff_t(e[i + n]) - ptrdiff_t(e[i + n - 1]) == d)
+        ++n;
+      want.push_back({e[i], n, d});
+      i += n;
+    }
+    x.for_runs([&](size_t s, size_t n, ptrdiff_t d) {
+      got.push_back({s, n, d});
+    });
+    ASSERT_EQ(got, want);
+    bool consecutive = true;
+    for (size_t i = 0; i < e.size(); ++i) consecutive &= e[i] == e[0] + i;
+    EXPECT_EQ(x.consecutive(), consecutive);
+    if (!e.empty()) {
+      EXPECT_EQ(x.front(), e[0]);
+      EXPECT_EQ(x.max(), *std::max_element(e.begin(), e.end()));
+    }
+  }
+}
+// Views along axes read the coordinates the axes say.
+TEST(GordieHoweExprOps, AlongAxes) {
+  const Vec v = ints({0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11});
+  const Expr<AF, Subfield<>> x(as_expr(
+      Ref<AF, Subfield<>, Committed>{0, 12, &env().af, nullptr, {12}}));
+  const auto t = expr_internal::along_axes(x, {{3, 2, {}}, {2, 6, {}}, {2, 0, {1, 0}}});
+  EXPECT_EQ(t.dims(), (std::vector<size_t>{3, 2, 2}));
+  EXPECT_EQ(eval(t.node, {v}), ints({1, 0, 7, 6, 3, 2, 9, 8, 5, 4, 11, 10}));
+  EXPECT_THROW(expr_internal::along_axes(x, {{2, 12, {}}}), CompileError);
+}
 TEST(GordieHoweExprOps, ShapeErrors) {
   const AF &f = env().af;
   const Ref<AF, Subfield<>, Committed> x{0, 6, &f, nullptr, {2, 3}};
@@ -479,6 +558,41 @@ TEST(GordieHoweExprOps, HandlesConvertToExpressions) {
   auto negate = [](const Expr<AF, Bit> &x) { return ~x; };
   EXPECT_EQ(eval(negate(b).node, {ints({1, 0})}), ints({0, 1}));
   EXPECT_EQ(eval(e.node, {ints({1, 0})}), ints({1, 0}));
+}
+
+// concat over values of several axes, on each axis: one view, whose
+// coordinate k is that of the part and the index along AXIS that k names.
+TEST(GordieHoweExprOps, ConcatOfPartsReadsTheirCoordinates) {
+  Sys s("gh-concat-parts");
+  auto &A = s.domain(env().profile(), "A");
+  for (size_t axis = 0; axis < 3; ++axis) {
+    std::vector<Ref<AF, Subfield<>, Committed>> parts;
+    std::vector<size_t> dims = {2, 3, 4};
+    std::vector<std::pair<size_t, size_t>> along;
+    for (size_t n : {3, 1, 2}) {
+      dims[axis] = n;
+      for (size_t i = 0; i < n; ++i) along.push_back({parts.size(), i});
+      parts.push_back(A.priv(Subfield{},
+                             "p" + std::to_string(axis) + std::to_string(n),
+                             Shape(dims)));
+    }
+    dims[axis] = along.size();
+    std::vector<std::pair<size_t, size_t>> want;
+    for (size_t a = 0; a < dims[0]; ++a)
+      for (size_t b = 0; b < dims[1]; ++b)
+        for (size_t c = 0; c < dims[2]; ++c) {
+          std::array<size_t, 3> x = {a, b, c};
+          const auto [p, i] = along[x[axis]];
+          x[axis] = i;
+          const auto d = parts[p].dims();
+          want.push_back({parts[p].id, (x[0] * d[1] + x[1]) * d[2] + x[2]});
+        }
+    const auto all = concat(parts, axis);
+    EXPECT_EQ(all.dims(), dims);
+    const auto *src = A.view_sources(all.id);
+    ASSERT_NE(src, nullptr);
+    EXPECT_EQ(src->list(), want) << axis;
+  }
 }
 
 // A linear operator applies to an affine expression with a constant term:

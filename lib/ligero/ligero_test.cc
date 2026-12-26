@@ -131,8 +131,8 @@ public:
                   size_t n, size_t m)
       : real_(std::move(real)), should_fail_(should_fail), n_(n), m_(m) {}
 
-  void interpolate(Elt y[]) const {
-    real_->interpolate(y);
+  void interpolate(Elt y[], bool subfield_only = false) const {
+    real_->interpolate(y, subfield_only);
     if (should_fail_ && m_ > n_) {
       Elt first = y[n_];
       for (size_t i = n_; i < m_ - 1; ++i) {
@@ -152,6 +152,11 @@ template <class Field, class RealFactory> class BadReedSolomonFactory {
 public:
   BadReedSolomonFactory(const RealFactory &real, int fail_idx)
       : real_(real), fail_idx_(fail_idx), calls_(std::make_shared<int>(0)) {}
+
+  static constexpr bool kDistinctPoints = RealFactory::kDistinctPoints;
+  template <class Elt> void points(Elt y[], size_t m) const {
+    real_.points(y, m);
+  }
 
   auto make(size_t n, size_t m) const {
     auto real_interp = real_.make(n, m);

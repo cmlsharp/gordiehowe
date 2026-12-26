@@ -253,7 +253,7 @@ inline void native_shape_inputs(const Scope &cs) {
       {Root::kPredicateRight, "signature.equation.realized", {}});
   request_value("signature.equation.realized.constant.right");
   // The naming schema (falcon_names.h).
-  inputs.naming = examples::falcon::falcon_native_names();
+  inputs.naming = examples::falcon::falcon_native_names;
   cs.shape_inputs(inputs);
 }
 
@@ -262,17 +262,31 @@ inline void native_shape_inputs(const Scope &cs) {
 // The relation over the statement ST and the witness W. The norm is
 // declared before the encoding budget, so its range requests come first;
 // the MAC lowering's come last.
+// The system's domains at the set S, H then A: the relation declares
+// them, and so does a verifier that loads the system without it
+// (load_verifier).
+template <class P, class S>
+auto falcon_native_domains(typename Env<P>::Sys &cs, const Env<P> &env) {
+  // The set's entry of the application's targets (Falcon-512, Falcon-1024).
+  const param_sets::ApplicationRounds &rounds =
+      P::kFormat.falcon_native[S::kN == 512 ? 0 : 1];
+  auto &H = cs.domain(domain_profile<P>(env.hf, env.rsh, rounds.hash), "H");
+  auto &A = cs.domain(domain_profile<P>(env.af, env.rsa, rounds.odd), "A");
+  return std::tie(H, A);
+}
+// The system's name.
+template <class S>
+std::string falcon_native_name() {
+  return std::string(S::kTag) + "-native-possession";
+}
+
 template <class P, class S>
 void falcon_native_relation(typename Env<P>::Sys &cs, const Env<P> &env,
                             FalconStatement<S, In> st, FalconWitness<S, In> w,
                             size_t max_bytes) {
-  // The set's entry of the application's targets (Falcon-512, Falcon-1024).
-  const param_sets::ApplicationRounds &rounds =
-      P::kFormat.falcon_native[S::kN == 512 ? 0 : 1];
+  auto [H, A] = falcon_native_domains<P, S>(cs, env);
   const auto hash = examples::falcon::falcon_hash_domain<S>(
-      cs, domain_profile<P>(env.hf, env.rsh, rounds.hash), w.nonce, w.message,
-      w.msg_length, max_bytes);
-  auto &A = cs.domain(domain_profile<P>(env.af, env.rsa, rounds.odd), "A");
+      cs, H, w.nonce, w.message, w.msg_length, max_bytes);
   const auto key = examples::falcon::emulated::falcon_key(A, st.hhat);
   const auto c_A =
       examples::falcon::emulated::crossing(cs.scope("crossing"), A, hash.c_H);
@@ -298,7 +312,7 @@ Relation<FalconStatement<S, Value>, FalconWitness<S, Value>> falcon_native(
                         FalconWitness<S, In> w) {
         falcon_native_relation<P, S>(cs, env, st, w, max_bytes);
       },
-      std::string(S::kTag) + "-native-possession", FalconStatement<S, Value>{},
+      falcon_native_name<S>(), FalconStatement<S, Value>{},
       examples::falcon::falcon_witness_shape<S>(max_bytes), build.compile);
 }
 

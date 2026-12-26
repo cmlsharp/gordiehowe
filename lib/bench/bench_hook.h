@@ -9,13 +9,18 @@
 //
 // Once per statement, outside every timer, the worker prints
 //   GH_SETUP config=C profile=P R=R build=MS compile=MS prepare=MS setup=MS
-//            runtime=compiled|loaded runtime_bytes=N
+//            runtime=compiled|loaded runtime_bytes=N seal=0|1
+//            target=<domain>:N[f],...
 // (build: the relation's graph; compile: its lowering and compile(), which
 // the relation runs once as it is built; prepare: the statement's
 // prepare, of which setup is the cached public computation, the ring's
 // decode; runtime: whether the system was compiled or loaded from a
 // runtime file (system.h's load), and runtime_bytes that file's size, 0
-// without one), then the system's protocol hash (its field profile's)
+// without one; seal: whether the system's proofs end with the seal; target:
+// the per-round target each domain was compiled at, in half bits (246:
+// 2^-123), with an f where it is a published set's fallback; the split
+// stages' compile line has seal and target too), then the system's protocol
+// hash (its field profile's)
 //   PQ_HASH {"config":C,"profile":P,"ring":R,"hash":{"name":"SHA-256",
 //            "digest_bytes":32,"proof_salt_bytes":32,"leaf_salt_bytes":64,
 //            "fs_stream_extra_bytes":206848}}
@@ -112,6 +117,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -167,6 +173,10 @@ struct Setup {
   const char *profile = "";
   size_t ring = 0;
   double build = 0, compile = 0;
+  // Where the split stages' load starts: after the example (the signature,
+  // keys or credential to prove) is prepared, before the first step of the
+  // system's construction. Every WITH_SYSTEM of split_commands sets it.
+  Clock::time_point load_start{};
   // Set for a ring: each run prints its GH_RING_SPLIT line.
   std::optional<RingSplit> ring_split;
 };
@@ -561,15 +571,52 @@ void print_batches(const BasicCompiledSystem<S> &cs, const Setup &su) {
   }
 }
 
+// The compiled system's seal and each domain's per-round target, as
+// GH_SETUP and the split compile line print them.
+template <class S>
+std::string strength(const BasicCompiledSystem<S> &cs) {
+  std::string out = std::string(" seal=") + (cs.sealed() ? "1" : "0") +
+                    " target=";
+  for (size_t d = 0; d < cs.num_domains(); ++d) {
+    const DomainPlan p = cs.compiled_domain(d).plan();
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "%g", 2 * p.target);
+    out += (d ? "," : "") + cs.domain(d).name + ":" + buf +
+           (p.target_fallback ? "f" : "");
+  }
+  return out;
+}
+
+// Refuses the compiled system CS at a V2 set (the profile id PROFILE)
+// without that set's seal or label: its records would name parameters it does
+// not have. --unsealed-ablation names it a measurement.
+template <class S>
+void require_set(const BasicCompiledSystem<S> &cs, const std::string &profile) {
+  if (bench::unsealed_ablation()) return;
+  auto check_set = [&]<class P>(P) {
+    if (profile != P::kId || (cs.sealed() && cs.param_set() == P::kDigestLabel))
+      return;
+    throw bench::UsageError(
+        "the system '" + cs.profile_name() + "' at " + profile +
+        " has " + (cs.sealed() ? "the" : "no") + " seal and the label '" +
+        cs.param_set() + "': it is not the set's (compile it with "
+        "mac_profile, or name the measurement with --unsealed-ablation)");
+  };
+  check_set(param_sets::V2Params{});
+  check_set(param_sets::V2QParams{});
+}
+
 template <class S>
 void print_params(const BasicCompiledSystem<S> &cs, const Setup &su,
                   const Options &opts, double prepare, double setup) {
+  require_set(cs, su.profile);
   // Whether the system was compiled or loaded from a runtime file, and
   // that file's size (0 without one).
   std::printf("GH_SETUP config=%s profile=%s R=%zu build=%.3f compile=%.3f "
-              "prepare=%.3f setup=%.3f runtime=%s runtime_bytes=%zu\n",
+              "prepare=%.3f setup=%.3f runtime=%s runtime_bytes=%zu%s\n",
               su.config, su.profile, su.ring, su.build, su.compile, prepare,
-              setup, cs.loaded() ? "loaded" : "compiled", cs.runtime_bytes());
+              setup, cs.loaded() ? "loaded" : "compiled", cs.runtime_bytes(),
+              strength(cs).c_str());
   if (opts.report) std::printf("%s\n", cs.report().c_str());
   // Measurement: under GH_V2_LAYERS, one GH_V2_LAYER line per layer of
   // each domain's single-hand GKR (v2_record.h): its rounds, wires,
@@ -945,21 +992,27 @@ inline std::string export_dir(const bench::Flags &f) {
 // (compile_options.h's runtime_directory: DIR/<system>.runtime.ghc):
 //   compile  builds and compiles the system and writes its runtime file
 //            in DIR
-//   prove    builds the relation and loads the system from DIR's file,
-//            then the witness, the prover's prepare, commit and prove, and
-//            writes the proof to --proof FILE
-//   verify   builds the relation and loads the system from DIR's file,
-//            reads --proof FILE, prepares the statement and verifies: exit
-//            0 when it accepts, 1 when it rejects (a proof that fails to
-//            parse included)
+//   prove    declares the relation in a witness pass and loads the system
+//            from DIR's file, then the witness, the prover's prepare,
+//            commit and prove; writes the proof to --proof FILE and the
+//            statement (statement_bytes) to FILE.statement
+//   verify   declares the system's domains only and loads the system
+//            from DIR's file (load_verifier: no relation code runs), reads
+//            the statement from FILE.statement and --proof FILE, prepares
+//            the statement and verifies: exit 0 when it accepts, 1 when it
+//            rejects (a proof that fails to parse included)
 // A prove or verify stage whose file is missing or does not load (another
 // relation, profile or compiler build, or a corrupted file) fails with the
 // loader's error (exit 3). prove with --runtime "" compiles in its own
 // process: the same-process comparison.
 //
-// A load still runs the relation code and the lowerings (their closures
-// cannot be stored) and builds the domains from the file's stored state;
-// it plans, emits and schedules nothing. That is the stage's "load". The
+// The prover's load declares the relation in a witness pass (core.h's
+// WitnessPass: its nodes and generators, no constraints), takes the
+// lowerings' nodes and generators from the file's recipes and builds the
+// domains from the file's stored state; it lowers, plans, emits and
+// schedules nothing. The verifier's load declares the domains and takes
+// every node, and the public values' generators, from the file. That is
+// the stage's "load". The
 // prover's per-proof work and the verifier's prepare (its setup, e.g.
 // ML-DSA's ExpandA) are the stage's own, as in prove_once. Each stage
 // prints one line, times in ms and memory in kB (bench/memory.h: VmHWM,
@@ -974,7 +1027,8 @@ inline std::string export_dir(const bench::Flags &f) {
 //            MEM
 // where MEM is hwm=KB rss=KB heap_used=KB heap_held=KB and KIND is loaded
 // (or compiled, with --runtime ""). load is the system's construction
-// (build and compile, or build and load), witness, commit and prove are
+// (build and compile, or build and load) without the example's preparation
+// (Setup's load_start), witness, commit and prove are
 // prove_once's terms (commit with setup_p in it), verify is the verify()
 // call (setup_v apart). The prover time is witness + commit + prove; the
 // verifier's is setup_v + verify.
@@ -1023,6 +1077,15 @@ int split_prove(const BasicCompiledSystem<S> &cs,
     std::fprintf(stderr, "GH_SPLIT: cannot write %s\n", out.c_str());
     return 1;
   }
+  const std::string st_path = out + ".statement";
+  const std::filesystem::path sp(st_path);
+  const std::string why = compiler::write_file(
+      sp.has_parent_path() ? sp.parent_path().string() : ".", st_path,
+      statement_bytes(cs, statement));
+  if (!why.empty()) {
+    std::fprintf(stderr, "GH_SPLIT: %s\n", why.c_str());
+    return 1;
+  }
   std::printf("GH_SPLIT stage=prove config=%s profile=%s load=%.3f runtime=%s "
               "witness=%.3f assemble=%.3f setup_p=%.3f commit=%.3f "
               "prove=%.3f bytes=%zu",
@@ -1038,15 +1101,18 @@ int split_prove(const BasicCompiledSystem<S> &cs,
 
 // The verify stage on CS (see above). Returns the exit status.
 template <class S>
-int split_verify(const BasicCompiledSystem<S> &cs,
-                 const BasicAssignment<S> &statement, const Setup &su,
+int split_verify(const BasicCompiledSystem<S> &cs, const Setup &su,
                  double load, const bench::ProcMemory &ml,
                  const std::string &in) {
-  const auto proof = compiler::read_file(in);
-  if (!proof) {
-    std::fprintf(stderr, "GH_SPLIT: cannot read %s\n", in.c_str());
+  const auto proof_file = compiler::read_file(in);
+  const auto st_file = compiler::read_file(in + ".statement");
+  if (!proof_file || !st_file) {
+    std::fprintf(stderr, "GH_SPLIT: cannot read %s or its statement\n",
+                 in.c_str());
     return 2;
   }
+  const std::vector<uint8_t> proof = proof_file->copy();
+  const BasicAssignment<S> statement = read_statement(cs, st_file->copy());
   VerifyTimes vt;
   double setup_v = 0, verify = 0;
   bool ok = false;
@@ -1056,7 +1122,7 @@ int split_verify(const BasicCompiledSystem<S> &cs,
     setup_v = ms_since(t0);
     const auto t1 = Clock::now();
     try {
-      ok = prep.verify(*proof, &vt);
+      ok = prep.verify(proof, &vt);
     } catch (const std::exception &e) {
       std::fprintf(stderr, "GH_SPLIT: verify threw: %s\n", e.what());
       ok = false;
@@ -1067,7 +1133,7 @@ int split_verify(const BasicCompiledSystem<S> &cs,
   std::printf("GH_SPLIT stage=verify config=%s profile=%s load=%.3f runtime=%s "
               "setup_v=%.3f verify=%.3f verify_parse=%.3f bytes=%zu ok=%d",
               su.config, su.profile, load, runtime_kind(cs.loaded()), setup_v,
-              verify, vt.parse, proof->size(), int(ok));
+              verify, vt.parse, proof.size(), int(ok));
   print_memory("_load", ml);
   print_memory("", m);
   std::printf("\n");
@@ -1076,10 +1142,12 @@ int split_verify(const BasicCompiledSystem<S> &cs,
 }
 
 // One stage (STAGE: "compile", "prove" or "verify") of the application
-// WITH_SYSTEM builds (as bench_command's).
-template <class WithSystem>
+// WITH_SYSTEM builds (as bench_command's); the verify stage's system is
+// the one WITH_VERIFIER declares (its domains only: (profile, fn) calls
+// fn(s, compile profile, setup) with the system s).
+template <class WithSystem, class WithVerifier>
 int split_command(const std::string &stage, const bench::Flags &f,
-                  WithSystem with_system) {
+                  WithSystem with_system, WithVerifier with_verifier) {
   const bool compiling = stage == "compile";
   const std::string dir = f.str("runtime");
   if (dir.empty() && stage != "prove")
@@ -1090,14 +1158,36 @@ int split_command(const std::string &stage, const bench::Flags &f,
   runtime_directory() = RuntimeDirectory{dir, !compiling};
   const std::string profile = bench::apply_common_flags(f);
   int status = 0;
-  const auto t0 = Clock::now();
+  // A stage that loads its runtime file declares the relation in a
+  // witness pass (core.h's WitnessPass): the file holds the constraints.
+  std::optional<WitnessPass> witness_pass;
+  if (stage == "prove" && !dir.empty()) witness_pass.emplace();
   try {
+    if (stage == "verify") {
+      const auto t0 = Clock::now();
+      param_sets::with_profile(profile, [&](auto p) {
+        with_verifier(p, [&](auto &s, const CompileProfile &cp,
+                             const Setup &su) {
+          const auto c =
+              load_verifier(s, cp, runtime_path(dir, s.system_name()));
+          const double load = ms_since(t0);
+          require_set(*c, su.profile);
+          const bench::ProcMemory ml = bench::proc_memory();
+          status = split_verify(*c, su, load, ml, proof);
+        });
+      });
+      runtime_directory() = RuntimeDirectory{};
+      return status;
+    }
     param_sets::with_profile(profile, [&](auto p) {
       with_system(p, [&](const auto &c, const auto &statement, auto witness,
                          const Setup &su) {
+        if (su.load_start == Clock::time_point{})
+          throw std::logic_error("split_command: no load_start");
         // A prover's load includes what only the prover reads.
         if (stage == "prove") c.prepare_prover();
-        const double load = ms_since(t0);
+        const double load = ms_since(su.load_start);
+        require_set(c, su.profile);
         const bench::ProcMemory ml = bench::proc_memory();
         // A diagnostic: GH_SPLIT_STOP_AFTER_LOAD ends the process right
         // after the load (no destructors), so that a heap profiler's
@@ -1114,16 +1204,15 @@ int split_command(const std::string &stage, const bench::Flags &f,
         }
         if (compiling) {
           std::printf("GH_SPLIT stage=compile config=%s profile=%s load=%.3f "
-                      "build=%.3f compile=%.3f runtime=%s runtime_bytes=%zu",
+                      "build=%.3f compile=%.3f runtime=%s runtime_bytes=%zu%s",
                       su.config, su.profile, load, su.build, su.compile,
-                      runtime_kind(c.loaded()), c.runtime_bytes());
+                      runtime_kind(c.loaded()), c.runtime_bytes(),
+                      strength(c).c_str());
           print_memory("_load", ml);
           std::printf("\n");
           std::fflush(stdout);
-        } else if (stage == "prove") {
-          status = split_prove(c, statement, witness, su, load, ml, proof);
         } else {
-          status = split_verify(c, statement, su, load, ml, proof);
+          status = split_prove(c, statement, witness, su, load, ml, proof);
         }
       });
     });
@@ -1137,11 +1226,14 @@ int split_command(const std::string &stage, const bench::Flags &f,
 
 // The three stages as commands of an application's bench executable.
 // SYSTEMS(f) returns the application's WITH_SYSTEM for the flags F (as the
-// serve and bench commands take it); EXTRA declares the application's own
-// flags (its ablations, parameter set, sizes).
-template <class Systems>
+// serve and bench commands take it), VERIFIERS(f) its WITH_VERIFIER (the
+// system's name, compile profile and domain declarations, split_command);
+// EXTRA declares the application's own flags (its ablations, parameter
+// set, sizes).
+template <class Systems, class Verifiers>
 std::vector<bench::Command> split_commands(
-    std::function<void(bench::Flags &)> extra, Systems systems) {
+    std::function<void(bench::Flags &)> extra, Systems systems,
+    Verifiers verifiers) {
   std::vector<bench::Command> out;
   for (const char *stage : {"compile", "prove", "verify"}) {
     const std::string s = stage;
@@ -1162,8 +1254,8 @@ std::vector<bench::Command> split_commands(
             f.flag("proof", "", "the proof's file (required)");
           if (extra) extra(f);
         },
-        [s, systems](const bench::Flags &f) {
-          return split_command(s, f, systems(f));
+        [s, systems, verifiers](const bench::Flags &f) {
+          return split_command(s, f, systems(f), verifiers(f));
         }});
   }
   return out;

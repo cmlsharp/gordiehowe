@@ -176,6 +176,7 @@ template <class F> void test_extension_basis() {
   }
 }
 TEST(Fields256, ExtensionBasis) {
+  test_extension_basis<GF2_128<>>();
   test_extension_basis<GF2_256<>>();
   test_extension_basis<Fp64G4>();
 }

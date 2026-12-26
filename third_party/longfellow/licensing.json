@@ -3519,7 +3519,7 @@
    "path": "lib/sumcheck/quad.h",
    "class": "modified",
    "upstream_source": "lib/sumcheck/quad.h",
-   "summary": "accessors and assign_all for the compressed form, a unit-coefficient shortcut option in bind_g and the bound evaluation, and bind_g and bind_gh_all in chunks from cached decoder checkpoints"
+   "summary": "accessors and assign_all for the compressed form, 16- or 32-bit term indices by the delta table's size, a unit-coefficient shortcut option in bind_g and the bound evaluation, and bind_g and bind_gh_all in chunks from cached decoder checkpoints"
   },
   {
    "path": "lib/sumcheck/quad_test.cc",

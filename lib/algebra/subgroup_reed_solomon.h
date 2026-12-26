@@ -107,7 +107,7 @@ class SubgroupReedSolomon {
     }
   }
 
- private:
+  // The low BITS bits of X in reverse order.
   static size_t bitrev(size_t x, size_t bits) {
     size_t r = 0;
     for (size_t i = 0; i < bits; ++i) {
@@ -117,6 +117,7 @@ class SubgroupReedSolomon {
     return r;
   }
 
+ private:
   static Elt power(Elt b, size_t e, const Field& F) {
     Elt r = F.one();
     while (e) {
@@ -150,6 +151,28 @@ class SubgroupReedSolomonFactory {
 
   std::unique_ptr<SubgroupReedSolomon<Field>> make(size_t n, size_t m) const {
     return std::make_unique<SubgroupReedSolomon<Field>>(n, m, g_, K_, f_);
+  }
+
+  // The points of positions [0, M) are pairwise distinct for every M that
+  // points and make accept: g has order 2^K, so g^e is injective on
+  // [0, 2^K), bitrev_K is a permutation of [0, 2^K), and both check
+  // M <= 2^K.
+  static constexpr bool kDistinctPoints = true;
+
+  // Y[i] = g^{bitrev_K(i)} for i < M, the point of position i. With 2^J
+  // the least power of two >= M, bitrev_K(i) = bitrev_J(i) 2^{K-J} for
+  // i < 2^J, so Y[i] = w^{bitrev_J(i)} with w = g^{2^{K-J}}.
+  void points(Elt y[/*m*/], size_t m) const {
+    check(m <= (size_t{1} << K_), "SubgroupReedSolomon: m exceeds the domain");
+    size_t J = 0;
+    while ((size_t{1} << J) < m) ++J;
+    Elt w = g_;
+    for (size_t s = J; s < K_; ++s) f_.mul(w, w);
+    std::vector<Elt> pow(size_t{1} << J);
+    pow[0] = f_.one();
+    for (size_t e = 1; e < pow.size(); ++e) pow[e] = f_.mulf(pow[e - 1], w);
+    for (size_t i = 0; i < m; ++i)
+      y[i] = pow[SubgroupReedSolomon<Field>::bitrev(i, J)];
   }
 
  private:

@@ -41,6 +41,8 @@
 #include "gordiehowe/compiler/ligero_choice.h"
 #include "gordiehowe/compiler/placement.h"
 #include "gordiehowe/compiler/placement_rates.h"
+#include "gordiehowe/compiler/index_map.h"
+#include "gordiehowe/compiler/recipes.h"
 #include "gordiehowe/compiler/realized_program.h"
 #include "gordiehowe/core.h"
 #include "gordiehowe/expr.h"
@@ -66,7 +68,7 @@ namespace proofs::gordiehowe {
 // What compile() hands each domain: the graph after pad allocation, the
 // inferred phases, and each late variable's pad.
 struct CompilePlan {
-  const std::vector<Node> *nodes = nullptr;
+  const NodeList *nodes = nullptr;
   // The compile's options (compile_options.h).
   CompileOptions options;
   std::vector<size_t> phase;
@@ -98,9 +100,10 @@ struct CompilePlan {
   // Phase-0 advice whose storage is an affine view of later cells
   // (Lowering::bind_view): no cell of its own.
   std::set<size_t> bound;
-  // Bit views whose values no party reads: no generator depends on them and
-  // no circuit or affine row reads their bits (a batch reads the words they
-  // view). The prover does not compute them.
+  // Bit views and derived values whose values no party reads: no generator
+  // depends on them and no circuit or affine row reads a bit view's bits (a
+  // batch reads the words they view) or a derived value's elements (a
+  // circuit reads its definition). The prover does not compute them.
   std::set<size_t> unread;
   // UNREAD as a flag per node (mark_unread), for the prover's loop.
   std::vector<uint8_t> unread_flag;
@@ -139,7 +142,7 @@ struct Affine {
   Lin<F> lin;
 };
 struct Wiring {
-  std::vector<std::pair<size_t, size_t>> srcs;
+  ViewSource srcs;
 };
 template <class F>
 struct ExprDef {
@@ -165,6 +168,22 @@ class Lowering;
 namespace internal {
 class TaskPool;  // threads.h
 }  // namespace internal
+
+// A domain's verification's arrays in the verification's workspace
+// (util/parallel.h's Workspace), in bytes, by lifetime:
+//   KEPT     from its reductions to the end of its opening;
+//   PHASE    the most that its reductions or its opening hold besides;
+//   SERIAL   with one thread, what the opening's affine rows hold besides
+//            (one transpose run over every row);
+//   ROWS     under a runner, what each row of them holds besides while a
+//            chunk runs it (a transpose run of its own), the largest
+//            parallel::kChunks rows, largest first.
+// The system's workspace holds every domain's at once under a pool, and
+// one domain at a time with one thread (system.h).
+struct VerifyWorkspace {
+  size_t kept = 0, phase = 0, serial = 0;
+  std::vector<size_t> rows;
+};
 
 // S is the system's field set (FieldSet); S::Hash is the protocol hash of
 // every domain of the system (DomainProfile).
@@ -251,9 +270,13 @@ class DomainVerifierBase {
   // The records the caller asks of this verification (verifier_trace.h),
   // or none: given before recv, filled until open returns.
   void trace(DomainTrace<typename S::Hash> *t) { trace_ = t; }
+  // The verification's workspace (util/parallel.h; system.h): REDUCE and
+  // OPEN take their large arrays from it, or each its own without one.
+  void workspace(parallel::Workspace *w) { workspace_ = w; }
 
  protected:
   DomainTrace<typename S::Hash> *trace_ = nullptr;
+  parallel::Workspace *workspace_ = nullptr;
 };
 
 // The realized program a domain is built from (compiler/realized_program.h)
@@ -266,11 +289,6 @@ struct DomainSource {
   // from the same decisions and layout, are taken in place of building them
   // again when they match. A load has none.
   const void *donor = nullptr;
-  // When loading (system.h's load): the runtime file and the prefix of the
-  // domain's sections in it (CompiledDomainBase::runtime_sections), whose
-  // stored state the domain takes in place of building it.
-  const compiler::RuntimeFile *runtime = nullptr;
-  std::string prefix;
 };
 
 // A compiled domain as plain data, for the plan export (plan_export.h).
@@ -585,6 +603,94 @@ struct DomainPlan {
   std::vector<ViewWord> view_words;
 };
 
+// DomainPlan's fields for a runtime file (compiler/state_io.h).
+template <class A>
+void state_fields(A &a, DomainPlan::OpeningRound &x) {
+  a(x.name, x.count, x.num, x.nonzero);
+}
+template <class A>
+void state_fields(A &a, DomainPlan::TreeNode &x) {
+  a(x.degree, x.parent_degree, x.declared, x.squaring_chain, x.revealed,
+    x.masks, x.chain_cells, x.routed, x.basis, x.dual);
+}
+template <class A>
+void state_fields(A &a, DomainPlan::OwnRound &x) {
+  a(x.name, x.count, x.num, x.nonzero, x.grind);
+}
+template <class A>
+void state_fields(A &a, DomainPlan::Link &x) {
+  a(x.odd, x.binary, x.exact, x.shared, x.trees, x.qbits, x.mask_bits,
+    x.circuit_inputs, x.circuit_public, x.layers, x.wires, x.rounds, x.pads,
+    x.messages, x.terms, x.pad_input);
+}
+template <class A>
+void state_fields(A &a, DomainPlan::Challenge &x) {
+  a(x.label, x.phase, x.num, x.excluded);
+}
+template <class A>
+void state_fields(A &a, DomainPlan::MacKey &x) {
+  a(x.name, x.nch, x.independent);
+}
+template <class A>
+void state_fields(A &a, DomainPlan::Input &x) {
+  a(x.id, x.at, x.n, x.storage);
+}
+template <class A>
+void state_fields(A &a, DomainPlan::Batch &x) {
+  a(x.name, x.table_degree, x.pads, x.bit_operands, x.arity, x.degree,
+    x.instances, x.width, x.rounds, x.bit_phase, x.coordinate_points,
+    x.linear_terminal, x.selector_free, x.parts, x.merged, x.pad_input,
+    x.calls, x.work);
+}
+template <class A>
+void state_fields(A &a, DomainPlan::StreamPoint &x) {
+  a(x.name, x.rows, x.bytes);
+}
+template <class A>
+void state_fields(A &a, DomainPlan::BitCheck &x) {
+  a(x.id, x.cells, x.in_circuit);
+}
+template <class A>
+void state_fields(A &a, DomainPlan::Placed &x) {
+  a(x.name, x.predicates, x.instances, x.where, x.batch, x.operands);
+}
+template <class A>
+void state_fields(A &a, DomainPlan::PredTarget &x) {
+  a(x.where, x.batch, x.a, x.b, x.c);
+}
+template <class A>
+void state_fields(A &a, DomainPlan::TypeCheck &x) {
+  a(x.id, x.where);
+}
+template <class A>
+void state_fields(A &a, DomainPlan::CircuitEntry &x) {
+  a(x.kind, x.id, x.name);
+}
+template <class A>
+void state_fields(A &a, DomainPlan::ViewWord &x) {
+  a(x.at, x.word, x.degree);
+}
+template <class A>
+void state_fields(A &a, DomainPlan &x) {
+  a(x.rate, x.block_enc, x.N, x.k, x.t, x.r, x.nrow, x.constraint_grant,
+    x.list_radius, x.split, x.ldt_reps, x.target, x.target_fallback,
+    x.target_num, x.agreement, x.exceptions, x.commit_bits, x.test_bits,
+    x.column_bits, x.polynomial, x.batch_degree, x.systems, x.evaluation,
+    x.eval_rounds, x.eval_first_restricted, x.opening_rounds,
+    x.column_grind_bits, x.min_skip_width, x.reach_half, x.reach_num,
+    x.reach_round, x.reach_restricted, x.nw, x.nq, x.leaf_salt_bytes,
+    x.characteristic, x.protocol_degree, x.field_bytes, x.field_degree, x.s0,
+    x.tree, x.ninputs, x.npub, x.layers, x.wires, x.quad_terms, x.circuit_id,
+    x.gkr, x.single_hand, x.gkr_rounds, x.gkr_messages, x.gkr_pads,
+    x.gkr_weights, x.product_free, x.frobenius, x.stage_messages,
+    x.own_rounds, x.round_target_num, x.round_target_half,
+    x.round_target_set_num, x.round_target_nonzero, x.round_target_den,
+    x.link, x.challenges, x.mac_keys, x.affine_rows, x.quad_triples,
+    x.inputs, x.batches, x.stream_points, x.bit_checks, x.placements,
+    x.pred_targets, x.type_checks, x.circuit_entries, x.filler,
+    x.packed_runs, x.view_words);
+}
+
 template <class S>
 class CompiledDomainBase {
  public:
@@ -601,10 +707,18 @@ class CompiledDomainBase {
   virtual DomainProofLayout proof_layout() const = 0;
   // The bit views whose bits the domain's prover reads (circuit inputs).
   virtual std::vector<size_t> views_read() const = 0;
+  // The values the domain's prover reads from its run's values at its
+  // commitment (COMMIT) and after the last phase (AFTER), appended, from
+  // public structure only (system.h frees each value after its last read).
+  virtual void prover_reads(std::vector<size_t> &commit,
+                            std::vector<size_t> &after) const = 0;
   virtual void describe(std::vector<uint8_t> &out) const = 0;
   virtual std::string report() const = 0;
   virtual std::unique_ptr<DomainProverBase<S>> prover() const = 0;
   virtual std::unique_ptr<DomainVerifierBase<S>> verifier() const = 0;
+  // The domain's verification's arrays in its workspace (util/parallel.h's
+  // Workspace; system.h), from its stored plan (VerifyWorkspace).
+  virtual VerifyWorkspace verify_workspace() const { return {}; }
   // Builds, once, what only the domain's prover reads (a prover's load); a
   // first proof builds it otherwise, and a verifier never does.
   virtual void prepare_prover() const {}
@@ -613,6 +727,10 @@ class CompiledDomainBase {
   // The test seams of the domain's row reductions (compiler/tree_zk.h's
   // TreeTestHooks), which a test sets between proofs.
   virtual compiler::TreeTestHooks &tree_test_hooks() const = 0;
+  // The entries of each table a runtime file holds of the domain or its
+  // load makes, by name; a batch's program in bytes (the growth test).
+  virtual std::vector<std::pair<std::string, size_t>> table_entries()
+      const = 0;
   // The branch with the largest estimated cost, which the domain's prover
   // and verifier run on the calling thread (compiler/compiled_domain.h).
   virtual size_t heaviest_branch() const = 0;
@@ -632,7 +750,7 @@ class CompiledDomainBase {
   virtual bool loaded() const = 0;
   // Adds the domain's stored state to the runtime file F, each section's
   // name starting with PREFIX (system.h's runtime_file); a load reads them
-  // back through DomainSource::runtime.
+  // back (DomainBase::load).
   virtual void runtime_sections(compiler::RuntimeFile &f,
                                 const std::string &prefix) const = 0;
   // Why the realized program given to the domain did not build it ("" when
@@ -677,10 +795,18 @@ class DomainBase : public virtual DomainCore {
   // is built from it (compiler/program_builder.h).
   virtual std::unique_ptr<CompiledDomainBase<S>> compile(
       const CompilePlan &plan, const DomainSource *source) const = 0;
+  // The domain compiled under PLAN as runtime file RT stores it (its
+  // sections under PREFIX, CompiledDomainBase::runtime_sections): its
+  // circuit, tableau, rows, batches, kernels and GKR indexes, read back
+  // with no compile. ROLE is the party the load is for: kVerifier
+  // (load_verifier) reads no prover-only section, kBoth (load) every
+  // section. A RuntimeFileError when a section does not read.
+  virtual std::unique_ptr<CompiledDomainBase<S>> load(
+      const CompilePlan &plan, const compiler::RuntimeFile &rt,
+      const std::string &prefix, compiler::RuntimeRole role) const = 0;
   // The domain's name, index, field and profile (its Ligero, placement and
-  // batch parameters and its placement rates) and its declarations
-  // (Domain::describe_declarations): the part of a runtime file's identity
-  // the domain gives (system.h's compile), which a load
+  // batch parameters and its placement rates): the part of a runtime file's
+  // identity the domain gives (system.h's profile_identity), which a load
   // checks against the loading system's.
   virtual void describe_profile(std::vector<uint8_t> &out) const = 0;
   // Runs the range lowering over this domain's requests.
@@ -910,18 +1036,6 @@ struct RangeTableStats {
 template <class M>
 class In;
 
-// The generator of a node of field F, as a domain declares it: closures
-// over the run's values (ValueReader) and the field's elements, which the
-// system wraps for its field set.
-template <class F>
-struct NodeGen {
-  using Elts = std::vector<typename F::Elt>;
-  std::function<Elts(const ValueReader &)> eval;
-  // A challenge's sampler: its stream, and the values of earlier phases.
-  std::function<Elts(RandomEngine &, const ValueReader &)> sample;
-  std::function<long(const Elts &)> accepts;
-  std::function<long(const std::vector<uint8_t> &)> accepts_bytes;
-};
 
 // A domain over the field F: its values and predicates, typed by F alone.
 // The profile's Reed-Solomon factory and Ligero parameters, and the
@@ -998,11 +1112,22 @@ struct LinkSpec {
                      const std::vector<Elt> &wt, const Elt &mu,
                      const std::vector<uint8_t> &advice)>
       publish;
+  // The recipe that built it (LinkRecipeBase), which a runtime file holds.
+  std::shared_ptr<const RecipeBase> recipe;
   bool is_input(size_t id) const {
     for (size_t x : inputs)
       if (x == id) return true;
     return false;
   }
+};
+// A recipe (compiler/recipes.h) of a LinkSpec: its parameters, from which
+// the compile and a runtime file's load build the spec alike (the MAC
+// lowering's kind, compiler/mac.h). It declares no node's generator.
+template <class F>
+struct LinkRecipeBase : compiler::GenRecipe<F> {
+  NodeGen<F> gen(const compiler::RecipeEnv &) const override { return {}; }
+  virtual std::shared_ptr<const LinkSpec<F>> spec(
+      const compiler::RecipeEnv &env) const = 0;
 };
 
 // A link in the exponent as its binary domain holds it: the link's circuit
@@ -1021,8 +1146,433 @@ struct LinkTree {
   std::vector<Elt> qc;
 };
 
+// The words of a Bit value of N bits stored as words (Domain::word_bits),
+// from GEN_BITS, its bits as elements, as bytes (0 or 1) or packed 64 to a
+// uint64_t: the N bits packed (bit i % 64 of word i / 64), the words
+// node's sole value (NodeGen::bits). Word k is bits 16 k .. 16 k + 15, bit
+// c the coefficient of beta_c (word_packer); bits past N are zero.
+template <class F, class Gen>
+std::function<std::vector<uint64_t>(const ValueReader &)> word_bits_eval(
+    const F *pf, Gen gen_bits, size_t n) {
+  using Elt = typename F::Elt;
+  return [pf, gen_bits, n](const ValueReader &v) {
+    const auto &b = gen_bits(v);
+    using B = std::decay_t<decltype(b[0])>;
+    const size_t ng = (n + 63) / 64;
+    std::vector<uint64_t> out(ng, 0);
+    if constexpr (std::is_same_v<B, uint64_t>) {
+      // GEN_BITS' packed bits (BitProgram::run_packed, a HostStep).
+      if (b.size() < ng)
+        throw std::runtime_error("word storage: fewer packed words than bits");
+      std::copy(b.begin(), b.begin() + long(ng), out.begin());
+      if (n % 64 != 0) out[ng - 1] &= (uint64_t(1) << (n % 64)) - 1;
+      return out;
+    } else {
+      // Groups G0 .. G1 - 1 of 64 bits in chunks of at least kMinGrain
+      // under a runner (util/parallel.h), 64 bits at a time in a register
+      // (a byte store could alias); the boundaries depend on N only.
+      constexpr size_t kMinGrain = 512;
+      const size_t grain =
+          std::max(parallel::grain_for(ng, parallel::kChunks), kMinGrain);
+      const auto *src = b.data();
+      uint64_t *const o = out.data();
+      parallel::for_chunks(ng, grain, [&](size_t g0, size_t g1) {
+        for (size_t i0 = 64 * g0; i0 < n && i0 < 64 * g1; i0 += 64) {
+          uint64_t word = 0;
+          const size_t e = std::min(n, i0 + 64);
+          if constexpr (std::is_same_v<B, Elt>) {
+            // Element i is 1 when its units equal one's (ct::bit_of).
+            using U = ct::unit_of<Elt>;
+            constexpr size_t kUnits = ct::units_of<Elt>();
+            const Elt one = pf->one();
+            std::array<U, kUnits> u1;
+            std::memcpy(u1.data(), &one, sizeof(Elt));
+            for (size_t i = i0; i < e; ++i) {
+              std::array<U, kUnits> u;
+              std::memcpy(u.data(), &src[i], sizeof(Elt));
+              uint64_t d = 0;
+              for (size_t k = 0; k < kUnits; ++k) d |= uint64_t(u[k] ^ u1[k]);
+              word |= (ct::nonzero(d) ^ 1) << (i - i0);
+            }
+          } else {
+            for (size_t i = i0; i < e; ++i)
+              word |= (uint64_t(src[i]) & 1) << (i - i0);
+          }
+          o[i0 / 64] = word;
+        }
+      });
+      return out;
+    }
+  };
+}
+
+namespace compiler {
+
+// The generic declarations' recipes (compiler/recipes.h): each holds what
+// its declaration's closures are built from.
+
+// A constant's values (Domain::constant).
+template <class F>
+struct ConstantRecipe final : RecipeKind<F, ConstantRecipe<F>> {
+  std::vector<typename F::Elt> v;
+  template <class A>
+  void io(A &a) {
+    a(v);
+  }
+  NodeGen<F> gen(const RecipeEnv &) const override {
+    NodeGen<F> g;
+    g.eval = [r = recipe_self(*this)](const ValueReader &) { return r->v; };
+    return g;
+  }
+};
+
+// A uniform challenge of N elements of F, or of its designated subfield
+// (Domain::challenge).
+template <class F>
+struct ChallengeRecipe final : RecipeKind<F, ChallengeRecipe<F>> {
+  size_t n = 1;
+  bool sub = false;
+  template <class A>
+  void io(A &a) {
+    a(n, sub);
+  }
+  NodeGen<F> gen(const RecipeEnv &) const override {
+    NodeGen<F> g;
+    const F *pf = this->f;
+    const size_t n = this->n;
+    const bool sub = this->sub;
+    g.sample = [pf, n, sub](RandomEngine &rng, const ValueReader &) {
+      std::vector<typename F::Elt> v(n);
+      for (auto &x : v) x = sub ? subfield_sample(*pf, rng) : rng.elt(*pf);
+      return v;
+    };
+    return g;
+  }
+};
+
+// An affine view (Domain::derive): E's values.
+template <class F>
+struct LinRecipe final : RecipeKind<F, LinRecipe<F>> {
+  Lin<F> e;
+  template <class A>
+  void io(A &a) {
+    a(e);
+  }
+  NodeGen<F> gen(const RecipeEnv &) const override {
+    NodeGen<F> g;
+    g.eval = [r = recipe_self(*this)](const ValueReader &v) {
+      return eval_lin(r->e, v);
+    };
+    return g;
+  }
+};
+
+// A wiring view (Domain::wiring): coordinate i is the coordinate SRC[i] of a
+// node, or zero.
+template <class F>
+struct WiringRecipe final : RecipeKind<F, WiringRecipe<F>> {
+  SourceMap src;
+  template <class A>
+  void io(A &a) {
+    a(src);
+  }
+  NodeGen<F> gen(const RecipeEnv &env) const override {
+    const NodeList &N =
+        env.nodes != nullptr ? *env.nodes : env.graph->nodes;
+    if (!src.all_runs([&](Source s, uint32_t last) {
+          return s.value < N.size() && last < N[s.value].n;
+        }))
+      throw RuntimeFileError("runtime file: a view reads past its sources");
+    NodeGen<F> g;
+    const F *pf = this->f;
+    // Each source node is looked up once per run of coordinates it fills;
+    // a bit view's coordinate is its packed bit, and words stored as bits
+    // are read as elements (NodeElements).
+    g.eval = [r = recipe_self(*this), pf](const ValueReader &v) {
+      std::vector<typename F::Elt> out;
+      parallel::reserve_large(out, r->src.size());
+      uint32_t id = kNoIndex;
+      const std::vector<typename F::Elt> *x = nullptr;
+      std::unique_ptr<NodeElements<F>> words;
+      const std::vector<uint64_t> *b = nullptr;
+      size_t nb = 0;
+      r->src.each([&](size_t, Source s, size_t n, int32_t step) {
+        if (s.zero()) {
+          out.insert(out.end(), n, pf->zero());
+          return;
+        }
+        if (s.value != id) {
+          id = s.value;
+          const size_t per = v.packed_bits.sole_per(id);
+          b = per == 1 ? v.sole_bits(id) : nullptr;
+          nb = v.packed_bits.sole_size(id);
+          x = nullptr;
+          if (per == 16) {
+            words = std::make_unique<NodeElements<F>>(v, *pf, id);
+            x = &**words;
+          } else if (per == 0) {
+            x = &v.template get<F>(id);
+          }
+        }
+        if (b != nullptr) {
+          for (size_t k = 0; k < n; ++k) {
+            const size_t c = size_t(ptrdiff_t(s.at) + ptrdiff_t(k) * step);
+            if (c >= nb) throw std::out_of_range("wiring: a bit past its view");
+            out.push_back(ct::bit_elt(*pf, (*b)[c / 64] >> (c % 64)));
+          }
+          return;
+        }
+        const auto *from = x->data() + s.at;
+        if (step == 1) {
+          out.insert(out.end(), from, from + n);
+          return;
+        }
+        for (size_t k = 0; k < n; ++k)
+          out.push_back(from[ptrdiff_t(k) * step]);
+      });
+      return out;
+    };
+    return g;
+  }
+};
+
+// The words a bit view selects of its source: the first ALL words in
+// order (an identity view, held as its count), or else the indices LIST.
+struct WordSelect {
+  size_t all = 0;
+  std::vector<size_t> list;
+  size_t size() const { return all != 0 ? all : list.size(); }
+  size_t operator[](size_t k) const { return all != 0 ? k : list[k]; }
+  size_t at(size_t k) const {
+    if (k >= size()) fail("bit view: a word past its selection");
+    return (*this)[k];
+  }
+  // The indices, for a compile that reads them as a list.
+  std::vector<size_t> indices() const {
+    if (all == 0) return list;
+    std::vector<size_t> v(all);
+    for (size_t k = 0; k < all; ++k) v[k] = k;
+    return v;
+  }
+};
+
+// A bit view (Domain::bits): the D bits of each selected word of node WID,
+// packed (NodeGen::bits): bit D k + j is bit j of selected word k. Words
+// stored as their bits (word_bits_eval, of D = 16) are read from them.
+template <class F>
+struct BitsRecipe final : RecipeKind<F, BitsRecipe<F>> {
+  size_t wid = 0, d = 0;
+  WordSelect select;
+  template <class A>
+  void io(A &a) {
+    a(wid, d, select.all, select.list);
+  }
+  NodeGen<F> gen(const RecipeEnv &) const override {
+    NodeGen<F> g;
+    const F *pf = this->f;
+    g.bits = [r = recipe_self(*this), pf](const ValueReader &v) {
+      const auto &select = r->select;
+      const size_t d = r->d, ns = select.size(), n = d * ns;
+      std::vector<uint64_t> out((n + 63) / 64, 0);
+      if constexpr (F::kCharacteristicTwo) {
+        // The words' bits: word K's D bits, from its stored bits or its
+        // element.
+        const std::vector<uint64_t> *wb = v.sole_bits(r->wid);
+        const std::vector<typename F::Elt> *w =
+            wb != nullptr ? nullptr : &v.template get<F>(r->wid);
+        const size_t nwb = v.packed_bits.sole_size(r->wid);
+        if (wb != nullptr && (d != 16 || v.packed_bits.sole_per(r->wid) != 16))
+          throw std::logic_error("bit view: words stored as bits read as "
+                                 "words of another degree");
+        const auto &sub = SubfieldInfo<F>::get(*pf, d);
+        auto word = [&](size_t k) -> uint64_t {
+          const size_t y = select[k];
+          if (wb == nullptr) return sub.bits(*pf, w->at(y));
+          if (16 * y >= nwb) throw std::out_of_range("bit view: word index");
+          return ((*wb)[y / 4] >> (16 * (y % 4))) & 0xffff;
+        };
+        // The output words in chunks of at least kMinGrain under a runner
+        // (util/parallel.h), each chunk writing its own words from the
+        // selected words whose bits they hold; the boundaries depend on
+        // the view's size only.
+        constexpr size_t kMinGrain = 256;
+        const size_t nw = out.size();
+        const size_t grain =
+            std::max(parallel::grain_for(nw, parallel::kChunks), kMinGrain);
+        uint64_t *const o = out.data();
+        parallel::for_chunks(nw, grain, [&](size_t q0, size_t q1) {
+          const size_t b0 = 64 * q0, b1 = std::min(n, 64 * q1);
+          for (size_t k = b0 / d; k * d < b1; ++k) {
+            const uint64_t u = word(k);
+            // Bits LO .. HI - 1 of the view, this chunk's part of word K's.
+            const size_t lo = std::max(k * d, b0), hi = std::min(k * d + d, b1);
+            const size_t len = hi - lo, s = lo % 64;
+            uint64_t x = u >> (lo - k * d);
+            if (len < 64) x &= (uint64_t(1) << len) - 1;
+            o[lo / 64] |= x << s;
+            if (s + len > 64) o[lo / 64 + 1] |= x >> (64 - s);
+          }
+        });
+      }
+      return out;
+    };
+    return g;
+  }
+};
+
+// An expression's values (Domain::public_expr, expr_value, expr_advice):
+// by the host emitter, or, for a PROGRAM in characteristic 2, by its
+// word-level program (bit_eval.h), which keeps its packed bits under the
+// node KEY_OFFSET past its own (the bit view of a value stored as words).
+template <class F>
+struct ExprRecipe final : RecipeKind<F, ExprRecipe<F>> {
+  ExprPtr<F> e;
+  bool program = false;
+  size_t key_offset = 0;
+  template <class A>
+  void io(A &a) {
+    a(e, program, key_offset);
+  }
+  // The program (null without one), compiled once.
+  std::shared_ptr<const BitProgram<F>> compiled(const RecipeEnv &env) const {
+    if constexpr (F::kCharacteristicTwo) {
+      if (program && !tried_) {
+        prog_ = BitProgram<F>::compile(*this->f, e, *env.graph);
+        tried_ = true;
+      }
+      return prog_;
+    } else {
+      (void)env;
+      return nullptr;
+    }
+  }
+  NodeGen<F> gen(const RecipeEnv &env) const override {
+    NodeGen<F> g;
+    g.eval = [r = recipe_self(*this)](const ValueReader &v) {
+      return eval_expr(r->e, v);
+    };
+    if constexpr (F::kCharacteristicTwo) {
+      if (auto prog = compiled(env)) {
+        const size_t key = env.id + key_offset;
+        g.eval = [prog, key](const ValueReader &v) {
+          return prog->run(v, key);
+        };
+        return g;
+      }
+    }
+    keep_views(e);
+    return g;
+  }
+  WordSource<F> word_source(const RecipeEnv &env) const override {
+    if constexpr (F::kCharacteristicTwo) {
+      if (auto prog = compiled(env)) {
+        const size_t key = env.id + key_offset;
+        return std::function<const std::vector<uint64_t> &(
+            const ValueReader &)>(
+            [prog, key](const ValueReader &v) -> const std::vector<uint64_t> & {
+              prog->run_packed(v, key);
+              return *v.packed_bits.find(key);
+            });
+      }
+    }
+    return gen(env).eval;
+  }
+
+ private:
+  mutable std::shared_ptr<const BitProgram<F>> prog_;
+  mutable bool tried_ = false;
+};
+
+// The words of a Bit value of N bits stored as words (Domain::word_bits),
+// from the bits INNER computes.
+template <class F>
+struct WordBitsRecipe final : RecipeKind<F, WordBitsRecipe<F>> {
+  size_t n = 0;
+  std::shared_ptr<const GenRecipe<F>> inner;
+  template <class A>
+  void io(A &a) {
+    a(n);
+    a.recipe(inner);
+  }
+  NodeGen<F> gen(const RecipeEnv &env) const override {
+    NodeGen<F> g;
+    const F *pf = this->f;
+    const size_t n = this->n;
+    g.bits = std::visit(
+        [&](auto fn) { return word_bits_eval<F>(pf, std::move(fn), n); },
+        inner->word_source(env));
+    return g;
+  }
+};
+
+// A pad copy (Domain::pad_copy): the map NAME with PARAMS and TYPE
+// (PadMap::rebuild) of the pad PID, of field FS.
+template <class F, class FS>
+struct PadCopyRecipe final : RecipeKind<F, PadCopyRecipe<F, FS>> {
+  std::string name;
+  std::vector<uint8_t> params;
+  Type type;
+  size_t pid = 0;
+  template <class A>
+  void io(A &a) {
+    a(name, params, type.base, type.degree, pid);
+  }
+  NodeGen<F> gen(const RecipeEnv &env) const override {
+    const PadMap<FS, F> map = PadMap<FS, F>::rebuild(
+        name, params, type, env.field<FS>(pid), *this->f);
+    const size_t pid = this->pid;
+    NodeGen<F> g;
+    g.eval = [map, pid](const ValueReader &v) {
+      // A map that draws reads the prover's random engine.
+      if (map.randomized()) {
+        if (v.rng == nullptr)
+          throw std::logic_error("a pad copy that draws, without an engine");
+        return map.draw(v.template get<FS>(pid), *v.rng);
+      }
+      return map(v.template get<FS>(pid));
+    };
+    return g;
+  }
+};
+
+}  // namespace compiler
+
+// The recipes of the declarations that take a lowering's closure as data
+// (compiler::RecipeFn), defined after Domain.
+template <class F, class T, class K, class... R>
+struct AdviceRecipe;
+template <class F, class K>
+struct ListAdviceRecipe;
+template <class F, class K, class... R>
+struct PubRecipe;
+template <class F, class K>
+struct OutsideRecipe;
+template <class F, class K, bool kBytes>
+struct CodecRecipe;
+
+namespace internal {
+// assertion (system_core.h) in D's system.
+template <class F, class Body, class... In>
+std::invoke_result_t<Body, const In &...> assertion(const Domain<F> &D,
+                                                     Body body,
+                                                     const In &...in);
+template <class F, class Fn, class... In>
+Ref<F, Bit, Committed> step_priv(Domain<F> &D, const std::string &nm,
+                                 const Shape &shape, const HostStep<F> &step,
+                                 Fn expr, const In &...in);
+}  // namespace internal
+
 template <class F>
 class Domain : public virtual DomainCore {
+  template <class, class, class, class...>
+  friend struct AdviceRecipe;
+  template <class, class>
+  friend struct ListAdviceRecipe;
+  template <class, class, class...>
+  friend struct PubRecipe;
+  template <class, class>
+  friend struct OutsideRecipe;
+
  public:
   using Elt = typename F::Elt;
   using Backend = CompilerBackend<F>;
@@ -1156,16 +1706,17 @@ class Domain : public virtual DomainCore {
     return ref<T, Committed>(add_node(std::move(nd), std::move(gen)), s.shape);
   }
 
-  // The canonical integers of X, or a run-time error naming LABEL and
-  // dependency K, raised after the whole conversion (ct.h: no branch on a
-  // coordinate, and the error does not name one).
-  template <class G>
-  static std::vector<NatInt> integers(const G &g,
-                                   const std::vector<typename G::Elt> &x,
-                                   const std::string &label, size_t k) {
-    std::vector<NatInt> out(x.size());
+  // The canonical integers of X, each converted to I, or a run-time error
+  // naming LABEL and dependency K, raised after the whole conversion (ct.h:
+  // no branch on a coordinate, and the error does not name one).
+  template <class I, class G>
+  static std::vector<I> integers(const G &g,
+                                 const std::vector<typename G::Elt> &x,
+                                 const std::string &label, size_t k) {
+    std::vector<I> out(x.size());
     uint64_t ok = 1;
-    for (size_t i = 0; i < x.size(); ++i) out[i] = nat_of_ct(g, x[i], ok);
+    for (size_t i = 0; i < x.size(); ++i)
+      out[i] = static_cast<I>(nat_of_ct(g, x[i], ok));
     if (!ok)
       throw std::runtime_error("advice '" + label + "': dependency " +
                                std::to_string(k) +
@@ -1310,9 +1861,10 @@ class Domain : public virtual DomainCore {
   // challenge_outside(label, reads, in_u): a challenge uniform in F minus
   // the set U whose membership test IN_U builds from the public values
   // READS (challenge_outside_in).
+  template <class In>
   Ref<F, Field, Public> challenge_outside(std::string label,
                                           std::vector<size_t> reads,
-                                          ExcludedSet<F> in_u) {
+                                          In in_u) {
     return ScopedDomain<F>(*this, root())
         .challenge_outside(std::move(label), std::move(reads),
                            std::move(in_u));
@@ -1364,10 +1916,14 @@ class Domain : public virtual DomainCore {
     const Shape shape(e->dims());
     Node nd = base(Kind::kDerived, std::move(nm), Bit{}, shape);
     nd.deps = expr_deps(e);
-    describe_expr<F>(
-        e, [this](const Lin<F> &l) { return describe_lin(l); }, nd.descr);
-    put_u64(nd.descr, kUncheckedBit);
+    if (!in_witness_pass()) {
+      describe_expr<F>(
+          e, [this](const Lin<F> &l) { return describe_lin(l); },
+          nd.set_extras().descr);
+      put_u64(nd.set_extras().descr, kUncheckedBit);
+    }
     NodeGen<F> gen;
+    keep_views(e);
     gen.eval = [e](const ValueReader &v) {
       return eval_expr(e, v);
     };
@@ -1419,7 +1975,7 @@ class Domain : public virtual DomainCore {
   RangeHandle<F> assert_range(const Lin<F> &v, Bound n, Slack,
                               std::string nm = "") {
     RangeHandle<F> h = add_request(v, n, n, false, std::move(nm));
-    requests_.back().slack = true;
+    if (!witness_pass()) requests_.back().slack = true;
     return h;
   }
   // A request realized by one direct lookup (RangeRequest::direct_only):
@@ -1429,7 +1985,7 @@ class Domain : public virtual DomainCore {
   RangeHandle<F> assert_range_direct(const Lin<F> &v, Bound n, MaxBound m,
                                      std::string nm) {
     RangeHandle<F> h = add_request(v, n, m.m, true, std::move(nm));
-    requests_.back().direct_only = true;
+    if (!witness_pass()) requests_.back().direct_only = true;
     return h;
   }
   // A request that interval propagation must establish (kImplied): the
@@ -1440,12 +1996,13 @@ class Domain : public virtual DomainCore {
   RangeHandle<F> assert_range_implied(const Lin<F> &v, Bound n, MaxBound m,
                                  std::string nm) {
     RangeHandle<F> h = add_request(v, n, m.m, true, std::move(nm));
-    requests_.back().implied_only = true;
+    if (!witness_pass()) requests_.back().implied_only = true;
     return h;
   }
 
   // The affine constraint e = 0, one row per coordinate.
   void affine(std::string nm, const Lin<F> &e) {
+    if (witness_pass()) return;
     affine_.push_back(AffineDecl{std::move(nm), e});
   }
 
@@ -1552,15 +2109,21 @@ class Domain : public virtual DomainCore {
   template <class Sb>
   Ref<F, Bit, Committed> bits(std::string nm,
                               Ref<F, Subfield<Sb>, Committed> words) {
-    std::vector<size_t> all(words.n);
-    for (size_t i = 0; i < all.size(); ++i) all[i] = i;
-    return bits(std::move(nm), words, std::move(all));
+    return bits_of(std::move(nm), words, compiler::WordSelect{words.n, {}});
   }
   template <class Sb>
   Ref<F, Bit, Committed> bits(std::string nm,
                               Ref<F, Subfield<Sb>, Committed> words,
                               std::vector<size_t> select) {
     for (size_t y : select) check(y < words.n, "bit view: word index");
+    return bits_of(std::move(nm), words,
+                   compiler::WordSelect{0, std::move(select)});
+  }
+  // The bit view of the words SELECT of WORDS.
+  template <class Sb>
+  Ref<F, Bit, Committed> bits_of(std::string nm,
+                                 Ref<F, Subfield<Sb>, Committed> words,
+                                 compiler::WordSelect select) {
     static_assert(F::kCharacteristicTwo || kTypeError<Sb>,
                   "bits: a bit view reads words of a binary field; bits of "
                   "words exist in characteristic 2");
@@ -1569,47 +2132,17 @@ class Domain : public virtual DomainCore {
     if (d > 64) fail("bit view '" + nm + "': words above 64 bits");
     Node nd = base(Kind::kBitView, std::move(nm), Bit{}, d * select.size());
     nd.deps = {words.id};
-    put_u64(nd.descr, select.size());
-    for (size_t y : select) put_u64(nd.descr, y);
-    const F *pf = f_;
-    const size_t wid = words.id;
-    NodeGen<F> gen;
-    gen.eval = [pf, wid, select, d](const ValueReader &v) {
-      const auto &w = v.template get<F>(wid);
-      std::vector<Elt> out;
-      if constexpr (F::kCharacteristicTwo) {
-        const auto &sub = SubfieldInfo<F>::get(*pf, d);
-        const size_t ns = select.size();
-        // The selected words in chunks of at least kMinGrain under a runner
-        // (util/parallel.h), each chunk writing its own words' D bits; the
-        // boundaries depend on the view's size only.
-        constexpr size_t kMinGrain = 1024;
-        const size_t grain =
-            std::max(parallel::grain_for(ns, parallel::kChunks), kMinGrain);
-        // One chunk appends in place: sizing the vector first would write
-        // every element twice.
-        if (parallel::chunks(ns, grain) < 2 || parallel::current == nullptr) {
-          out.reserve(d * ns);
-          for (size_t y : select) {
-            const uint64_t u = sub.bits(*pf, w.at(y));
-            for (size_t j = 0; j < d; ++j)
-              out.push_back(ct::bit_elt(*pf, u >> j));
-          }
-          return out;
-        }
-        out.resize(d * ns);
-        Elt *const o = out.data();
-        parallel::for_chunks(ns, grain, [&](size_t k0, size_t k1) {
-          for (size_t k = k0; k < k1; ++k) {
-            const uint64_t u = sub.bits(*pf, w.at(select[k]));
-            for (size_t j = 0; j < d; ++j)
-              o[k * d + j] = ct::bit_elt(*pf, u >> j);
-          }
-        });
-      }
-      return out;
-    };
-    const size_t id = add_node(std::move(nd), std::move(gen));
+    if (!in_witness_pass()) {
+      put_u64(nd.set_extras().descr, select.size());
+      for (size_t k = 0; k < select.size(); ++k)
+        put_u64(nd.set_extras().descr, select[k]);
+    }
+    auto r = std::make_shared<compiler::BitsRecipe<F>>();
+    r->f = f_;
+    r->wid = words.id;
+    r->d = d;
+    r->select = select;
+    const size_t id = add_recipe(std::move(nd), std::move(r));
     views_[id] = std::move(select);
     return ref<Bit, Committed>(id, d * views_[id].size());
   }
@@ -1644,6 +2177,7 @@ class Domain : public virtual DomainCore {
                 compiler::FieldBatchPart<F>{std::move(rel), std::move(map)}},
             width);
     } else {
+      if (witness_pass()) return;
       batches_.push_back(
           batch_decl(rel, std::move(nm), std::move(tables), map, width));
     }
@@ -1662,6 +2196,7 @@ class Domain : public virtual DomainCore {
              std::vector<Ref<F, Subfield<Sb>, Committed>> tables,
              std::vector<compiler::FieldBatchPart<F>> parts,
              unsigned width = 4) {
+    if (witness_pass()) return;
     BatchDecl b{std::move(nm), {}, nullptr, width, ""};
     for (const auto &t : tables) b.tables.push_back(t.id);
     const size_t d = subfield_degree<F>(type_in<F, Subfield<Sb>>().degree);
@@ -1685,6 +2220,7 @@ class Domain : public virtual DomainCore {
              std::vector<Ref<F, Subfield<Sb>, Committed>> tables,
              std::vector<compiler::BitBatchPart<F>> parts,
              unsigned width = 16) {
+    if (witness_pass()) return;
     BatchDecl b{std::move(nm), {}, nullptr, width, ""};
     for (const auto &t : tables) b.tables.push_back(t.id);
     if constexpr (F::kCharacteristicTwo)
@@ -1698,12 +2234,13 @@ class Domain : public virtual DomainCore {
   // same coordinates and the same operand class, merged into one batch NM:
   // one zerocheck of Q_1 + gamma Q_2 + ... over their operands side by side
   // (batch.h, MergedOperands), in declaration order. Each is pinned to a
-  // batch. The domain is not cached (describe_declarations).
+  // batch.
   // TODO: profile merging, and decide whether the compiler should ever
   // merge. On three bit relations of 4096 lanes the merged batch proved
   // about 28% slower and verified about 45% slower than three separate
   // batches, for a 2% smaller proof; no program merges today.
   void merge_batch(std::string nm, const std::vector<Predicate> &preds) {
+    if (witness_pass()) return;
     MergeDecl m{std::move(nm), {}};
     for (const auto &p : preds) {
       if (p.key() == nullptr)
@@ -1805,8 +2342,10 @@ class Domain : public virtual DomainCore {
       return false;
     };
     if (bound_.count(id) != 0) return "it is bound to a view of digits";
-    for (const auto &[view, words] : views_)
-      if (view == id || any(words)) return "a bit view reads it";
+    // A bit view reads its words node (deps.at(0)), as in bindable_shape.
+    for (const auto &[view, sel] : views_)
+      if (view == id || reads(g_->nodes.at(view).deps.at(0)))
+        return "a bit view reads it";
     for (const auto &a : affine_)
       if (a.pred < 0 && any(a.e.deps()))
         return "the affine constraint '" + a.name + "' reads it";
@@ -1866,10 +2405,8 @@ class Domain : public virtual DomainCore {
     if (n.type.base != Base::kBit) return "'" + n.name + "' is no Bit value";
     if (is_public(n.kind)) return "";
     if (const auto w = wiring_.find(id); w != wiring_.end()) {
-      std::set<size_t> parts;
-      for (const auto &[node, k] : w->second)
-        if (node != kZeroCoordinate) parts.insert(node);
-      for (size_t part : parts)
+      const std::vector<size_t> parts = w->second.nodes();
+      for (size_t part : std::set<size_t>(parts.begin(), parts.end()))
         if (const std::string why = boolean_obstacle(part); !why.empty())
           return why;
       return "";
@@ -1942,7 +2479,7 @@ class Domain : public virtual DomainCore {
   const Lin<F> &lin(size_t id) const { return lins_.at(id); }
   // The coordinates a view node of this domain reads ((node, index), or
   // kZeroCoordinate), or null when ID is no view.
-  const std::vector<std::pair<size_t, size_t>> *view_sources(size_t id) const {
+  const ViewSource *view_sources(size_t id) const {
     auto it = wiring_.find(id);
     return it == wiring_.end() ? nullptr : &it->second;
   }
@@ -1994,6 +2531,13 @@ class Domain : public virtual DomainCore {
   friend class compiler::CompiledDomain;
   friend class compiler::Lowering;
   friend class Scope;
+  template <class G, class Body, class... In>
+  friend std::invoke_result_t<Body, const In &...> internal::assertion(
+      const Domain<G> &, Body, const In &...);
+  template <class G, class Fn, class... In>
+  friend Ref<G, Bit, Committed> internal::step_priv(
+      Domain<G> &, const std::string &, const Shape &, const HostStep<G> &, Fn,
+      const In &...);
   template <class>
   friend class ScopedDomain;
   template <class, class...>
@@ -2083,6 +2627,16 @@ class Domain : public virtual DomainCore {
   // Adds node ND with the generator GEN to the system's graph; the system's
   // implementation wraps GEN for its field set.
   virtual size_t add_node(Node nd, NodeGen<F> gen) const = 0;
+  // Adds ND with the generator its recipe R builds (compiler/recipes.h). A
+  // witness pass writes no runtime file, so it drops R, and with it the
+  // expressions that the generator does not read.
+  size_t add_recipe(Node nd,
+                    std::shared_ptr<const compiler::GenRecipe<F>> r) const {
+    const compiler::RecipeEnv env{g_, g_->nodes.size()};
+    NodeGen<F> gen = r->gen(env);
+    if (!in_witness_pass()) gen.recipe = std::move(r);
+    return add_node(std::move(nd), std::move(gen));
+  }
 
   // The system's root scope, which names the value forms.
   // The name of an unnamed value form, KIND<k> for the node k it adds.
@@ -2095,6 +2649,9 @@ class Domain : public virtual DomainCore {
   }
   // The system the domain belongs to (null: none).
   const SystemCore *core_system() const { return sys_; }
+  // Whether the domain's system is built in a witness pass, which records
+  // no constraint (SystemCore::witness).
+  bool witness_pass() const { return sys_ != nullptr && sys_->witness(); }
 
   // ------------------------------------------------- value forms (impl)
   // The value forms' implementations, each named NM in the scope SC
@@ -2146,10 +2703,7 @@ class Domain : public virtual DomainCore {
                   "bool");
     Node nd = pub_node(sc, Kind::kPublicInput, std::move(nm), n);
     nd.type = type_in<F, T>();
-    put_str(nd.descr, check_id.name);
-    put_u64(nd.descr, check_id.params.size());
-    nd.descr.insert(nd.descr.end(), check_id.params.begin(),
-                    check_id.params.end());
+    nd.describe(check_id.name, check_id.params);
     NodeGen<F> gen;
     if constexpr (is_bytes_v<T>) {
       gen.accepts_bytes = [accepts](const std::vector<uint8_t> &v) {
@@ -2161,6 +2715,24 @@ class Domain : public virtual DomainCore {
       };
     }
     const size_t id = add_node(std::move(nd), std::move(gen));
+    if constexpr (is_bytes_v<T>) bytes_record(id, n, 1, &check_id);
+    return ref<T, Public>(id, n);
+  }
+  // The same with the codec as a recipe kind K (compiler/recipes.h's
+  // recipe_fn): K::make(params, field, env) returns the predicate, so a
+  // runtime file holds the codec and a verifier that declares no relation
+  // runs it (load_verifier).
+  template <class T, class K, class = std::enable_if_t<is_statement_type_v<T>>>
+  Ref<F, T, Public> pub_in(const Scope &sc, T, std::string nm, Shape n,
+                           const Computes &check_id,
+                           compiler::RecipeFn<K> codec) const {
+    Node nd = pub_node(sc, Kind::kPublicInput, std::move(nm), n);
+    nd.type = type_in<F, T>();
+    nd.describe(check_id.name, check_id.params);
+    auto r = std::make_shared<CodecRecipe<F, K, is_bytes_v<T>>>();
+    r->f = f_;
+    r->p = std::move(codec.p);
+    const size_t id = add_recipe(std::move(nd), std::move(r));
     if constexpr (is_bytes_v<T>) bytes_record(id, n, 1, &check_id);
     return ref<T, Public>(id, n);
   }
@@ -2180,11 +2752,8 @@ class Domain : public virtual DomainCore {
                   "returns bool");
     Node nd = pub_node(sc, Kind::kPublicInput, std::move(nm), n);
     nd.type = type_in<F, T>();
-    put_str(nd.descr, "per_row");
-    put_str(nd.descr, codec.id.name);
-    put_u64(nd.descr, codec.id.params.size());
-    nd.descr.insert(nd.descr.end(), codec.id.params.begin(),
-                    codec.id.params.end());
+    put_str(nd.set_extras().descr, "per_row");
+    nd.describe(codec.id.name, codec.id.params);
     const std::vector<size_t> dims = n.dims;
     const size_t rows = dims.at(0), per = n.size() / dims.at(0);
     auto pred = codec.pred;
@@ -2239,7 +2808,7 @@ class Domain : public virtual DomainCore {
     using I = std::conditional_t<std::is_void_v<I0>, NatInt, I0>;
     constexpr bool kNat = !kSignature && !std::is_void_v<I0> &&
                           nat_internal::kVector<I, Fn, R...>;
-    static_assert(kSignature || kNat,
+    static_assert(kSignature || kNat || compiler::IsRecipeFn<Fn>::value,
                   "pub: the closure must take one const "
                   "std::vector<Elt>& per depends_on entry, in order, each in "
                   "that entry's field, and return std::vector<Elt> of the "
@@ -2273,30 +2842,47 @@ class Domain : public virtual DomainCore {
     nd.deps = deps.ids();
     // A closure the application or a library function declares, or one a
     // lowering declares inside a core realization ((Pub-chal) in compile()).
-    nd.origin =
+    nd.set_extras().origin =
         sys_->lowering().empty() ? "application" : sys_->lowering();
-    put_str(nd.descr, fn_id.name);
-    put_u64(nd.descr, fn_id.params.size());
-    nd.descr.insert(nd.descr.end(), fn_id.params.begin(), fn_id.params.end());
-    NodeGen<F> gen;
-    if constexpr (kSignature) {
-      auto refs = deps.refs;
-      gen.eval = [refs, fn](const ValueReader &v) {
-        std::vector<Elt> out = std::apply(
-            [&](const auto &...r) { return fn(record_arg(v, r)...); }, refs);
-        return out;
-      };
-    } else if constexpr (kNat) {
-      if constexpr (std::is_same_v<I, uint64_t>) {
+    nd.describe(fn_id.name, fn_id.params);
+    if constexpr (compiler::IsRecipeFn<Fn>::value) {
+      auto r = std::make_shared<PubRecipe<F, typename Fn::Kind, R...>>();
+      r->f = f_;
+      r->label = sc.scoped(nm);
+      r->refs = deps.refs;
+      r->p = std::move(fn.p);
+      return ref<T, Public>(add_recipe(std::move(nd), std::move(r)), n);
+    } else {
+      if constexpr (kNat && std::is_same_v<I, uint64_t>) {
         if (field_characteristic(*f_) > (Bound(1) << 64))
           fail("pub '" + sc.scoped(nm) + "': uint64_t integers hold "
                "no canonical integer of a field of characteristic above 2^64; "
                "take NatInt");
       }
-      auto refs = deps.refs;
-      const F *pf = f_;
-      const std::string label = sc.scoped(nm);
-      gen.eval = [refs, fn, pf, label](const ValueReader &v) {
+      NodeGen<F> gen;
+      gen.eval = pub_eval(f_, sc.scoped(nm), deps.refs, std::move(fn));
+      return ref<T, Public>(add_node(std::move(nd), std::move(gen)), n);
+    }
+  }
+  // The closure of a public computation FN over REFS (pub): over elements,
+  // or in odd characteristic over canonical integers.
+  template <class... R, class Fn>
+  static std::function<std::vector<Elt>(const ValueReader &)> pub_eval(
+      const F *pf, const std::string &label, std::tuple<R...> refs, Fn fn) {
+    constexpr bool kSignature = std::is_invocable_r_v<
+        std::vector<Elt>, Fn, const typename DepArg<R>::type &...>;
+    using I0 = nat_internal::Integer<Fn, R...>;
+    using I = std::conditional_t<std::is_void_v<I0>, NatInt, I0>;
+    if constexpr (kSignature) {
+      (void)pf;
+      (void)label;
+      return [refs, fn](const ValueReader &v) {
+        std::vector<Elt> out = std::apply(
+            [&](const auto &...r) { return fn(record_arg(v, r)...); }, refs);
+        return out;
+      };
+    } else {
+      return [refs, fn, pf, label](const ValueReader &v) {
         size_t k = 0;
         auto in = std::apply(
             [&](const auto &...r) {
@@ -2308,7 +2894,6 @@ class Domain : public virtual DomainCore {
         return elements(*pf, field_characteristic(*pf), out, label);
       };
     }
-    return ref<T, Public>(add_node(std::move(nd), std::move(gen)), n);
   }
 
   // priv(T{}, nm, shape): a value of this domain of type T (Bit{},
@@ -2361,10 +2946,11 @@ class Domain : public virtual DomainCore {
                                     std::vector<Elt> v) const {
     const size_t n = v.size();
     Node nd = pub_node(sc, Kind::kConstant, std::move(nm), Shape(n));
-    nd.descr = FieldValues<F>::bytes(*f_, v);
-    NodeGen<F> gen;
-    gen.eval = [v](const ValueReader &) { return v; };
-    return ref<Field, Public>(add_node(std::move(nd), std::move(gen)),
+    nd.set_extras().descr = FieldValues<F>::bytes(*f_, v);
+    auto r = std::make_shared<compiler::ConstantRecipe<F>>();
+    r->f = f_;
+    r->v = std::move(v);
+    return ref<Field, Public>(add_recipe(std::move(nd), std::move(r)),
                               Shape(n));
   }
 
@@ -2421,18 +3007,15 @@ class Domain : public virtual DomainCore {
     if (label.empty())
       label = "challenge." + std::to_string(g_->nodes.size());
     Node nd = pub_node(sc, Kind::kChallenge, std::move(label), Shape(n));
-    nd.tests = t.ids();
-    nd.sampler = sub ? "subfield" : "field";
-    nd.origin =
+    nd.set_extras().tests = t.ids();
+    nd.set_extras().sampler = sub ? "subfield" : "field";
+    nd.set_extras().origin =
         sys_->lowering().empty() ? "application" : sys_->lowering();
-    const F *pf = f_;
-    NodeGen<F> gen;
-    gen.sample = [pf, n, sub](RandomEngine &rng, const ValueReader &) {
-      std::vector<Elt> v(n);
-      for (auto &x : v) x = sub ? subfield_sample(*pf, rng) : rng.elt(*pf);
-      return v;
-    };
-    return ref<Field, Public>(add_node(std::move(nd), std::move(gen)),
+    auto r = std::make_shared<compiler::ChallengeRecipe<F>>();
+    r->f = f_;
+    r->n = n;
+    r->sub = sub;
+    return ref<Field, Public>(add_recipe(std::move(nd), std::move(r)),
                               Shape(n));
   }
   // challenge_outside(label, reads, in_u): one element uniform in F minus a
@@ -2441,18 +3024,34 @@ class Domain : public virtual DomainCore {
   // compile() requires to be public and drawn or computed before the
   // challenge. The challenge tests what challenge(label) would; its
   // sampler is "field-minus-tables".
+  template <class In>
   Ref<F, Field, Public> challenge_outside_in(const Scope &sc,
                                              std::string label,
                                              std::vector<size_t> reads,
-                                             ExcludedSet<F> in_u) const {
+                                             In in_u) const {
     Node nd = pub_node(sc, Kind::kChallenge, std::move(label), Shape(1));
-    nd.sampler = "field-minus-tables";
-    nd.excludes = std::move(reads);
-    nd.origin =
+    nd.set_extras().sampler = "field-minus-tables";
+    nd.set_extras().excludes = std::move(reads);
+    nd.set_extras().origin =
         sys_->lowering().empty() ? "application" : sys_->lowering();
-    const F *pf = f_;
-    NodeGen<F> gen;
-    gen.sample = [pf, in_u](RandomEngine &rng, const ValueReader &v) {
+    if constexpr (compiler::IsRecipeFn<In>::value) {
+      auto r = std::make_shared<OutsideRecipe<F, typename In::Kind>>();
+      r->f = f_;
+      r->p = std::move(in_u.p);
+      return ref<Field, Public>(add_recipe(std::move(nd), std::move(r)),
+                                Shape(1));
+    } else {
+      NodeGen<F> gen;
+      gen.sample = outside_sample(f_, ExcludedSet<F>(std::move(in_u)));
+      return ref<Field, Public>(add_node(std::move(nd), std::move(gen)),
+                                Shape(1));
+    }
+  }
+  // The sampler of a challenge uniform in F minus the set IN_U builds
+  // (challenge_outside).
+  static std::function<std::vector<Elt>(RandomEngine &, const ValueReader &)>
+  outside_sample(const F *pf, ExcludedSet<F> in_u) {
+    return [pf, in_u](RandomEngine &rng, const ValueReader &v) {
       const std::function<bool(const Elt &)> in = in_u(v);
       // Rejection sampling: draw as challenge() does (rng.elt, itself
       // rejection sampling into F) and redraw while the element lies in U.
@@ -2488,8 +3087,6 @@ class Domain : public virtual DomainCore {
       while (in(x) && !stream_bound_exhausted(rng)) x = rng.elt(*pf);
       return std::vector<Elt>{x};
     };
-    return ref<Field, Public>(add_node(std::move(nd), std::move(gen)),
-                              Shape(1));
   }
 
   // The plan export's record of the Bytes statement ID of shape N: its
@@ -2536,9 +3133,9 @@ class Domain : public virtual DomainCore {
                             std::vector<size_t>{});
     } else {
       using G = typename R::field_type;
-      const std::vector<NatInt> x =
-          Domain<G>::integers(*r.f, dep_values(v, r), label, k);
-      return std::make_pair(std::vector<I>(x.begin(), x.end()), r.dims());
+      return std::make_pair(
+          Domain<G>::template integers<I>(*r.f, dep_values(v, r), label, k),
+          r.dims());
     }
   }
   template <class I>
@@ -2563,29 +3160,82 @@ class Domain : public virtual DomainCore {
   }
 
   // A value the prover computes as FN of DEPS (Scope::priv), masked
-  // by the pad MB when it is late (Lowering::masked_by).
+  // by the pad MB when it is late (Lowering::masked_by). A lowering's
+  // closure as data (compiler::RecipeFn) makes it through its recipe
+  // (AdviceRecipe).
   template <class T, class... R, class Fn>
   Ref<F, T, Committed> declare_advice(T, std::string nm, Shape shape,
                                       Deps<R...> deps, Fn fn,
                                       MaskedBy mb = {}) {
     static_assert(is_value_type_v<T>,
                   "priv: the type is Bit, Subfield or Field");
-    // A Bit value's closure may return its bits packed (PackedBits).
+    if constexpr (compiler::IsRecipeFn<Fn>::value) {
+      auto r = std::make_shared<AdviceRecipe<F, T, typename Fn::Kind, R...>>();
+      r->f = f_;
+      r->label = nm;
+      r->dims = shape.dims;
+      r->refs = deps.refs;
+      r->p = std::move(fn.p);
+      return declare_recipe(T{}, std::move(nm), std::move(shape), deps.ids(),
+                            std::move(r), mb);
+    } else {
+      compiler::WordSource<F> src =
+          advice_source<T>(f_, nm, shape, deps, std::move(fn));
+      if constexpr (is_bit_v<T> && F::kCharacteristicTwo) {
+        if (word_stored(shape.size(), deps.ids(), mb))
+          return std::visit(
+              [&](auto g) {
+                return word_bits(nm, shape, deps.ids(), std::move(g));
+              },
+              std::move(src));
+      }
+      Node nd = base(Kind::kAdvice, nm, type_in<F, T>(), shape);
+      nd.deps = deps.ids();
+      nd.masked_by = mb.pad();
+      NodeGen<F> gen;
+      gen.eval = advice_eval(f_, std::move(src), shape.size());
+      return ref<T, Committed>(add_node(std::move(nd), std::move(gen)),
+                               shape);
+    }
+  }
+  // An advice value NM of SHAPE over the nodes IDS, made by its recipe R,
+  // masked by MB when late; a Bit value of whole words is stored as words
+  // (word_stored).
+  template <class T>
+  Ref<F, T, Committed> declare_recipe(
+      T, std::string nm, Shape shape, std::vector<size_t> ids,
+      std::shared_ptr<const compiler::GenRecipe<F>> r, MaskedBy mb = {}) {
+    if constexpr (is_bit_v<T> && F::kCharacteristicTwo) {
+      if (word_stored(shape.size(), ids, mb))
+        return word_bits_recipe(nm, shape, std::move(ids), std::move(r));
+    }
+    Node nd = base(Kind::kAdvice, std::move(nm), type_in<F, T>(), shape);
+    nd.deps = std::move(ids);
+    nd.masked_by = mb.pad();
+    return ref<T, Committed>(add_recipe(std::move(nd), std::move(r)), shape);
+  }
+  // The bits or elements a declaration's closure FN computes from DEPS: a
+  // Bit value's closure may return its bits packed (PackedBits) or as
+  // bytes (0 or 1); otherwise elements (make_generator).
+  template <class T, class... R, class Fn>
+  static compiler::WordSource<F> advice_source(const F *pf,
+                                               const std::string &nm,
+                                               const Shape &shape,
+                                               const Deps<R...> &deps, Fn fn) {
     constexpr bool kPacked =
         is_bit_v<T> && std::is_invocable_r_v<PackedBits, const Fn &,
                                              const VecArg<R> &...>;
-    // Or as bytes (0 or 1).
     constexpr bool kBytes =
         is_bit_v<T> &&
         std::is_invocable_r_v<std::vector<uint8_t>, const Fn &,
                               const VecArg<R> &...> &&
         !std::is_invocable_r_v<std::vector<Elt>, const Fn &,
                                const VecArg<R> &...>;
+    const size_t n = shape.size();
+    auto refs = deps.refs;
+    const std::string label = nm;
     if constexpr (kPacked) {
-      const size_t n = shape.size();
-      auto refs = deps.refs;
-      const std::string label = nm;
-      std::function<std::vector<uint64_t>(const ValueReader &)> packed =
+      return std::function<std::vector<uint64_t>(const ValueReader &)>(
           [fn, refs, n, label](const ValueReader &v) {
             PackedBits out = std::apply(
                 [&](const auto &...r) { return fn(field_arg(v, r)...); },
@@ -2596,36 +3246,9 @@ class Domain : public virtual DomainCore {
                                        " packed words for " +
                                        std::to_string(n) + " bits");
             return std::move(out.w);
-          };
-      if constexpr (F::kCharacteristicTwo) {
-        if (word_stored(n, deps.ids(), mb))
-          return word_bits(nm, shape, deps.ids(), packed);
-      }
-      Node nd = base(Kind::kAdvice, nm, type_in<F, T>(), shape);
-      nd.deps = deps.ids();
-      nd.masked_by = mb.pad();
-      NodeGen<F> gen;
-      const F *pf = f_;
-      // The elements in chunks under a runner (util/parallel.h).
-      gen.eval = [pf, packed, n](const ValueReader &v) {
-        const std::vector<uint64_t> b = packed(v);
-        std::vector<Elt> out(n);
-        const Elt zero = pf->zero(), one = pf->one();
-        parallel::for_chunks(
-            n, parallel::grain_for(n, parallel::kChunks),
-            [&](size_t lo, size_t hi) {
-              for (size_t i = lo; i < hi; ++i)
-                out[i] = ct::select(ct::mask(b[i / 64] >> (i % 64)), one, zero);
-            });
-        return out;
-      };
-      return ref<T, Committed>(add_node(std::move(nd), std::move(gen)),
-                               shape);
+          });
     } else if constexpr (kBytes) {
-      const size_t n = shape.size();
-      auto refs = deps.refs;
-      const std::string label = nm;
-      std::function<std::vector<uint8_t>(const ValueReader &)> bytes =
+      return std::function<std::vector<uint8_t>(const ValueReader &)>(
           [fn, refs, n, label](const ValueReader &v) {
             std::vector<uint8_t> out = std::apply(
                 [&](const auto &...r) { return fn(field_arg(v, r)...); },
@@ -2636,39 +3259,47 @@ class Domain : public virtual DomainCore {
                                        " outputs, the shape has " +
                                        std::to_string(n));
             return out;
-          };
-      if constexpr (F::kCharacteristicTwo) {
-        if (word_stored(n, deps.ids(), mb))
-          return word_bits(nm, shape, deps.ids(), bytes);
-      }
-      Node nd = base(Kind::kAdvice, nm, type_in<F, T>(), shape);
-      nd.deps = deps.ids();
-      nd.masked_by = mb.pad();
-      NodeGen<F> gen;
-      const F *pf = f_;
-      gen.eval = [pf, bytes](const ValueReader &v) {
-        const std::vector<uint8_t> b = bytes(v);
-        std::vector<Elt> out(b.size());
-        for (size_t i = 0; i < b.size(); ++i)
-          out[i] = ct::bit_elt(*pf, b[i]);
-        return out;
-      };
-      return ref<T, Committed>(add_node(std::move(nd), std::move(gen)),
-                               shape);
+          });
     } else {
-      if constexpr (is_bit_v<T> && F::kCharacteristicTwo) {
-        if (word_stored(shape.size(), deps.ids(), mb))
-          return word_bits(nm, shape, deps.ids(),
-                           make_generator(nm, shape, deps, std::move(fn)));
-      }
-      Node nd = base(Kind::kAdvice, nm, type_in<F, T>(), shape);
-      nd.deps = deps.ids();
-      nd.masked_by = mb.pad();
-      NodeGen<F> gen;
-      gen.eval = make_generator(nm, shape, deps, std::move(fn));
-      return ref<T, Committed>(add_node(std::move(nd), std::move(gen)),
-                               shape);
+      return make_generator(pf, nm, shape, deps, std::move(fn));
     }
+  }
+  // The elements of N coordinates from what SRC computes.
+  static std::function<std::vector<Elt>(const ValueReader &)> advice_eval(
+      const F *pf, compiler::WordSource<F> src, size_t n) {
+    using PackedFn = std::function<std::vector<uint64_t>(const ValueReader &)>;
+    using PackedRefFn =
+        std::function<const std::vector<uint64_t> &(const ValueReader &)>;
+    using BytesFn = std::function<std::vector<uint8_t>(const ValueReader &)>;
+    using EltsFn = std::function<std::vector<Elt>(const ValueReader &)>;
+    // Packed bits as elements, in chunks under a runner (util/parallel.h).
+    auto unpack = [pf, n](const std::vector<uint64_t> &b) {
+      std::vector<Elt> out(n);
+      const Elt zero = pf->zero(), one = pf->one();
+      parallel::for_chunks(
+          n, parallel::grain_for(n, parallel::kChunks),
+          [&](size_t lo, size_t hi) {
+            for (size_t i = lo; i < hi; ++i)
+              out[i] = ct::select(ct::mask(b[i / 64] >> (i % 64)), one, zero);
+          });
+      return out;
+    };
+    if (auto *e = std::get_if<EltsFn>(&src)) return std::move(*e);
+    if (auto *p = std::get_if<PackedFn>(&src))
+      return [packed = std::move(*p), unpack](const ValueReader &v) {
+        return unpack(packed(v));
+      };
+    if (auto *p = std::get_if<PackedRefFn>(&src))
+      return [packed = std::move(*p), unpack](const ValueReader &v) {
+        return unpack(packed(v));
+      };
+    BytesFn bytes = std::move(std::get<BytesFn>(src));
+    return [pf, bytes = std::move(bytes)](const ValueReader &v) {
+      const std::vector<uint8_t> b = bytes(v);
+      std::vector<Elt> out(b.size());
+      for (size_t i = 0; i < b.size(); ++i) out[i] = ct::bit_elt(*pf, b[i]);
+      return out;
+    };
   }
   // Whether a computed Bit value of N coordinates over the nodes DEPS is
   // stored as the designated subfield's words: in characteristic 2 with
@@ -2716,105 +3347,27 @@ class Domain : public virtual DomainCore {
                    Shape(n / 16));
     wd.deps = std::move(deps);
     NodeGen<F> wg;
-    const F *pf = f_;
-    // A word is the sum of the basis elements beta_c of its set bits; in
-    // characteristic 2 a sum is the XOR of the elements' units, so each
-    // word is a masked XOR of the basis' units, branch-free in the bits.
-    using U = ct::unit_of<Elt>;
-    constexpr size_t kUnits = ct::units_of<Elt>();
-    std::array<std::array<U, kUnits>, 16> basis{};
-    if constexpr (F::kCharacteristicTwo) {
-      for (size_t c = 0; c < 16; ++c) {
-        const Elt b = f_->beta(c);
-        std::memcpy(basis[c].data(), &b, sizeof(Elt));
-      }
-      // The units' XOR is the field's sum.
-      std::array<U, kUnits> s{};
-      for (size_t i = 0; i < kUnits; ++i) s[i] = basis[1][i] ^ basis[2][i];
-      Elt x;
-      std::memcpy(&x, s.data(), sizeof(Elt));
-      check(x == f_->addf(f_->beta(1), f_->beta(2)),
-            "word storage: the field's sum is not the XOR of its units");
-    }
-    const auto packer = std::make_shared<const SubfieldWordPacker<Elt>>(basis);
-    wg.eval = [pf, gen_bits, packer, n](const ValueReader &v) {
-      const auto &b = gen_bits(v);
-      using B = std::decay_t<decltype(b[0])>;
-      const size_t nw = n / 16;
-      std::vector<Elt> w(nw);
-      // Groups G0 .. G1 - 1 of 64 bits (four words each) of the N bits
-      // from SRC (GEN_BITS' output; packed when it is uint64_t) into the
-      // words W, through BITS (unpacked output only). It captures nothing,
-      // so a call with one range compiles as a plain loop.
-      const auto pack_range = [](const auto *src, size_t n, size_t nw,
-                                 const F *pf, const SubfieldWordPacker<Elt> &pk,
-                                 uint64_t *bits, Elt *w, size_t g0,
-                                 size_t g1) {
-        using T = std::decay_t<decltype(src[0])>;
-        const size_t q1 = std::min(nw, 4 * g1);
-        if constexpr (std::is_same_v<T, uint64_t>) {
-          // GEN_BITS' packed bits (BitProgram::run_packed, a HostStep).
-          pk.pack(src + g0, q1 - 4 * g0, w + 4 * g0);
-          return;
-        } else if constexpr (std::is_same_v<T, Elt>) {
-          // Element i is 1 when its units equal one's (ct::bit_of).
-          const Elt one = pf->one();
-          std::array<U, kUnits> o;
-          std::memcpy(o.data(), &one, sizeof(Elt));
-          for (size_t i0 = 64 * g0; i0 < n && i0 < 64 * g1; i0 += 64) {
-            uint64_t word = 0;
-            const size_t e = std::min(n, i0 + 64);
-            for (size_t i = i0; i < e; ++i) {
-              std::array<U, kUnits> u;
-              std::memcpy(u.data(), &src[i], sizeof(Elt));
-              uint64_t d = 0;
-              for (size_t k = 0; k < kUnits; ++k) d |= uint64_t(u[k] ^ o[k]);
-              word |= (ct::nonzero(d) ^ 1) << (i - i0);
-            }
-            bits[i0 / 64] = word;
-          }
-        } else {
-          // 64 bits at a time in a register (a byte store could alias).
-          for (size_t i0 = 64 * g0; i0 < n && i0 < 64 * g1; i0 += 64) {
-            uint64_t word = 0;
-            const size_t e = std::min(n, i0 + 64);
-            for (size_t i = i0; i < e; ++i)
-              word |= (uint64_t(src[i]) & 1) << (i - i0);
-            bits[i0 / 64] = word;
-          }
-        }
-        pk.pack(bits + g0, q1 - 4 * g0, w + 4 * g0);
-      };
-      // The groups in chunks of at least kMinGrain under a runner
-      // (util/parallel.h), each chunk packing its own bits and words; a
-      // smaller value runs as one call. The boundaries depend on N only.
-      constexpr size_t kMinGrain = 512;
-      const size_t ng = (n + 63) / 64;
-      const size_t grain =
-          std::max(parallel::grain_for(ng, parallel::kChunks), kMinGrain);
-      // The unpacked bits in the calling thread's buffer, which a worker
-      // reaches through BITS (a thread_local named in a chunk would be the
-      // worker's own).
-      static thread_local std::vector<uint64_t> buffer;
-      uint64_t *bits = nullptr;
-      if constexpr (!std::is_same_v<B, uint64_t>) {
-        buffer.assign(ng, 0);
-        bits = buffer.data();
-      }
-      const auto *src = b.data();
-      if (ng <= grain) {
-        pack_range(src, n, nw, pf, *packer, bits, w.data(), 0, ng);
-      } else {
-        Elt *const wd = w.data();
-        const SubfieldWordPacker<Elt> &pk = *packer;
-        parallel::for_chunks(ng, grain, [&](size_t g0, size_t g1) {
-          pack_range(src, n, nw, pf, pk, bits, wd, g0, g1);
-        });
-      }
-      return w;
-    };
+    wg.bits = word_bits_eval<F>(f_, gen_bits, n);
     const auto words = ref<Subfield<>, Committed>(
         add_node(std::move(wd), std::move(wg)), Shape(n / 16));
+    const auto view = bits(nm, words);
+    g_->nodes.at(view.id).shape = shape.dims;
+    return ref<Bit, Committed>(view.id, shape);
+  }
+  // The same with the bits INNER's recipe computes (WordBitsRecipe).
+  Ref<F, Bit, Committed> word_bits_recipe(
+      const std::string &nm, const Shape &shape, std::vector<size_t> deps,
+      std::shared_ptr<const compiler::GenRecipe<F>> inner) {
+    const size_t n = shape.size();
+    Node wd = base(Kind::kAdvice, nm + ".words", type_in<F, Subfield<>>(),
+                   Shape(n / 16));
+    wd.deps = std::move(deps);
+    auto r = std::make_shared<compiler::WordBitsRecipe<F>>();
+    r->f = f_;
+    r->n = n;
+    r->inner = std::move(inner);
+    const auto words = ref<Subfield<>, Committed>(
+        add_recipe(std::move(wd), std::move(r)), Shape(n / 16));
     const auto view = bits(nm, words);
     g_->nodes.at(view.id).shape = shape.dims;
     return ref<Bit, Committed>(view.id, shape);
@@ -2827,10 +3380,21 @@ class Domain : public virtual DomainCore {
                                       MaskedBy mb = {}) {
     static_assert(is_value_type_v<T>,
                   "priv: the type is Bit, Subfield or Field");
+    if constexpr (compiler::IsRecipeFn<Fn>::value) {
+      auto r = std::make_shared<ListAdviceRecipe<F, typename Fn::Kind>>();
+      r->f = f_;
+      for (const auto &d : deps) r->ids.push_back(d.id);
+      r->p = std::move(fn.p);
+      // Never stored as words: the closure form below.
+      Node nd = base(Kind::kAdvice, std::move(nm), type_in<F, T>(), shape);
+      nd.deps = r->ids;
+      nd.masked_by = mb.pad();
+      return ref<T, Committed>(add_recipe(std::move(nd), std::move(r)), shape);
+    }
     constexpr bool kSignature =
         std::is_invocable_r_v<std::vector<Elt>, Fn,
                               const std::vector<const std::vector<Elt> *> &>;
-    static_assert(kSignature,
+    static_assert(kSignature || compiler::IsRecipeFn<Fn>::value,
                   "priv over a list of dependencies: the closure must "
                   "take a const std::vector<const std::vector<Elt> *>&, one "
                   "pointer per dependency, and return std::vector<Elt> of "
@@ -2841,14 +3405,24 @@ class Domain : public virtual DomainCore {
     nd.deps = ids;
     nd.masked_by = mb.pad();
     NodeGen<F> gen;
-    if constexpr (kSignature) {
-      gen.eval = [ids, fn](const ValueReader &v) {
-        std::vector<const std::vector<Elt> *> in;
-        for (size_t id : ids) in.push_back(&v.template get<F>(id));
-        return fn(in);
-      };
-    }
+    if constexpr (kSignature)
+      gen.eval = list_eval(f_, std::move(ids), std::move(fn));
     return ref<T, Committed>(add_node(std::move(nd), std::move(gen)), shape);
+  }
+  // FN over the values of the nodes IDS of this field (of object PF), a
+  // bit view's unpacked for the call (NodeElements).
+  template <class Fn>
+  static std::function<std::vector<Elt>(const ValueReader &)> list_eval(
+      const F *pf, std::vector<size_t> ids, Fn fn) {
+    return [pf, ids = std::move(ids), fn](const ValueReader &v) {
+      std::vector<std::unique_ptr<NodeElements<F>>> elts;
+      std::vector<const std::vector<Elt> *> in;
+      for (size_t id : ids) {
+        elts.push_back(std::make_unique<NodeElements<F>>(v, *pf, id));
+        in.push_back(&**elts.back());
+      }
+      return fn(in);
+    };
   }
 
   // The public value NM equal to E, whose leaves are all public (statement
@@ -2866,109 +3440,130 @@ class Domain : public virtual DomainCore {
     nd.shape = shape.dims;
     nd.deps = expr_deps(e);
     nd.expression = true;
-    nd.origin = "expression";
-    nd.challenge_degrees = challenge_coord_degrees(e, g_->nodes);
-    put_str(nd.descr, "expression");
-    describe_expr<F>(
-        e, [this](const Lin<F> &l) { return describe_lin(l); }, nd.descr);
-    NodeGen<F> gen;
-    gen.eval = [e](const ValueReader &v) {
-      return eval_expr(e, v);
-    };
-    const size_t id = add_node(std::move(nd), std::move(gen));
+    nd.set_extras().origin = "expression";
+    nd.set_extras().challenge_degrees = challenge_coord_degrees(e, g_->nodes);
+    if (!in_witness_pass()) {
+      put_str(nd.set_extras().descr, "expression");
+      describe_expr<F>(
+          e, [this](const Lin<F> &l) { return describe_lin(l); },
+          nd.set_extras().descr);
+    }
+    auto r = std::make_shared<compiler::ExprRecipe<F>>();
+    r->f = f_;
+    r->e = e;
+    const size_t id = add_recipe(std::move(nd), std::move(r));
     set_def(id, ExprDef<F>{e});
     return ref<Field, Public>(id, shape);
   }
 
   // An advice value of type T equal to E, computed by the host emitter
   // (priv(e)'s value, without its predicate). It may be late.
-  // STEP, when set, computes the value from its base's (HostStep).
   template <class T>
-  Ref<F, T, Committed> expr_advice(T, std::string nm, const ExprPtr<F> &e,
-                                   const HostStep<F> *step = nullptr) {
+  Ref<F, T, Committed> expr_advice(T, std::string nm, const ExprPtr<F> &e) {
     static_assert(is_value_type_v<T>,
                   "priv(e): the type is Bit, Subfield or Field");
     if (e->f != f_) fail("priv '" + nm + "': an expression of another field");
     const Shape shape(e->dims());
     Node nd = base(Kind::kAdvice, std::move(nm), type_in<F, T>(), shape);
     nd.deps = expr_deps(e);
-    NodeGen<F> gen;
-    gen.eval = [e](const ValueReader &v) {
-      return eval_expr(e, v);
-    };
-    // A Boolean function of bits, in characteristic 2: its word-level
-    // program (bit_eval.h), which computes the same values and keeps them
-    // packed for the programs that read this node.
-    auto self = std::make_shared<size_t>(SIZE_MAX);
-    if constexpr (F::kCharacteristicTwo) {
-      auto prog = BitProgram<F>::compile(*f_, e, *g_);
-      if (prog)
-        gen.eval = [prog, self](const ValueReader &v) {
-          return prog->run(v, *self);
-        };
-      // The packed bits of E's value, by E's program or by STEP's host
-      // function from its base's program, kept under the node (and read
-      // there: the host step writes them in place).
-      std::function<const std::vector<uint64_t> &(const ValueReader &)> packed;
-      if (prog)
-        packed = [prog, self](const ValueReader &v)
-            -> const std::vector<uint64_t> & {
-          prog->run_packed(v, *self);
-          return *v.packed_bits.find(*self);
-        };
-      if (prog && step != nullptr) {
-        auto bprog = BitProgram<F>::compile(*f_, step->base, *g_);
-        if (bprog) {
-          const size_t nw = (shape.size() + 63) / 64;
-          packed = [bprog, fn = step->fn, nw, self](const ValueReader &v)
-              -> const std::vector<uint64_t> & {
-            const uint64_t *in = bprog->run_in_place(v);
-            std::vector<uint64_t> &out = v.packed_bits[*self];
-            out.assign(nw, 0);
-            fn(in, out.data());
-            return out;
-          };
-          gen.eval = [packed, pf = f_, n = shape.size()](const ValueReader &v) {
-            const std::vector<uint64_t> &r = packed(v);
-            const Elt zero = pf->zero(), one = pf->one();
-            std::vector<Elt> out;
-            out.reserve(n);
-            for (size_t i = 0; i < n; ++i)
-              out.push_back(
-                  ct::select(ct::mask(r[i / 64] >> (i % 64)), one, zero));
-            return out;
-          };
-        }
-      }
-      // A Bit value of whole words is stored as its words and read through
-      // its bit view, as a closure's is (word_stored); the program keeps
-      // its packed bits under the view, which the programs reading it read.
-      if constexpr (is_bit_v<T>) {
-        if (word_stored(shape.size(), nd.deps, MaskedBy{})) {
-          if (!prog) {
-            const auto view = word_bits(nd.name, shape, nd.deps, gen.eval);
-            *self = view.id;
-            return view;
-          }
-          // The program's packed bits, which the words pack. A leaf that
-          // is such a value's bit view the program reads from its packed
-          // bits, which its words' program keeps: the value depends on the
-          // words, and the view is computed only for its other readers.
-          std::vector<size_t> deps;
+    // The value's recipe (compiler::ExprRecipe): the host emitter, or in
+    // characteristic 2 the word-level program (bit_eval.h), which computes
+    // the same values and keeps them packed for the programs that read this
+    // node.
+    auto r = std::make_shared<compiler::ExprRecipe<F>>();
+    r->f = f_;
+    r->e = e;
+    r->program = F::kCharacteristicTwo;
+    // A Bit value of whole words is stored as its words and read through
+    // its bit view, as a closure's is (word_stored); the program keeps
+    // its packed bits under the view, which the programs reading it read.
+    if constexpr (F::kCharacteristicTwo && is_bit_v<T>) {
+      if (word_stored(shape.size(), nd.deps, MaskedBy{})) {
+        r->key_offset = 1;
+        const bool prog =
+            r->compiled(compiler::RecipeEnv{g_, g_->nodes.size()}) !=
+            nullptr;
+        // A leaf that is such a value's bit view the program reads from
+        // its packed bits, which its words' program keeps: the value
+        // depends on the words, and the view is computed only for its
+        // other readers.
+        std::vector<size_t> deps = nd.deps;
+        if (prog) {
+          deps.clear();
           for (size_t d : nd.deps)
-            deps.push_back(packed_views_.count(d) ? g_->nodes.at(d).deps.at(0)
-                                                  : d);
+            deps.push_back(packed_views_.count(d)
+                               ? g_->nodes.at(d).deps.at(0)
+                               : d);
           std::sort(deps.begin(), deps.end());
           deps.erase(std::unique(deps.begin(), deps.end()), deps.end());
-          const auto view = word_bits(nd.name, shape, std::move(deps), packed);
-          *self = view.id;
-          packed_views_.insert(view.id);
-          return view;
         }
+        const auto view = word_bits_recipe(nd.name, shape, std::move(deps),
+                                           std::move(r));
+        if (prog) packed_views_.insert(view.id);
+        return view;
       }
     }
-    *self = add_node(std::move(nd), std::move(gen));
-    return ref<T, Committed>(*self, shape);
+    return ref<T, Committed>(add_recipe(std::move(nd), std::move(r)), shape);
+  }
+  // The Bit advice value NM of SHAPE that STEP computes from its base's
+  // value (HostStep), BASE_BITS the base's word-level program. It depends on
+  // READS, among them all that the base reads. Its packed bits are kept under
+  // its node for the programs that read it, and the host step writes them in
+  // place.
+  Ref<F, Bit, Committed> step_advice(
+      std::string nm, const Shape &shape, const HostStep<F> &step,
+      std::shared_ptr<const BitProgram<F>> base_bits,
+      std::vector<size_t> reads) {
+    Node nd = base(Kind::kAdvice, std::move(nm), type_in<F, Bit>(), shape);
+    nd.deps = std::move(reads);
+    const bool words = word_stored(shape.size(), nd.deps, MaskedBy{});
+    // The value's node: the next one, or the bit view after its words. The
+    // closure holds the id, the step and the program's pointer in itself: a
+    // hash runs tens of thousands of steps, and each block a step reads
+    // elsewhere in the declaration's memory is a cache miss.
+    const size_t self = g_->nodes.size() + (words ? 1 : 0);
+    auto packed = [base_bits = std::move(base_bits), fn = step.fn,
+                   nw = (shape.size() + 63) / 64,
+                   self](const ValueReader &v) -> const std::vector<uint64_t> & {
+      const uint64_t *in = base_bits->run_in_place(v);
+      std::vector<uint64_t> &out = v.packed_bits[self];
+      out.assign(nw, 0);
+      fn(in, out.data());
+      return out;
+    };
+    // A value of whole words is stored as its words and read through its
+    // bit view, as a closure's is (word_stored); the packed bits stay under
+    // the view. A leaf that is such a value's bit view is read from its
+    // packed bits, which its words' step keeps: the value depends on the
+    // words, and the view is computed only for its other readers.
+    if (words) {
+      std::vector<size_t> deps;
+      for (size_t d : nd.deps)
+        deps.push_back(packed_views_.count(d) ? g_->nodes.at(d).deps.at(0)
+                                              : d);
+      std::sort(deps.begin(), deps.end());
+      deps.erase(std::unique(deps.begin(), deps.end()), deps.end());
+      const auto view =
+          word_bits(nd.name, shape, std::move(deps), std::move(packed));
+      if (view.id != self) fail("'" + nd.name + "' is not the node it writes");
+      packed_views_.insert(view.id);
+      return view;
+    }
+    NodeGen<F> gen;
+    gen.eval = [packed = std::move(packed), pf = f_,
+                n = shape.size()](const ValueReader &v) {
+      const std::vector<uint64_t> &r = packed(v);
+      const Elt zero = pf->zero(), one = pf->one();
+      std::vector<Elt> out;
+      out.reserve(n);
+      for (size_t i = 0; i < n; ++i)
+        out.push_back(ct::select(ct::mask(r[i / 64] >> (i % 64)), one, zero));
+      return out;
+    };
+    const std::string name = nd.name;
+    if (add_node(std::move(nd), std::move(gen)) != self)
+      fail("'" + name + "' is not the node it writes");
+    return ref<Bit, Committed>(self, shape);
   }
 
   // An advice value equal to E, computed by the host emitter (the value an
@@ -2979,11 +3574,10 @@ class Domain : public virtual DomainCore {
     Node nd = base(Kind::kAdvice, std::move(nm), type_in<F, Subfield<>>(),
                    shape);
     nd.deps = expr_deps(e);
-    NodeGen<F> gen;
-    gen.eval = [e](const ValueReader &v) {
-      return eval_expr(e, v);
-    };
-    return ref<Subfield<>, Committed>(add_node(std::move(nd), std::move(gen)),
+    auto r = std::make_shared<compiler::ExprRecipe<F>>();
+    r->f = f_;
+    r->e = e;
+    return ref<Subfield<>, Committed>(add_recipe(std::move(nd), std::move(r)),
                                       shape);
   }
 
@@ -2992,6 +3586,7 @@ class Domain : public virtual DomainCore {
   // set_batch declares its relation. The domain compiles the relation the
   // slot holds when it compiles.
   size_t reserve_batch(std::string nm, std::string missing) {
+    if (witness_pass()) return 0;
     batches_.push_back(
         BatchDecl{std::move(nm), {}, nullptr, 0, std::move(missing)});
     return batches_.size() - 1;
@@ -3000,6 +3595,7 @@ class Domain : public virtual DomainCore {
   void set_batch(size_t slot, R r,
                  std::vector<Ref<F, Subfield<Sb>, Committed>> tables,
                  std::shared_ptr<const Map> map, unsigned width = 16) {
+    if (witness_pass()) return;
     BatchDecl &b = batches_.at(slot);
     b = batch_decl(r, b.name, std::move(tables), map, width);
   }
@@ -3011,6 +3607,11 @@ class Domain : public virtual DomainCore {
 
   Predicate add_predicate(std::string nm, ExprPtr<F> e, bool truth,
                           std::shared_ptr<Placement> pin = nullptr) {
+    // The witness pass records no constraint (SystemCore::witness).
+    if (witness_pass())
+      return Predicate(pin != nullptr
+                           ? pin
+                           : std::make_shared<Placement>(Placement::kAuto));
     const char *kind = truth ? "assert_true" : "assert_zero";
     if (e->f != f_)
       fail(std::string(kind) + " '" + nm + "' of domain " + name +
@@ -3032,6 +3633,8 @@ class Domain : public virtual DomainCore {
 
   RangeHandle<F> add_request(const Lin<F> &v, Bound n, Bound m, bool interval,
                              std::string nm) {
+    if (witness_pass())
+      return RangeHandle<F>{index, 0, RangeRequest<F>{}.max_table};
     if (v.f == nullptr || v.n == 0 || v.terms.empty())
       fail("assert_range: an empty expression");
     if (nm.empty()) nm = "r" + std::to_string(requests_.size());
@@ -3075,21 +3678,14 @@ class Domain : public virtual DomainCore {
     nd.deps = {p.id};
     nd.copy_keeps_space = map.keeps_space();
     nd.copy_same_field = map.same_field();
-    put_str(nd.descr, map.name());
-    put_u64(nd.descr, map.params().size());
-    nd.descr.insert(nd.descr.end(), map.params().begin(), map.params().end());
-    const size_t pid = p.id;
-    NodeGen<F> gen;
-    gen.eval = [map, pid](const ValueReader &v) {
-      // A map that draws reads the prover's random engine.
-      if (map.randomized()) {
-        if (v.rng == nullptr)
-          throw std::logic_error("a pad copy that draws, without an engine");
-        return map.draw(v.template get<FS>(pid), *v.rng);
-      }
-      return map(v.template get<FS>(pid));
-    };
-    return ref<AnyType, Committed>(add_node(std::move(nd), std::move(gen)), n);
+    nd.describe(map.name(), map.params());
+    auto r = std::make_shared<compiler::PadCopyRecipe<F, FS>>();
+    r->f = f_;
+    r->name = map.name();
+    r->params = map.params();
+    r->type = map.type();
+    r->pid = p.id;
+    return ref<AnyType, Committed>(add_recipe(std::move(nd), std::move(r)), n);
   }
 
   template <class Fn, size_t... I>
@@ -3114,150 +3710,6 @@ class Domain : public virtual DomainCore {
   template <class T = AnyType, class P = AnyPlace>
   Ref<F, T, P> ref(size_t id, const Shape &shape) const {
     return Ref<F, T, P>{id, shape.size(), f_, g_, shape.dims};
-  }
-
-  // The description of the declarations the domain's compiler reads
-  // beyond the graph's nodes, in declaration order: circuit constraints (a
-  // closure by its name and reads; its body is code, which the compiler
-  // digest covers), predicates with their expressions and pins, affine
-  // rows, quadratic triples, batched relations, derived and expression
-  // values, wiring and bit views, bindings, Boolean checks, range requests
-  // and merged batches. Part of a runtime file's identity (system.h's
-  // compile).
-  void describe_declarations(std::vector<uint8_t> &out) const {
-    auto put_expr = [this, &out](const ExprPtr<F> &e) {
-      describe_expr<F>(
-          e, [this](const Lin<F> &l) { return describe_lin(l); }, out);
-    };
-    auto put_lin = [this, &out](const Lin<F> &e) {
-      const auto d = describe_lin(e);
-      put_u64(out, d.size());
-      out.insert(out.end(), d.begin(), d.end());
-    };
-    auto put_ids = [&out](const std::vector<size_t> &v) {
-      put_u64(out, v.size());
-      for (size_t x : v) put_u64(out, x);
-    };
-    put_u64(out, circuits_.size());
-    for (const auto &c : circuits_) {
-      put_str(out, c.name);
-      put_ids(c.reads);
-      put_u64(out, uint64_t(c.pred + 1));
-      put_u64(out, c.emit ? 1 : 0);
-    }
-    put_u64(out, preds_.size());
-    for (const auto &p : preds_) {
-      put_str(out, p.name);
-      put_u64(out, p.truth ? 1 : 0);
-      put_u64(out, uint64_t(p.pin ? *p.pin : Placement::kAuto));
-      put_expr(p.e);
-    }
-    put_u64(out, affine_.size());
-    for (const auto &a : affine_) {
-      put_str(out, a.name);
-      put_u64(out, uint64_t(a.pred + 1));
-      put_lin(a.e);
-    }
-    put_u64(out, quads_.size());
-    for (const auto &q : quads_) put_ids({q.a, q.b, q.c});
-    put_u64(out, batches_.size());
-    for (const auto &b : batches_) {
-      put_str(out, b.name);
-      put_ids(b.tables);
-      put_u64(out, b.width);
-      put_str(out, b.missing);
-      put_u64(out, b.ops ? 1 : 0);
-      if (b.ops) b.ops->describe(out, b.width);
-    }
-    put_u64(out, lins_.size());
-    for (const auto &[id, e] : lins_) {
-      put_u64(out, id);
-      put_lin(e);
-    }
-    put_u64(out, exprs_.size());
-    for (const auto &[id, e] : exprs_) {
-      put_u64(out, id);
-      put_expr(e);
-    }
-    put_u64(out, pub_exprs_.size());
-    for (const auto &[id, e] : pub_exprs_) {
-      put_u64(out, id);
-      put_expr(e);
-    }
-    put_ids(checked_derived_);
-    auto put_shape = [&](const link::Shape &sh) {
-      for (size_t x : {sh.shared, sh.mask_bits, sh.coords, sh.trees, sh.qbits,
-                       size_t(sh.exact ? 1 : 0), sh.group_bits, sh.stride})
-        put_u64(out, x);
-    };
-    if (link_) {
-      put_str(out, "exponent_link");
-      put_str(out, link_->name);
-      put_shape(link_->shape);
-      put_ids(link_->inputs);
-      put_u64(out, link_->mask);
-    }
-    if (link_tree_) {
-      put_str(out, "exponent_link.tree");
-      put_str(out, link_tree_->name);
-      put_shape(link_tree_->shape);
-      put_ids(link_tree_->x);
-      put_u64(out, link_tree_->mask);
-      put_u64(out, link_tree_->otp);
-      for (const auto &c : link_tree_->qc) {
-        uint8_t b[F::kBytes];
-        f_->to_bytes_field(b, c);
-        out.insert(out.end(), b, b + F::kBytes);
-      }
-    }
-    put_u64(out, uint64_t(bit_pin_));
-    put_ids(unchecked_bits_);
-    put_u64(out, views_.size());
-    for (const auto &[id, words] : views_) {
-      put_u64(out, id);
-      put_ids(words);
-    }
-    put_u64(out, wiring_.size());
-    for (const auto &[id, src] : wiring_) {
-      put_u64(out, id);
-      put_u64(out, src.size());
-      for (const auto &[node, k] : src) {
-        put_u64(out, node);
-        put_u64(out, k);
-      }
-    }
-    put_u64(out, bound_.size());
-    for (const auto &[id, e] : bound_) {
-      put_u64(out, id);
-      put_lin(e);
-    }
-    put_u64(out, requests_.size());
-    for (const auto &r : requests_) {
-      put_str(out, r.name);
-      put_lin(r.v);
-      put_bound(out, r.n);
-      put_bound(out, r.m);
-      put_u64(out, (r.interval ? 1 : 0) | (r.implied_only ? 2 : 0) |
-                       (r.slack ? 4 : 0) | (r.lowered ? 8 : 0));
-      put_bound(out, r.max_table ? *r.max_table : 0);
-      put_u64(out, uint64_t(r.realization.kind));
-      put_bound(out, r.realization.table);
-      put_u64(out, r.realization.k);
-      put_bound(out, r.realization.established);
-    }
-    put_bound(out, max_table_);
-    // Merged batches, only when there are some (the other domains'
-    // descriptions are unchanged); their predicates by declaration index.
-    if (!merges_.empty()) {
-      put_u64(out, merges_.size());
-      for (const auto &m : merges_) {
-        put_str(out, m.name);
-        put_u64(out, m.preds.size());
-        for (const Placement *key : m.preds)
-          for (size_t k = 0; k < preds_.size(); ++k)
-            if (preds_[k].pin.get() == key) put_u64(out, k);
-      }
-    }
   }
 
   std::vector<uint8_t> describe_lin(const Lin<F> &e) const {
@@ -3326,9 +3778,9 @@ class Domain : public virtual DomainCore {
   // closure whose parameters are integers): NatInt when FN reads NatInt,
   // uint64_t otherwise.
   template <class... R, class Fn>
-  std::function<std::vector<Elt>(const ValueReader &)> nat_generator(
-      const std::string &nm, const Shape &shape, const Deps<R...> &deps,
-      Fn inner) {
+  static std::function<std::vector<Elt>(const ValueReader &)> nat_generator(
+      const F *pf, const std::string &nm, const Shape &shape,
+      const Deps<R...> &deps, Fn inner) {
     using I0 = nat_internal::Integer<Fn, R...>;
     using I = std::conditional_t<std::is_void_v<I0>, NatInt, I0>;
     static_assert(!F::kCharacteristicTwo && (DepField<R>::kOdd && ...),
@@ -3345,9 +3797,8 @@ class Domain : public virtual DomainCore {
     std::vector<std::vector<size_t>> maps;
     auto refs = deps.refs;
     const std::string label = nm;
-    const F *pf = f_;
     // Outputs are checked below p.
-    const Bound p = field_characteristic(*f_);
+    const Bound p = field_characteristic(*pf);
     if constexpr (std::is_same_v<I, uint64_t>) {
       if (p > (Bound(1) << 64))
         fail("advice '" + nm + "': uint64_t integers hold no canonical "
@@ -3389,9 +3840,9 @@ class Domain : public virtual DomainCore {
 
   // The generator of a declaration (advice).
   template <class... R, class Fn>
-  std::function<std::vector<Elt>(const ValueReader &)> make_generator(
-      const std::string &nm, const Shape &shape, const Deps<R...> &deps,
-      Fn fn) {
+  static std::function<std::vector<Elt>(const ValueReader &)> make_generator(
+      const F *pf, const std::string &nm, const Shape &shape,
+      const Deps<R...> &deps, Fn fn) {
     static_assert((DepField<R>::kInSystem && ...),
         "advice: a depends_on entry lies in a field that is not one of the "
         "system's fields");
@@ -3399,12 +3850,13 @@ class Domain : public virtual DomainCore {
     std::vector<std::vector<size_t>> maps;
     auto refs = deps.refs;
     const std::string label = nm;
+    (void)pf;
     if constexpr (IsNat<Fn>::value) {
-      return nat_generator(nm, shape, deps, fn.fn);
+      return nat_generator(pf, nm, shape, deps, fn.fn);
     } else if constexpr (!kFieldForm<Fn, R...> &&
                          !std::is_void_v<nat_internal::Integer<Fn, R...>>) {
       // Integer parameters: the nat form, without the wrapper.
-      return nat_generator(nm, shape, deps, std::move(fn));
+      return nat_generator(pf, nm, shape, deps, std::move(fn));
     } else {
       constexpr bool kElementwise =
           !(kHost<R> || ...) &&
@@ -3482,12 +3934,8 @@ class Domain : public virtual DomainCore {
       return std::make_pair(std::vector<uint8_t>(dep_bytes(v, r)),
                             std::vector<size_t>{});
     } else {
-      std::vector<NatInt> x = integers(*r.f, dep_values(v, r), label, k);
-      if constexpr (std::is_same_v<I, NatInt>) {
-        return std::make_pair(std::move(x), r.dims());
-      } else {
-        return std::make_pair(std::vector<I>(x.begin(), x.end()), r.dims());
-      }
+      return std::make_pair(integers<I>(*r.f, dep_values(v, r), label, k),
+                            r.dims());
     }
   }
   template <class I>
@@ -3506,14 +3954,15 @@ class Domain : public virtual DomainCore {
                                DerivedBit bit) {
     Node nd = base(Kind::kDerived, std::move(nm), type_in<F, T>(), Shape(e.dims()));
     nd.deps = e.deps();
-    nd.descr = describe_lin(e);
-    // The Boolean check enters the description.
-    if (bit != kPlain) put_u64(nd.descr, bit);
-    NodeGen<F> gen;
-    gen.eval = [e](const ValueReader &v) {
-      return eval_lin(e, v);
-    };
-    const size_t id = add_node(std::move(nd), std::move(gen));
+    if (!in_witness_pass()) {
+      nd.set_extras().descr = describe_lin(e);
+      // The Boolean check enters the description.
+      if (bit != kPlain) put_u64(nd.set_extras().descr, bit);
+    }
+    auto r = std::make_shared<compiler::LinRecipe<F>>();
+    r->f = f_;
+    r->e = e;
+    const size_t id = add_recipe(std::move(nd), std::move(r));
     set_def(id, Affine<F>{e});
     if (bit == kCheckedBit) checked_derived_.push_back(id);
     if (bit == kUncheckedBit) unchecked_bits_.push_back(id);
@@ -3526,85 +3975,68 @@ class Domain : public virtual DomainCore {
   // a wiring view is read through to its own sources, so chained views
   // never nest. Its type is the parts' common type (Bit, Subfield), Field
   // otherwise.
-  Ref<F> wiring(std::string nm, std::vector<std::pair<size_t, size_t>> src) {
-    if (src.empty()) fail("view '" + nm + "' has no coordinates");
-    for (auto &[id, k] : src) {
-      if (id == kZeroCoordinate) continue;
-      auto w = wiring_.find(id);
-      if (w != wiring_.end()) std::tie(id, k) = w->second.at(k);
-    }
-    std::vector<size_t> order;
-    std::map<size_t, std::vector<size_t>> idx;
+  Ref<F> wiring(std::string nm, const ViewSource &view) {
+    if (view.empty()) fail("view '" + nm + "' has no coordinates");
+    // Runs of coordinates read one node, looked up once per run.
+    ViewSource src;
+    size_t last = kZeroCoordinate;
+    const ViewSource *through = nullptr;
+    view.each([&](size_t, size_t id, size_t at, size_t n, ptrdiff_t step) {
+      if (id != last) {
+        last = id;
+        const auto d = defs_.find(id);
+        const auto *w = d == defs_.end() ? nullptr : std::get_if<Wiring>(&d->second);
+        through = w == nullptr ? nullptr : &w->srcs;
+      }
+      if (through != nullptr)
+        src.push_through(*through, at, n, step);
+      else
+        src.push(id, at, n, step);
+    });
+    const std::vector<size_t> order = src.nodes();
     std::optional<Base> common;
     bool mixed = false;
-    for (size_t i = 0; i < src.size(); ++i) {
-      const size_t id = src[i].first;
-      if (id == kZeroCoordinate) continue;
+    for (size_t id : order) {
       const Node &p = g_->nodes.at(id);
       if (p.domain != index || p.fobj != fobj)
         fail("view '" + nm + "' reads '" + p.name +
              "', which is not a value of domain " + name);
       if (common && *common != p.type.base) mixed = true;
       common = p.type.base;
-      auto it = idx.find(id);
-      if (it == idx.end()) {
-        order.push_back(id);
-        it = idx.emplace(id, std::vector<size_t>(src.size(), kGatherNone))
-                 .first;
-      }
-      it->second[i] = src[i].second;
     }
     if (order.empty()) fail("view '" + nm + "' reads no value");
-    const Lin<F> e = wiring_lin(src);
     const Type type =
         !mixed && (*common == Base::kBit || *common == Base::kSubfield)
             ? Type{*common}
             : Type{Base::kField};
     Node nd = base(Kind::kDerived, std::move(nm), type, src.size());
-    nd.deps = e.deps();
-    nd.descr = describe_lin(e);
-    NodeGen<F> gen;
-    const F *pf = f_;
-    // Each source node is looked up once per run of coordinates it fills.
-    gen.eval = [src, pf](const ValueReader &v) {
-      std::vector<Elt> out(src.size());
-      size_t last = kZeroCoordinate;
-      const std::vector<Elt> *x = nullptr;
-      for (size_t i = 0; i < src.size(); ++i) {
-        const size_t id = src[i].first;
-        if (id == kZeroCoordinate) {
-          out[i] = pf->zero();
-          continue;
-        }
-        if (id != last) {
-          x = &v.template get<F>(id);
-          last = id;
-        }
-        out[i] = x->at(src[i].second);
-      }
-      return out;
-    };
-    const size_t id = add_node(std::move(nd), std::move(gen));
+    // Its sources in order of first appearance: the dependencies of its
+    // affine form (wiring_lin), whose gathers read no other node.
+    nd.deps = order;
+    if (!in_witness_pass())
+      nd.set_extras().descr = describe_lin(wiring_lin(src));
+    auto r = std::make_shared<compiler::WiringRecipe<F>>();
+    r->f = f_;
+    r->src = src.map();
+    const size_t n = src.size();
+    const size_t id = add_recipe(std::move(nd), std::move(r));
     set_def(id, Wiring{std::move(src)});
-    return ref(id, e.n);
+    return ref(id, n);
   }
 
   // The affine form of the wiring SRC (its sources read through no other
   // wiring): per source, in order of first appearance, Gather(source) of
   // the coordinates it fills.
-  Lin<F> wiring_lin(const std::vector<std::pair<size_t, size_t>> &src) const {
-    std::vector<size_t> order;
+  Lin<F> wiring_lin(const ViewSource &src) const {
+    const std::vector<size_t> order = src.nodes();
     std::map<size_t, std::vector<size_t>> idx;
-    for (size_t i = 0; i < src.size(); ++i) {
-      const size_t id = src[i].first;
-      if (id == kZeroCoordinate) continue;
-      auto it = idx.find(id);
-      if (it == idx.end()) {
-        order.push_back(id);
-        it = idx.emplace(id, std::vector<size_t>(src.size(), kGatherNone)).first;
-      }
-      it->second[i] = src[i].second;
-    }
+    for (size_t id : order)
+      idx.emplace(id, std::vector<size_t>(src.size(), kGatherNone));
+    src.each([&](size_t i, size_t id, size_t at, size_t n, ptrdiff_t step) {
+      if (id == kZeroCoordinate) return;
+      std::vector<size_t> &x = idx.at(id);
+      for (size_t k = 0; k < n; ++k) x[i + k] = at + k * size_t(step);
+    });
     Lin<F> e;
     for (size_t id : order) {
       const Lin<F> t = Gather(*f_, idx.at(id), g_->nodes.at(id).n)(ref_of(id));
@@ -3613,16 +4045,20 @@ class Domain : public virtual DomainCore {
     return e;
   }
 
-  // Sets value ID's definition, once; the indexes below follow it.
+  // Sets value ID's definition, once; the indexes below follow it. A
+  // witness pass (core.h) keeps no affine or wiring index: only the compile
+  // (lowering, placement, the MAC's and the link's checks) reads them.
   void set_def(size_t id, ValueDef<F> d) {
     if (defs_.count(id))
       fail("value '" + g_->nodes.at(id).name + "' is defined twice");
+    const bool indexed = !in_witness_pass();
     std::visit(
         [&](const auto &x) {
           using T = std::decay_t<decltype(x)>;
           if constexpr (std::is_same_v<T, Affine<F>>) {
-            lins_[id] = x.lin;
+            if (indexed) lins_[id] = x.lin;
           } else if constexpr (std::is_same_v<T, Wiring>) {
+            if (!indexed) return;
             lins_[id] = wiring_lin(x.srcs);
             wiring_[id] = x.srcs;
           } else if (g_->nodes.at(id).kind == Kind::kPublicCompute) {
@@ -3661,7 +4097,7 @@ class Domain : public virtual DomainCore {
   std::shared_ptr<const LinkTree<F>> link_tree_;
   Placement bit_pin_ = Placement::kAuto;  // pin_bit_checks
   std::vector<size_t> unchecked_bits_;   // bit_from_unchecked
-  std::map<size_t, std::vector<size_t>> views_;  // bit view -> its words
+  std::map<size_t, compiler::WordSelect> views_;  // bit view -> its words
   // after_challenge's memo, by node id.
   mutable std::vector<uint8_t> chal_memo_;
   // The bit views of priv(e) values stored as words whose words a program
@@ -3669,7 +4105,7 @@ class Domain : public virtual DomainCore {
   std::set<size_t> packed_views_;
   // Index of the wiring definitions (concat, gather): each coordinate's
   // (node, index); written by set_def only.
-  std::map<size_t, std::vector<std::pair<size_t, size_t>>> wiring_;
+  std::map<size_t, ViewSource> wiring_;
   // The records of public-table selections and lookups (note_table_record).
   std::vector<TableRecord> table_records_;
   std::vector<RangeRequest<F>> requests_;
@@ -3695,29 +4131,150 @@ class Domain : public virtual DomainCore {
       pred_terms_;
 };
 
+namespace internal {
+template <class F, class Body, class... In>
+std::invoke_result_t<Body, const In &...> assertion(const Domain<F> &D,
+                                                     Body body,
+                                                     const In &...in) {
+  if (D.sys_ == nullptr) fail("domain " + D.name + " belongs to no system");
+  return assertion(*D.sys_, body, in...);
+}
+}  // namespace internal
+
+// A lowering's advice value of type T over the handles REFS: kind K's
+// closure (compiler::RecipeFn) wrapped as Domain::declare_advice wraps a
+// closure.
+template <class F, class T, class K, class... R>
+struct AdviceRecipe final
+    : compiler::RecipeKind<F, AdviceRecipe<F, T, K, R...>> {
+  std::string label;
+  std::vector<size_t> dims;
+  std::tuple<R...> refs;
+  typename K::Params p;
+  template <class A>
+  void io(A &a) {
+    a(label, dims, refs, p);
+  }
+  compiler::WordSource<F> word_source(
+      const compiler::RecipeEnv &env) const override {
+    return Domain<F>::template advice_source<T>(
+        this->f, label, Shape(dims), Deps<R...>{refs}, K::make(p, *this->f, env));
+  }
+  NodeGen<F> gen(const compiler::RecipeEnv &env) const override {
+    NodeGen<F> g;
+    g.eval = Domain<F>::advice_eval(this->f, word_source(env),
+                                    Shape(dims).size());
+    return g;
+  }
+};
+// The same over a list of handles of F, the nodes IDS.
+template <class F, class K>
+struct ListAdviceRecipe final
+    : compiler::RecipeKind<F, ListAdviceRecipe<F, K>> {
+  std::vector<size_t> ids;
+  typename K::Params p;
+  template <class A>
+  void io(A &a) {
+    a(ids, p);
+  }
+  NodeGen<F> gen(const compiler::RecipeEnv &env) const override {
+    NodeGen<F> g;
+    g.eval = Domain<F>::list_eval(this->f, ids, K::make(p, *this->f, env));
+    return g;
+  }
+};
+// A lowering's public computation over the handles REFS (Domain::pub_in).
+template <class F, class K, class... R>
+struct PubRecipe final : compiler::RecipeKind<F, PubRecipe<F, K, R...>> {
+  std::string label;
+  std::tuple<R...> refs;
+  typename K::Params p;
+  template <class A>
+  void io(A &a) {
+    a(label, refs, p);
+  }
+  NodeGen<F> gen(const compiler::RecipeEnv &env) const override {
+    NodeGen<F> g;
+    g.eval = Domain<F>::pub_eval(this->f, label, refs, K::make(p, *this->f, env));
+    return g;
+  }
+};
+// A statement codec of kind K (Domain::pub_in with a recipe_fn codec):
+// K::make(params, field, env) returns the predicate over the value's
+// elements (its bytes, KBYTES).
+template <class F, class K, bool kBytes>
+struct CodecRecipe final
+    : compiler::RecipeKind<F, CodecRecipe<F, K, kBytes>> {
+  typename K::Params p;
+  template <class A>
+  void io(A &a) {
+    a(p);
+  }
+  NodeGen<F> gen(const compiler::RecipeEnv &env) const override {
+    NodeGen<F> g;
+    auto pred = K::make(p, *this->f, env);
+    if constexpr (kBytes) {
+      g.accepts_bytes = [pred](const std::vector<uint8_t> &v) {
+        return pred(v) ? kAccepted : kRejected;
+      };
+    } else {
+      g.accepts = [pred](const std::vector<typename F::Elt> &v) {
+        return pred(v) ? kAccepted : kRejected;
+      };
+    }
+    return g;
+  }
+};
+// A lowering's challenge uniform in F minus the set kind K's closure builds
+// (Domain::challenge_outside).
+template <class F, class K>
+struct OutsideRecipe final : compiler::RecipeKind<F, OutsideRecipe<F, K>> {
+  typename K::Params p;
+  template <class A>
+  void io(A &a) {
+    a(p);
+  }
+  NodeGen<F> gen(const compiler::RecipeEnv &env) const override {
+    NodeGen<F> g;
+    g.sample =
+        Domain<F>::outside_sample(this->f, ExcludedSet<F>(K::make(p, *this->f, env)));
+    return g;
+  }
+};
+
 template <class F, class RSF, class S>
 class DomainImpl;
 
 // A domain's generator GEN as the system of field set S runs it: each
-// closure's elements wrapped in S::Value, an empty closure left empty.
+// closure's elements wrapped in S::Value.
 template <class S, class F>
 Generator<S> wrap_generator(NodeGen<F> gen) {
-  Generator<S> g;
+  using G = Generator<S>;
+  typename G::Closure fn;
+  int closures = 0;
+  auto set = [&](auto f) {
+    fn = std::move(f);
+    ++closures;
+  };
   if (gen.eval)
-    g.eval = [e = std::move(gen.eval)](const ValueStore<S> &v) {
+    set(typename G::Eval([e = std::move(gen.eval)](const ValueStore<S> &v) {
       return S::template wrap<F>(e(v));
-    };
+    }));
   if (gen.sample)
-    g.sample = [s = std::move(gen.sample)](RandomEngine &rng,
+    set(typename G::Sample([s = std::move(gen.sample)](RandomEngine &rng,
                                            const ValueStore<S> &v) {
       return S::template wrap<F>(s(rng, v));
-    };
+    }));
   if (gen.accepts)
-    g.accepts = [a = std::move(gen.accepts)](const typename S::Value &v) {
+    set(typename G::Accepts([a = std::move(gen.accepts)](
+                                const typename S::Value &v) {
       return a(S::template get<F>(v));
-    };
-  g.accepts_bytes = std::move(gen.accepts_bytes);
-  return g;
+    }));
+  if (gen.accepts_bytes)
+    set(typename G::AcceptsBytes(std::move(gen.accepts_bytes)));
+  if (gen.bits) set(typename G::Bits(std::move(gen.bits)));
+  if (closures > 1) fail("a node's generator has two closures");
+  return G(std::move(fn), std::move(gen.recipe));
 }
 
 // The domain of field F in a system of field set S, with its profile's
@@ -3784,6 +4341,9 @@ class DomainImpl final : public Domain<F>, public DomainBase<S> {
 
   std::unique_ptr<CompiledDomainBase<S>> compile(
       const CompilePlan &plan, const DomainSource *source) const override;
+  std::unique_ptr<CompiledDomainBase<S>> load(
+      const CompilePlan &plan, const compiler::RuntimeFile &rt,
+      const std::string &prefix, compiler::RuntimeRole role) const override;
   void describe_profile(std::vector<uint8_t> &out) const override {
     put_str(out, this->name);
     put_u64(out, uint64_t(this->index + 1));
@@ -3887,7 +4447,6 @@ class DomainImpl final : public Domain<F>, public DomainBase<S> {
                        c.other_v})
         put_double(x);
     }
-    this->describe_declarations(out);
   }
   void lower_ranges(compiler::ConstraintSystemBuilder<S> &b) override {
     compiler::lower_ranges(static_cast<Domain<F> &>(*this), b);

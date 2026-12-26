@@ -25,7 +25,7 @@ void shake_bench() {
   // applications' H profile.
   BasicShakeSystem<typename P::HashField, typename P::ProtocolHash> t(
       72, 1278, [be](const auto &f, const auto &rs) {
-        auto p = examples::domain_profile<P>(f, rs);
+        auto p = examples::published_profile<P>(f, rs);
         p.block_enc_fixed = be;
         return p;
       });
@@ -116,7 +116,8 @@ TEST(GordieHoweBatch, TwoBatchesOverTwoSubfields) {
   compiler::FieldRelation<HF> abc{
       "ab+c", 3, {{f.one(), {0, 1}}, {f.one(), {2}}}};
   t.cs.batch("words", std::vector<Ref<HF, Subfield<GF<32>>, Committed>>{W}, abc,
-            compiler::AffineOperandMap<HF>::columns(f, "columns", 3, n), 8);
+            std::make_shared<const compiler::ColumnMap<HF>>(
+                f, "columns", 3, n), 8);
   auto c = compile(t.cs);
   const std::string r = c->report();
   EXPECT_NE(r.find("edge to GF(2^32): subfield masks, degree 2"), std::string::npos)

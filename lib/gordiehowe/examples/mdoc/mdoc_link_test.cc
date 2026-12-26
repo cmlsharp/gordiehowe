@@ -31,6 +31,7 @@
 
 #include "gordiehowe/compiler/plan_export.h"
 #include "gordiehowe/compiler/plan_program.h"
+#include "gordiehowe/compiler/test_switches.h"
 #include "gordiehowe/compiler/v2_export.h"
 #include "gordiehowe/examples/mdoc/mdoc_fixture.h"
 #include "gordiehowe/examples/shared/program_testing.h"
@@ -38,6 +39,7 @@
 #include "gordiehowe/link.h"
 #include "gordiehowe/proof_bytes.h"
 #include "gordiehowe/tests/gordiehowe_link_testing.h"
+#include "gordiehowe/tests/scratch_dir.h"
 #include "gordiehowe/threads_testing.h"
 #include "gtest/gtest.h"
 #include "params/param_sets.h"
@@ -67,6 +69,12 @@ const LinkTwo &linked() {
   static const LinkTwo *m = two(true).release();
   return *m;
 }
+// linked() for the exports: compiled, not loaded.
+const LinkTwo &exported() {
+  const compiler::RuntimeRoundtripOff compiled;
+  static const LinkTwo *m = two(true).release();
+  return *m;
+}
 const LinkTwo &unlinked() {
   static const LinkTwo *m = two(false).release();
   return *m;
@@ -88,14 +96,14 @@ TEST(ExponentLink, OffKeepsTheMac) { link_testing::expect_mac(unlinked()); }
 // program states the link's cross equal with its realization, the linked
 // block of A's circuit and the link circuit, a second circuit of H.
 TEST(ExponentLink, ExportAccepted) {
-  link_testing::expect_export(*linked().c, 0, 1,
+  link_testing::expect_export(*exported().c, 0, 1,
                               {"link-rescaled", V2Params::kId, "test", "test", 0, 0});
 }
 // The full export, formal's fixture
 // GordieHoweCerts/Generated/Test/LinkRescaled/V2Params (export_fixture;
 // GH_V2_EXPORT_DIR's v2-link-rescaled/).
 TEST(ExponentLink, FixtureExport) {
-  link_testing::export_fixture(*linked().c,
+  link_testing::export_fixture(*exported().c,
                                {"link-rescaled", V2Params::kId, "test", "test", 0, 0},
                                "v2-link-rescaled");
 }
@@ -307,9 +315,11 @@ bool has_mac_node(const Built &b) {
 // every module, the GKR certificates of H's circuit, of its link circuit
 // (GKR/HLink) and of A's circuit among them.
 TEST(ExponentLinkMdoc, ShippedProfileExport) {
+  // It reads the realized program: compiled, not loaded.
+  const compiler::RuntimeRoundtripOff compiled;
   const char *e = std::getenv("GH_V2_EXPORT_DIR");
   const std::string root =
-      (e != nullptr && *e != 0 ? std::string(e) : ::testing::TempDir() + "gh_v2_export") +
+      (e != nullptr && *e != 0 ? std::string(e) : scratch_dir() + "gh_v2_export") +
       "/v2-mdl";
   auto env_or = [](const char *name) {
     const char *x = std::getenv(name);
@@ -341,6 +351,8 @@ TEST(ExponentLinkMdoc, ShippedProfileExport) {
 }
 
 TEST(ExponentLinkMdoc, DefaultAtV2AndTheMacBeside) {
+  // It reads the realized program: compiled, not loaded.
+  const compiler::RuntimeRoundtripOff compiled;
   const Instance x = instance_for<V2Params>(bench_case(3, 1));
   const examples::mdoc::MdocChecks checks = checks_for<V2Params>(x.statement);
   EXPECT_EQ(checks.windows(), 2u);

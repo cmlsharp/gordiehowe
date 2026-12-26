@@ -50,7 +50,7 @@ struct MergedBatch {
   std::unique_ptr<typename Sys::Compiled> compiled;
   MergedBatch() {
     const HF *pf = &env.hf;
-    auto &H = cs.domain(examples::domain_profile<P>(env.hf, env.rsh), "H");
+    auto &H = cs.domain(examples::published_profile<P>(env.hf, env.rsh), "H");
     a = H.priv(Subfield{}, "a", kWords);
     b = H.priv(Subfield{}, "b", kWords);
     c = H.priv(Subfield{}, "c", kWords, depends_on(a, b),

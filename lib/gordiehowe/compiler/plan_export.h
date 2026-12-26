@@ -1631,7 +1631,7 @@ class Exporter : Lowering {
                  .f("label", str(n.name))
                  .f("domain", str(dom))
                  .f("phase", std::to_string(cs_.phase(id)))
-                 .f("sampler", str(n.sampler))
+                 .f("sampler", str(n.extras().sampler))
                  .f("degreeBound", nat(degree))
                  .f("tests", tests));
     }

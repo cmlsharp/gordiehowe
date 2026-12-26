@@ -5,6 +5,8 @@
 #include "sumcheck/boolean_skip.h"
 #include "sumcheck/testing/boolean_skip_lookup_reference.h"
 #include "gtest/gtest.h"
+#include <algorithm>
+#include <array>
 #include <cstdio>
 #include <memory>
 #include <random>
@@ -64,6 +66,76 @@ std::vector<B::Word> keccak_chi() {
     }
   return words;
 }
+// The compile-time tables against the field: every product of two bytes by
+// a field multiplication and a linear solve for its coordinates, and every
+// nonzero byte's inverse.
+template <class Field> void check_byte_tables() {
+  using Small = typename SkipByteField<Field>::type;
+  constexpr const auto &t = kSkipByteTables<SkipByteField<Field>::kG8>;
+  const Small s;
+  std::vector<typename Small::Elt> e;
+  for (unsigned i = 0; i < 256; ++i) e.push_back(s.of_scalar(i));
+  size_t wrong = 0;
+  for (unsigned i = 0; i < 256; ++i)
+    for (unsigned j = 0; j < 256; ++j) {
+      uint8_t b;
+      s.to_bytes_subfield(&b, s.mulf(e[i], e[j]));
+      wrong += t.mul[i][j] != b;
+    }
+  EXPECT_EQ(wrong, 0u);
+  EXPECT_EQ(t.inv[0], 0);
+  for (unsigned i = 1; i < 256; ++i)
+    EXPECT_EQ(s.mulf(e[i], e[t.inv[i]]), s.one()) << i;
+}
+TEST(BooleanSkip, ByteTables128) { check_byte_tables<GF2_128<>>(); }
+TEST(BooleanSkip, ByteTables256) { check_byte_tables<GF2_256<>>(); }
+
+// The compile-time isomorphism to GF2P8MULB's field: a bijection and a
+// homomorphism on all 65536 pairs, and the one that a search finds which
+// tries g^k -> h^k for each h in turn, with g the first generator, until
+// the map is additive and multiplicative.
+template <class Field> void check_aes_isomorphism() {
+  using T = SkipByteTables<SkipByteField<Field>::kG8>;
+  constexpr const T &t = kSkipByteTables<SkipByteField<Field>::kG8>;
+  auto homomorphism = [&](const auto &phi) {
+    for (unsigned a = 0; a < 256; ++a)
+      for (unsigned b = 0; b < 256; ++b)
+        if (phi[a ^ b] != (phi[a] ^ phi[b]) ||
+            phi[t.mul[a][b]] != T::aes_multiply(phi[a], phi[b]))
+          return false;
+    return true;
+  };
+  EXPECT_TRUE(homomorphism(t.to_aes));
+  for (unsigned a = 0; a < 256; ++a) EXPECT_EQ(t.from_aes[t.to_aes[a]], a);
+  unsigned g = 0;
+  for (unsigned c = 2; c < 256 && g == 0; ++c) {
+    unsigned order = 0;
+    uint8_t x = 1;
+    do {
+      x = t.mul[x][c];
+      ++order;
+    } while (x != 1 && order < 256);
+    if (order == 255) g = c;
+  }
+  ASSERT_NE(g, 0u);
+  std::array<uint8_t, 256> phi{};
+  bool found = false;
+  for (unsigned h = 2; h < 256 && !found; ++h) {
+    phi.fill(0);
+    uint8_t x = 1, y = 1;
+    for (unsigned k = 0; k < 255; ++k) {
+      phi[x] = y;
+      x = t.mul[x][g];
+      y = T::aes_multiply(y, uint8_t(h));
+    }
+    found = homomorphism(phi);
+  }
+  ASSERT_TRUE(found);
+  EXPECT_TRUE(std::equal(phi.begin(), phi.end(), t.to_aes));
+}
+TEST(BooleanSkip, AesIsomorphism128) { check_aes_isomorphism<GF2_128<>>(); }
+TEST(BooleanSkip, AesIsomorphism256) { check_aes_isomorphism<GF2_256<>>(); }
+
 TEST(BooleanSkip, HonestAndTampered) {
   B::Field f;
   std::mt19937_64 rng(923);
@@ -138,6 +210,51 @@ TEST(BooleanSkip, FixedAccessMatchesLookup) {
         tr->bytes(br, 32);
         EXPECT_TRUE(std::equal(bf, bf + 32, br));
       }
+  }
+}
+// Rows made from their lanes when read (LaneRows) are the stored rows: one
+// at a time, eight at once from any row, and through both kernels.
+TEST(BooleanSkip, LaneRowsAreTheStoredRows) {
+  B::Field f;
+  std::mt19937_64 rng(1225);
+  for (unsigned w : {1u, 2u, 4u, 8u, 16u, 32u, 64u}) {
+    const B b(f, w);
+    for (size_t count : {1u, 3u, 8u, 17u, 100u}) {
+      std::vector<B::Word> words(count);
+      for (auto &x : words) x = {rng(), rng(), rng()};
+      const auto stored = b.rows(words);
+      const auto made = b.lane_rows(count, [&](size_t l, unsigned j) {
+        return SkipChi::lane(words.at(l), j);
+      });
+      ASSERT_EQ(made.size(), stored.size());
+      for (size_t i = 0; i < stored.size(); ++i)
+        ASSERT_EQ(made[i], stored[i]) << w << " " << count << " " << i;
+      // Eight at once from any row, a chunk's boundaries being any.
+      for (size_t i = 0; i + 8 <= stored.size(); ++i) {
+        B::Row q[8];
+        made.fill(i, 8, q);
+        for (size_t r = 0; r < 8; ++r)
+          ASSERT_EQ(q[r], stored[i + r]) << w << " " << count << " " << i;
+      }
+      std::vector<B::Elt> e(stored.size());
+      for (auto &x : e) x = f.of_scalar(rng() & 0xffff);
+      const B::Elt r = f.of_scalar(rng() & 0xffff);
+      for (size_t live : {stored.size(), count * (64 / w)}) {
+        EXPECT_EQ(b.skip_values(made, e, live), b.skip_values(stored, e, live));
+        // A bound table holds the live rows, and one zero after them when
+        // rows are left over (bound_rows).
+        const auto x = b.bind(made, r, live), y = b.bind(stored, r, live);
+        const size_t n = B::bound_rows(stored.size(), live);
+        for (unsigned j = 0; j < B::K; ++j) {
+          ASSERT_EQ(x[j].size(), n) << w << " " << count << " " << live;
+          ASSERT_EQ(y[j].size(), n) << w << " " << count << " " << live;
+          for (size_t i = 0; i < n; ++i)
+            ASSERT_EQ(x[j][i], y[j][i]) << w << " " << count << " " << i;
+          if (live < stored.size())
+            ASSERT_EQ(x[j][n - 1], f.zero()) << w << " " << count;
+        }
+      }
+    }
   }
 }
 TEST(BooleanSkip, DISABLED_FixedVsLookup) {

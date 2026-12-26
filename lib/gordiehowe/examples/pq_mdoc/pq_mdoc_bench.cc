@@ -47,6 +47,9 @@
 //            cover prints one GH_EXPORT_UNSUPPORTED line with the exporter's
 //            reason (the plan stays when only the program fails) and the
 //            others are still exported.
+//   compile, prove, verify   the split-process stages (bench_hook.h's
+//            split_commands) of one arm --arm (default fq) at one count
+//            --attrs (default 1)
 
 #include <algorithm>
 #include <cstdio>
@@ -157,6 +160,7 @@ struct ArmBenchImpl final : ArmBench {
         "pq-mdoc-" + label + "-" + std::to_string(n),
         P::kId);
     const auto &c = *b.c;
+    bench_hook::require_set(c, P::kId);
     if (report)
       std::printf("%s\n", c.report().c_str());
     const size_t nd = c.num_domains();
@@ -399,6 +403,64 @@ int export_plans(const bench::Flags &f) {
   return ok ? 0 : 1;
 }
 
+// The split stages' arm --arm and count --attrs: fn(tag, n, cfg, config)
+// with the arm's TypeTag, its configuration in profile ID and the records'
+// configuration name.
+template <class Fn>
+void with_split_arm(const bench::Flags &f, const char *id, Fn fn) {
+  const std::vector<size_t> attrs = counts(f, "attrs");
+  if (attrs.size() != 1)
+    throw bench::UsageError("the split stages take one --attrs count");
+  const size_t n = attrs[0];
+  const std::string arm = f.str("arm");
+  auto at = [&](auto tag) {
+    const PqMdocConfig cfg = bench_config(f, id, arm, n);
+    fn(tag, n, cfg, "pq-mdoc-" + arm + "-" + std::to_string(n));
+  };
+  if (arm == "fq")
+    at(TypeTag<FqArm>{});
+  else if (arm == "goldilocks")
+    at(TypeTag<GoldilocksArm>{});
+  else
+    throw bench::UsageError("unknown arm " + arm);
+}
+
+// The split stages' system, built as the bench builds it, compiled, and
+// handed to FN with its statement, witness and setup record.
+auto systems(const bench::Flags &f) {
+  return [&f](auto p, auto fn) {
+    using P = decltype(p);
+    with_split_arm(f, P::kId, [&]<class Arm>(TypeTag<Arm>, size_t n,
+                                             const PqMdocConfig &cfg,
+                                             const std::string &config) {
+      const Instance x = bench_instance(n);
+      bench_hook::Setup su{config.c_str(), P::kId};
+      const auto t0 = Clock::now();
+      su.load_start = t0;
+      const PqMdocSystem<P, Arm> t(env<P, Arm>(), n,
+                                   x.statement.device_tbs.size(), cfg);
+      su.compile = bench_hook::relation_compile_ms(t);
+      su.build = ms_since(t0) - su.compile;
+      const auto c = t.compile();
+      fn(*c, t.statement(x.statement), [&] { return t.witness(x.data); }, su);
+    });
+  };
+}
+// The verifier's system of the arm (its domains only, as the relation
+// declares them), handed to FN with its compile profile and setup record.
+auto verifiers(const bench::Flags &f) {
+  return [&f](auto p, auto fn) {
+    using P = decltype(p);
+    with_split_arm(f, P::kId, [&]<class Arm>(TypeTag<Arm>, size_t,
+                                             const PqMdocConfig &cfg,
+                                             const std::string &config) {
+      using T = PqMdocSystem<P, Arm>;
+      const auto s = T::verifier(env<P, Arm>(), cfg);
+      fn(*s, T::compile_profile(cfg), bench_hook::Setup{config.c_str(), P::kId});
+    });
+  };
+}
+
 }  // namespace
 }  // namespace proofs::gordiehowe::examples::pq_mdoc
 
@@ -406,9 +468,8 @@ int main(int argc, char **argv) {
   namespace app = proofs::gordiehowe::examples::pq_mdoc;
   namespace hook = proofs::gordiehowe::examples::bench_hook;
   using proofs::bench::Flags;
-  return proofs::bench::run_commands(
-      argc, argv, "Post-quantum mdoc's benches.",
-      {{"bench", "the arms interleaved at each attribute count, medians",
+  std::vector<proofs::bench::Command> commands{
+      {"bench", "the arms interleaved at each attribute count, medians",
         [](Flags &f) {
           proofs::bench::add_common_flags(f);
           hook::add_mode_flags(f);
@@ -438,5 +499,16 @@ int main(int argc, char **argv) {
           f.flag("attrs", "1", "the attribute counts")
               .flag("arm", "fq,goldilocks", "the arms, comma-separated");
         },
-        app::export_plans}});
+        app::export_plans}};
+  for (auto &c : hook::split_commands(
+           [](Flags &f) {
+             app::add_config_flags(f);
+             f.flag("attrs", "1", "the attribute count")
+                 .flag("arm", "fq", "the arm: fq or goldilocks");
+           },
+           [](const Flags &f) { return app::systems(f); },
+           [](const Flags &f) { return app::verifiers(f); }))
+    commands.push_back(std::move(c));
+  return proofs::bench::run_commands(argc, argv, "Post-quantum mdoc's benches.",
+                                     commands);
 }

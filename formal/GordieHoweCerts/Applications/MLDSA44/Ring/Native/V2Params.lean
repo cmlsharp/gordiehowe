@@ -40,9 +40,9 @@ The configurations are `GordieHowe.Configuration.ofCertifiedWith` at the generat
 (`GordieHowe.Generated.MLDSA44.Ring.Native.V2Params.certified`), the source program's soundness
 (`source`) and the frontend (`frontend`).
 
-The figures (`GordieHowe.Generated.MLDSA44.Ring.Native.V2Params.figures`): at most `1316` rounds,
-trees of at most `3492` leaves, `68` queried leaves, `3522` verifier queries, round errors at most
-`122880 / 2^140`, `6351` positions and `32`-byte digests; SampleInBall's
+The figures (`GordieHowe.Generated.MLDSA44.Ring.Native.V2Params.figures`): at most `1288` rounds,
+trees of at most `3285` leaves, `64` queried leaves, `3414` verifier queries, round errors at most
+`122880 / 2^140`, `6501` positions and `32`-byte digests; SampleInBall's
 two challenges are drawn twice; the loads are checked with granted points, and the argument is
 sealed.
 

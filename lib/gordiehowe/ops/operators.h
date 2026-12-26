@@ -23,6 +23,7 @@
 #include <stdexcept>
 #include <string>
 #include <type_traits>
+#include <typeinfo>
 #include <utility>
 #include <vector>
 
@@ -39,6 +40,20 @@
 #include "util/parallel.h"
 
 namespace proofs::gordiehowe::ops {
+
+// The kinds of the operators below (linear.h's op_kind; defined at the end
+// of this header).
+struct PolyMatVecKind;
+struct NttKind;
+template <class MF>
+struct MacConvKind;
+struct AcyclicConvKind;
+struct SparseMatrixKind;
+struct SparseMatrixWideKind;
+struct InverseNttKind;
+template <bool kTyped>
+struct RowDotKind;
+struct NttTransposeKind;
 // Negacyclic convolution by a public vector h of length n:
 //   (h * x)[j] = sum_{i+k=j} h[i] x[k] - sum_{i+k=j+n} h[i] x[k].
 // The transpose is negacyclic convolution by [h[0], -h[n-1], ..., -h[1]].
@@ -252,12 +267,17 @@ class TransposeRun {
  public:
   using Elt = typename F::Elt;
   using Ops = std::vector<std::shared_ptr<const LinearOperator<F>>>;
+  // Its working vectors (util/parallel.h's Buffer: a verification's
+  // workspace when it has one), each filled or value-initialized as a
+  // std::vector's.
+  using Vec = parallel::Buffer<Elt>;
 
   // (ops.back() ... ops.front())^T applied to LAM, the OUT_N multipliers of
   // the term's row.
   std::vector<Elt> run(const Ops &ops, const Elt *lam, size_t out_n) {
     size_t k = ops.size();
-    return run_to(ops, lam, out_n, k);
+    const Vec y = run_to(ops, lam, out_n, k);
+    return std::vector<Elt>(y.begin(), y.end());
   }
   // A += scale (ops.back() ... ops.front())^T LAM, A of the term's input
   // length: the first operator's transpose accumulates into A directly
@@ -271,7 +291,7 @@ class TransposeRun {
     }
     if (k == 1) {
       // A spectral operator may take the whole chain.
-      std::vector<Elt> y = run_to(ops, lam, out_n, k, 1);
+      Vec y = run_to(ops, lam, out_n, k, 1);
       if (k == 0) {
         for (size_t j = 0; j < y.size(); ++j) f.add(A[j], f.mulf(scale, y[j]));
         return;
@@ -301,15 +321,15 @@ class TransposeRun {
  private:
   // Transposes ops[K-1] down to ops[KEEP] from LAM, leaving K at KEEP (at
   // KEEP - 1 when a spectral operator ends the chain at KEEP - 1).
-  std::vector<Elt> run_to(const Ops &ops, const Elt *lam, size_t out_n,
-                          size_t &k, size_t keep = 0) {
-    std::vector<Elt> y(lam, lam + out_n);
+  Vec run_to(const Ops &ops, const Elt *lam, size_t out_n, size_t &k,
+             size_t keep = 0) {
+    Vec y(lam, lam + out_n);
     if constexpr (kFieldNtt<F>) {
       if (k == 0) return y;
       const auto *sp = dynamic_cast<const SpectralOperator<F> *>(ops[k - 1].get());
       if (sp != nullptr && sp->ntt() != nullptr) {
         const auto &yhat = forward(*sp->ntt(), lam, out_n);
-        std::vector<Elt> x(sp->cols());
+        Vec x(sp->cols(), Elt{});
         sp->transpose_from_spectra(yhat.data(), x.data());
         y = std::move(x);
         --k;
@@ -317,7 +337,7 @@ class TransposeRun {
     }
     while (k > keep) {
       --k;
-      std::vector<Elt> x(ops[k]->cols());
+      Vec x(ops[k]->cols(), Elt{});
       ops[k]->transpose_apply(y.data(), x.data());
       y = std::move(x);
     }
@@ -328,13 +348,13 @@ class TransposeRun {
     const Elt *lam;
     size_t n;
     const NegacyclicNtt<F> *ntt;
-    std::vector<Elt> yhat;
+    Vec yhat;
   };
-  const std::vector<Elt> &forward(const NegacyclicNtt<F> &ntt, const Elt *lam,
-                                  size_t out_n) {
+  const Vec &forward(const NegacyclicNtt<F> &ntt, const Elt *lam,
+                     size_t out_n) {
     for (const auto &e : cache_)
       if (e.lam == lam && e.n == out_n && e.ntt->same(ntt)) return e.yhat;
-    Entry e{lam, out_n, &ntt, std::vector<Elt>(lam, lam + out_n)};
+    Entry e{lam, out_n, &ntt, Vec(lam, lam + out_n)};
     if constexpr (kFieldNtt<F>) {
       const size_t n = ntt.n();
       std::vector<Elt> b(n);
@@ -356,7 +376,7 @@ class TransposeRun {
     const Elt *lam = nullptr;
     size_t n = 0;
     std::vector<const LinearOperator<F> *> ops;
-    std::vector<Elt> y;
+    Vec y;
   };
   Suffix last_;
 };
@@ -465,6 +485,17 @@ Op<F> poly_mat_vec(std::string name, Ref<F> a, size_t K, size_t L, Form form,
       return IntInterval{-*j, *j};
     };
   }
+  // Its rebuild reads every argument (some are absent from the legacy
+  // parameters, and a coefficient-form psi from all of them).
+  put_u64(d.rebuild, legacy_params ? 1 : 0);
+  put_u64(d.rebuild, K);
+  put_u64(d.rebuild, L);
+  put_u64(d.rebuild, static_cast<uint64_t>(form));
+  put_u64(d.rebuild, psi ? 1 : 0);
+  if (psi) put_elt(d.rebuild, *f, *psi);
+  put_u64(d.rebuild, entry_bound ? 1 : 0);
+  if (entry_bound) put_bound_full(d.rebuild, *entry_bound);
+  d.kind = op_kind<F, PolyMatVecKind>();
   return linear_operator<F>(std::move(d));
 }
 // The dims of an operator's public operand: rank RANK, a missing leading
@@ -762,6 +793,7 @@ Op<F> Ntt(const F &f, size_t n, typename F::Elt psi, Stages st,
       },
       .staged = t,
       .field = &f,
+      .kind = op_kind<F, NttKind>(),
   });
 }
 // The scheme transform of F at length n: Ntt at FieldNtt's scheme root, in
@@ -1146,6 +1178,7 @@ Op<F> MACConv(const F &f, Ref<MF, T, P> r) {
       // power (the all-ones power dominates entrywise).
       .row_sum = Bound(r.n) * mac_conv_max(*r.f),
       .field = &f,
+      .kind = op_kind<F, MacConvKind<MF>>(),
   });
 }
 
@@ -1250,6 +1283,7 @@ Op<F> AcyclicConv(Ref<F, T, P> h, size_t lx,
       return IntInterval{*l, *h};
     };
   }
+  d.kind = op_kind<F, AcyclicConvKind>();
   return linear_operator<F>(std::move(d));
 }
 
@@ -1320,6 +1354,7 @@ Op<F> sparse_matrix(
       .emit = [er]() { return *er; },
       .row_sum = row_sum < Bound::pow2(kBoundCapBits) ? row_sum : 0,
       .field = &f,
+      .kind = op_kind<F, SparseMatrixKind>(),
   });
 }
 
@@ -1336,6 +1371,17 @@ Op<F> sparse_matrix_wide(
   put_str(params, "wide");
   put_u64(params, cols);
   put_u64(params, rows.size());
+  // The rebuild's copy, every coefficient of all its limbs.
+  std::vector<uint8_t> full;
+  put_u64(full, cols);
+  put_u64(full, rows.size());
+  for (const auto &r : rows) {
+    put_u64(full, r.size());
+    for (const auto &[c, a] : r) {
+      put_u64(full, c);
+      put_bound_full(full, a);
+    }
+  }
   Bound row_sum = 0;
   for (size_t i = 0; i < rows.size(); ++i) {
     put_u64(params, rows[i].size());
@@ -1365,6 +1411,8 @@ Op<F> sparse_matrix_wide(
       .emit = [er]() { return *er; },
       .row_sum = row_sum < Bound::pow2(kBoundCapBits) ? row_sum : 0,
       .field = &f,
+      .kind = op_kind<F, SparseMatrixWideKind>(),
+      .rebuild = std::move(full),
   });
 }
 
@@ -1416,6 +1464,7 @@ Op<F> InverseNtt(const F &f, size_t n, const typename F::Elt &psi) {
         return std::make_shared<InverseNttOperator<F>>(g, n, psi);
       },
       .field = &f,
+      .kind = op_kind<F, InverseNttKind>(),
   });
 }
 
@@ -1637,6 +1686,7 @@ Op<F> RowDot(Ref<F, T, P> rows) {
       .make = [R, W, typed = kTyped](const F &f, const V &v) {
         return std::make_shared<RowDotOperator<F>>(f, v.data(), R, W, typed);
       },
+      .kind = op_kind<F, RowDotKind<kTyped>>(),
   });
 }
 
@@ -1724,8 +1774,145 @@ Op<F> NttTranspose(const F &f, size_t n, const typename F::Elt &psi) {
         return std::make_shared<NttTransposeOperator<F>>(g, n, psi);
       },
       .field = &f,
+      .kind = op_kind<F, NttTransposeKind>(),
   });
 }
+
+// ------------------------------------------------- the operators' kinds --
+
+struct PolyMatVecKind {
+  static std::string kind() { return "poly_mat_vec"; }
+  template <class F>
+  static std::shared_ptr<const OpSpec<F>> rebuild(const OpRebuild<F> &a) {
+    ParamReader r(a.rebuild);
+    const bool legacy = r.u64() != 0;
+    const size_t K = r.u64();
+    const size_t L = r.u64();
+    const Form form = static_cast<Form>(r.u64());
+    std::optional<typename F::Elt> psi;
+    if (r.u64() != 0) psi = r.elt(*a.f);
+    std::optional<Bound> eb;
+    if (r.u64() != 0) eb = r.bound_full();
+    if (a.deps.size() != 1) fail(a.name + ": one dependency");
+    return poly_detail::poly_mat_vec<F>(
+               a.name, Ref<F>(a.deps[0], a.dep_n.at(0), a.f), K, L, form, psi,
+               legacy, eb)
+        .spec;
+  }
+};
+struct NttKind {
+  static std::string kind() { return "ntt"; }
+  template <class F>
+  static std::shared_ptr<const OpSpec<F>> rebuild(const OpRebuild<F> &a) {
+    ParamReader r(a.data());
+    const size_t n = r.u64();
+    const NttOrder order = static_cast<NttOrder>(r.u64());
+    const uint64_t mask = r.u64();
+    const auto psi = r.elt(*a.f);
+    return Ntt(*a.f, n, psi, Stages::masked(mask), order).spec;
+  }
+};
+template <class MF>
+struct MacConvKind {
+  static std::string kind() {
+    return "mac_conv/" + std::to_string(MF::kBits) + "/" + typeid(MF).name();
+  }
+  template <class F>
+  static std::shared_ptr<const OpSpec<F>> rebuild(const OpRebuild<F> &a) {
+    if (a.deps.size() != 1) fail("mac_conv: one dependency");
+    const MF *mf = static_cast<const MF *>(a.dep_fields.at(0));
+    return MACConv(*a.f, Ref<MF, Field, Public>(a.deps[0], a.dep_n.at(0), mf))
+        .spec;
+  }
+};
+struct AcyclicConvKind {
+  static std::string kind() { return "acyclic_conv"; }
+  template <class F>
+  static std::shared_ptr<const OpSpec<F>> rebuild(const OpRebuild<F> &a) {
+    ParamReader r(a.data());
+    const size_t lx = r.u64();
+    r.u64();
+    std::optional<EntryBound> eb;
+    if (!r.done()) {
+      if (r.str() != "entry_bound") fail("acyclic_conv: its parameters");
+      eb = EntryBound{r.bound128()};
+    }
+    if (a.deps.size() != 1) fail("acyclic_conv: one dependency");
+    return AcyclicConv(Ref<F, Field, Public>(a.deps[0], a.dep_n.at(0), a.f),
+                       lx, eb)
+        .spec;
+  }
+};
+struct SparseMatrixKind {
+  static std::string kind() { return "sparse_matrix"; }
+  template <class F>
+  static std::shared_ptr<const OpSpec<F>> rebuild(const OpRebuild<F> &a) {
+    ParamReader r(a.data());
+    const size_t cols = r.u64();
+    std::vector<std::vector<std::pair<size_t, uint64_t>>> rows(r.u64());
+    for (auto &row : rows) {
+      row.resize(r.u64());
+      for (auto &[c, x] : row) {
+        c = r.u64();
+        x = r.u64();
+      }
+    }
+    return sparse_matrix(*a.f, a.name, cols, rows).spec;
+  }
+};
+struct SparseMatrixWideKind {
+  static std::string kind() { return "sparse_matrix_wide"; }
+  template <class F>
+  static std::shared_ptr<const OpSpec<F>> rebuild(const OpRebuild<F> &a) {
+    ParamReader r(a.rebuild);
+    const size_t cols = r.u64();
+    std::vector<std::vector<std::pair<size_t, Bound>>> rows(r.u64());
+    for (auto &row : rows) {
+      row.resize(r.u64());
+      for (auto &[c, x] : row) {
+        c = r.u64();
+        x = r.bound_full();
+      }
+    }
+    return sparse_matrix_wide(*a.f, a.name, cols, rows).spec;
+  }
+};
+struct InverseNttKind {
+  static std::string kind() { return "inverse_ntt"; }
+  template <class F>
+  static std::shared_ptr<const OpSpec<F>> rebuild(const OpRebuild<F> &a) {
+    ParamReader r(a.data());
+    const size_t n = r.u64();
+    const auto psi = r.elt(*a.f);
+    return InverseNtt(*a.f, n, psi).spec;
+  }
+};
+template <bool kTyped>
+struct RowDotKind {
+  static std::string kind() { return kTyped ? "row_dot/typed" : "row_dot"; }
+  template <class F>
+  static std::shared_ptr<const OpSpec<F>> rebuild(const OpRebuild<F> &a) {
+    ParamReader r(a.data());
+    const size_t R = r.u64();
+    const size_t W = r.u64();
+    if (a.deps.size() != 1) fail("row_dot: one dependency");
+    // A handle of the rows' shape and of a type that reads them alike.
+    using T = std::conditional_t<kTyped, Subfield<>, Field>;
+    return RowDot(Ref<F, T, Public>(a.deps[0], a.dep_n.at(0), a.f, nullptr,
+                                    {R, W}))
+        .spec;
+  }
+};
+struct NttTransposeKind {
+  static std::string kind() { return "ntt_transpose"; }
+  template <class F>
+  static std::shared_ptr<const OpSpec<F>> rebuild(const OpRebuild<F> &a) {
+    ParamReader r(a.data());
+    const size_t n = r.u64();
+    const auto psi = r.elt(*a.f);
+    return NttTranspose(*a.f, n, psi).spec;
+  }
+};
 
 }  // namespace proofs::gordiehowe::ops
 

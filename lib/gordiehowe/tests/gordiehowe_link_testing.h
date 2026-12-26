@@ -82,6 +82,7 @@
 #include "gordiehowe/predicates.h"
 #include "gordiehowe/proof_bytes.h"
 #include "gordiehowe/system.h"
+#include "gordiehowe/tests/scratch_dir.h"
 #include "gordiehowe/threads_testing.h"
 #include "gtest/gtest.h"
 #include "random/secure_random_engine.h"
@@ -793,7 +794,7 @@ void export_fixture(const CS &cs, compiler::ExportMeta meta, const std::string &
     if (const char *x = std::getenv(name); x != nullptr && *x != 0) *field = x;
   const char *e = std::getenv("GH_V2_EXPORT_DIR");
   const std::string root =
-      (e != nullptr && *e != 0 ? std::string(e) : ::testing::TempDir() + "gh_v2_export") +
+      (e != nullptr && *e != 0 ? std::string(e) : scratch_dir() + "gh_v2_export") +
       "/" + sub;
   std::string path, why;
   try {

@@ -17,13 +17,20 @@
 //     a failed assertion in each layer, a nonzero output) each violate a
 //     row;
 //   - the input weights are the layered weights computed from the
-//     definition (dense, without the sorted passes);
+//     definition (dense, over the Quad's terms in order, without the
+//     index's lanes);
+//   - the large circuits' passes run in several lanes and cut the first
+//     column into several chunks, whose own sums the definition checks;
 //   - the terminal's challenge is never zero: the sampler skips zero draws;
 //   - the proof under a runner is the serial proof.
 
 #include <cstddef>
+#include <algorithm>
 #include <cstdint>
+#include <cstring>
 #include <functional>
+#include <span>
+#include <tuple>
 #include <memory>
 #include <random>
 #include <thread>
@@ -41,6 +48,7 @@
 #include "sumcheck/prover_layers.h"
 #include "sumcheck/quad_builder.h"
 #include "sumcheck/single_hand.h"
+#include "util/aligned_bytes.h"
 #include "util/parallel.h"
 #include "zk/zk_single_hand.h"
 
@@ -109,16 +117,22 @@ struct Fixture {
   using Llc = LigeroLinearConstraint<F>;
 
   const F &f;
-  size_t n, nu;
+  size_t n, nu, unread;
   TestRng rng;
   std::unique_ptr<Circuit<F>> circ;
-  std::unique_ptr<typename SH::Index> ix;
+  // The compile's index, and a verifier's read from the shared block of
+  // its stored form alone.
+  std::unique_ptr<typename SH::Index> ix, vix;
   std::vector<Elt> inputs;
 
-  Fixture(const F &field, size_t triples, size_t extra, uint64_t seed)
-      : f(field), n(triples), nu(extra), rng(seed) {
+  // UNREAD: inputs past the others that no term reads, so that a large
+  // count makes the last layer sparse (SingleHand::sparse_last).
+  Fixture(const F &field, size_t triples, size_t extra, uint64_t seed,
+          size_t unread = 0)
+      : f(field), n(triples), nu(extra), unread(unread), rng(seed) {
     build();
     ix = SH::index(*circ, f);
+    vix = SH::view(*circ, copy(ix->shared), AlignedBytes());
     witness();
   }
 
@@ -130,11 +144,11 @@ struct Fixture {
   Elt nonzero() { return nonzero_challenge(rng, f); }
 
   // Inputs: the constant one; x_i, y_i, z_i = x_i y_i (i < n); t = 0; u_j
-  // (j < nu). Layer 2 computes e_i = x_i y_i - z_i (zero) and p_j, layer 1
+  // (j < nu); then UNREAD zeros no term reads. Layer 2 computes e_i = x_i y_i - z_i (zero) and p_j, layer 1
   // f_i (zero, from the e) and s_j, layer 0 the outputs (zero, from the
   // f). Each layer asserts products with a zero wire.
   void build() {
-    const size_t N = 2 + 3 * n + nu, nm = 1 + n + nu;
+    const size_t N = 2 + 3 * n + nu + unread, nm = 1 + n + nu;
     const size_t x0 = 1, y0 = 1 + n, z0 = 1 + 2 * n, t = 1 + 3 * n,
                  u0 = 2 + 3 * n;
     const auto term = [](size_t g, size_t a, size_t b, const Elt &v) {
@@ -216,7 +230,8 @@ struct Fixture {
   }
 
   struct Run {
-    std::vector<Elt> msg, weights;
+    std::vector<Elt> msg;
+    InputWeights<F> weights;
     bool satisfied;
   };
   // The prover on witness X with pads PADS.
@@ -243,11 +258,13 @@ struct Fixture {
     std::vector<Elt> b;
     typename ZkSingleHand<F>::InputClaim in;
   };
-  Rows rows(const std::vector<Elt> &msg, const std::vector<Elt> *aux) {
+  Rows rows(const std::vector<Elt> &msg, const InputWeights<F> *aux) {
     Rows r;
     size_t ci = 0;
     Transcript ts((uint8_t *)"single-hand", 11, Transcript::Seed{});
-    r.in = ZkSingleHand<F>::constraints(*circ, *ix, msg.data(), aux, r.a,
+    // The verifier's rows (no AUX) on its own index.
+    const auto &x = aux == nullptr ? *vix : *ix;
+    r.in = ZkSingleHand<F>::constraints(*circ, x, msg.data(), aux, r.a,
                                         r.b, ts, /*pi=*/0, f, ci);
     EXPECT_EQ(ci, circ->nl);
     EXPECT_EQ(r.b.size(), circ->nl);
@@ -264,34 +281,10 @@ struct Fixture {
       if (lhs[i] != r.b[i]) bad.push_back(i);
     Elt in = f.zero();
     for (size_t i = 0; i < x.size(); ++i)
-      f.add(in, f.mulf(r.in.weights[i], x[i]));
+      f.add(in, f.mulf(r.in.input_weights().at(i, f), x[i]));
     for (const auto &[at, k] : r.in.pads) f.add(in, f.mulf(k, pads[at]));
     if (in != r.in.known) bad.push_back(lhs.size());
     return bad;
-  }
-
-  // The verifier's rows read only the pass both parties compute: on a
-  // fresh index they build no prover pass and accept the proof, and the
-  // prover's first run builds its pass for every layer and sends the same
-  // messages; so does a prover whose load built it (prepare_prover).
-  void verifier_builds_no_prover_pass() {
-    const std::vector<Elt> pads = uniform_pads();
-    const Run run = prove(inputs, pads);
-    std::unique_ptr<typename SH::Index> fresh = SH::index(*circ, f);
-    std::swap(ix, fresh);
-    const Rows v = rows(run.msg, nullptr);
-    EXPECT_TRUE(ix->by_l.empty());
-    EXPECT_TRUE(violated(v, pads, inputs).empty());
-    const Run again = prove(inputs, pads);
-    EXPECT_EQ(ix->by_l.size(), size_t(circ->nl));
-    EXPECT_TRUE(again.msg == run.msg);
-    std::unique_ptr<typename SH::Index> loaded = SH::index(*circ, f);
-    SH::prepare_prover(*circ, *loaded, f);
-    EXPECT_EQ(loaded->by_l.size(), size_t(circ->nl));
-    std::swap(ix, loaded);
-    EXPECT_TRUE(prove(inputs, pads).msg == run.msg);
-    std::swap(ix, loaded);
-    std::swap(ix, fresh);
   }
 
   void complete() {
@@ -305,9 +298,11 @@ struct Fixture {
       EXPECT_TRUE(violated(v, pads, inputs).empty());
       ASSERT_EQ(v.in.weights.size(), run.weights.size());
       for (size_t i = 0; i < run.weights.size(); ++i)
-        EXPECT_EQ(v.in.weights[i], run.weights[i]);
-      // The prover's replay.
+        EXPECT_EQ(v.in.weights.at(i, f), run.weights.at(i, f));
+      // The prover's replay, which reads its weights in place.
       const Rows p = rows(run.msg, &run.weights);
+      EXPECT_EQ(&p.in.input_weights(), &run.weights);
+      EXPECT_EQ(p.in.weights.size(), size_t(0));
       ASSERT_EQ(p.a.size(), v.a.size());
       for (size_t i = 0; i < v.a.size(); ++i) {
         EXPECT_EQ(p.a[i].c, v.a[i].c);
@@ -403,10 +398,10 @@ struct Fixture {
     const std::vector<Elt> pads = uniform_pads();
     const Run run = prove(inputs, pads);
     std::vector<typename SH::LayerChallenges> ch;
-    std::vector<Elt> w;
+    InputWeights<F> w;
     {
       Transcript ts((uint8_t *)"single-hand", 11, Transcript::Seed{});
-      SH::replay(*circ, *ix, run.msg.data(), ts, ch, w, nullptr, f);
+      SH::replay(*circ, *ix, run.msg.data(), ts, ch, &w, f);
     }
     // The same transcript again, for the weights it draws.
     Transcript ts((uint8_t *)"single-hand", 11, Transcript::Seed{});
@@ -415,9 +410,9 @@ struct Fixture {
     for (size_t ly = 0; ly < circ->nl; ++ly) {
       const size_t logw = circ->l[ly].logw, nw = size_t(circ->l[ly].nw);
       Elt alpha;
-      std::vector<Elt> first;
+      typename SH::Weights first;
       SH::draw_weights(*ix, ly, ts, &alpha, first, rho, f);
-      if (ly == 0) a = first;
+      if (ly == 0) a.assign(first.begin(), first.end());
       for (size_t j = 0; j < logw; ++j) {
         ts.write(&run.msg[at], 1, 2, f);
         at += 2;
@@ -451,7 +446,21 @@ struct Fixture {
       a = next;
     }
     ASSERT_EQ(a.size(), w.size());
-    for (size_t i = 0; i < a.size(); ++i) EXPECT_EQ(a[i], w[i]);
+    for (size_t i = 0; i < a.size(); ++i) EXPECT_EQ(a[i], w.at(i, f));
+  }
+
+  // Some layer's pass into h[0] cuts its first column into chunks and
+  // runs lanes, and some layer's pass into h[1] runs lanes.
+  void schedules_split() {
+    bool chunks = false, lanes0 = false, lanes1 = false;
+    for (const auto &li : ix->l) {
+      chunks = chunks || li.into_h0.shared.size() > 2;
+      lanes0 = lanes0 || li.into_h0.at.size() > 2;
+      lanes1 = lanes1 || li.into_h1.at.size() > 2;
+    }
+    EXPECT_TRUE(chunks);
+    EXPECT_TRUE(lanes0);
+    EXPECT_TRUE(lanes1);
   }
 
   void parallel_agrees() {
@@ -465,9 +474,102 @@ struct Fixture {
       EXPECT_EQ(serial.msg[i], pooled.msg[i]);
     ASSERT_EQ(serial.weights.size(), pooled.weights.size());
     for (size_t i = 0; i < serial.weights.size(); ++i)
-      EXPECT_EQ(serial.weights[i], pooled.weights[i]);
+      EXPECT_EQ(serial.weights.at(i, f), pooled.weights.at(i, f));
     const Rows v = rows(pooled.msg, nullptr);
     EXPECT_TRUE(violated(v, pads, inputs).empty());
+  }
+
+  static AlignedBytes copy(const AlignedBytes &b) {
+    AlignedBytes c(b.size());
+    if (!b.empty()) std::memcpy(c.data(), b.data(), b.size());
+    return c;
+  }
+  static AlignedBytes prefix(const AlignedBytes &b, size_t n) {
+    AlignedBytes c(n);
+    if (n > 0) std::memcpy(c.data(), b.data(), n);
+    return c;
+  }
+  // The stored form: every array 64-byte aligned, the blocks read back
+  // into the same arrays, a verifier's index without the passes into h[1],
+  // and every truncated or tampered block refused.
+  void stored_form() {
+    ASSERT_NE(vix, nullptr);
+    const auto aligned = [](const void *p) {
+      return reinterpret_cast<uintptr_t>(p) % AlignedBytes::kAlign == 0;
+    };
+    auto back = SH::view(*circ, copy(ix->shared), copy(ix->prover));
+    ASSERT_NE(back, nullptr);
+    for (size_t ly = 0; ly < circ->nl; ++ly) {
+      const auto &a = ix->l[ly], &b = back->l[ly], &v = vix->l[ly];
+      EXPECT_TRUE(aligned(a.kind.data()) && aligned(a.entries.data()) &&
+                  aligned(a.into_h0.order.data()) &&
+                  aligned(a.into_h1.lo.data()));
+      EXPECT_EQ(a.nassert, b.nassert);
+      EXPECT_EQ(a.w0, b.w0);
+      EXPECT_TRUE(std::equal(a.kind.begin(), a.kind.end(), b.kind.begin(),
+                             b.kind.end()));
+      ASSERT_EQ(a.entries.size(), b.entries.size());
+      EXPECT_EQ(std::memcmp(a.entries.data(), b.entries.data(),
+                            a.entries.size_bytes()),
+                0);
+      const auto same = [](std::span<const uint32_t> x,
+                           std::span<const uint32_t> y) {
+        return std::equal(x.begin(), x.end(), y.begin(), y.end());
+      };
+      for (const auto &[x, y] :
+           {std::pair{&a.into_h0, &b.into_h0}, std::pair{&a.into_h1, &b.into_h1}})
+        EXPECT_TRUE(same(x->order, y->order) && same(x->shared, y->shared) &&
+                    same(x->at, y->at) && same(x->lo, y->lo));
+      EXPECT_TRUE(same(a.h0_wires, b.h0_wires) && same(a.h0_wires, v.h0_wires));
+      EXPECT_EQ(a.h0_wires.empty(), ly + 1 < circ->nl);
+      EXPECT_TRUE(v.into_h1.shared.empty());
+      EXPECT_EQ(v.entries.size(), a.entries.size());
+    }
+    // Truncations, at every line and in the last line byte by byte.
+    for (const AlignedBytes *blk : {&ix->shared, &ix->prover}) {
+      const size_t n = blk->size();
+      for (size_t k = 0; k < n; k += (k + 64 < n ? 64 : 1)) {
+        const bool sh = blk == &ix->shared;
+        auto t = sh ? SH::view(*circ, prefix(*blk, k), copy(ix->prover))
+                    : SH::view(*circ, copy(ix->shared), prefix(*blk, k));
+        if (!sh && k == 0) {
+          // An empty prover block is a verifier's index.
+          EXPECT_NE(t, nullptr);
+        } else {
+          EXPECT_EQ(t, nullptr) << (sh ? "shared " : "prover ") << k;
+        }
+      }
+    }
+    // Tampered words: the layer count, a layer's wire count, an entry's
+    // start past the terms, an order index past the entries.
+    const auto tampered = [&](size_t off, uint32_t v) {
+      AlignedBytes b = copy(ix->shared);
+      std::memcpy(b.data() + off, &v, 4);
+      return SH::view(*circ, std::move(b), copy(ix->prover)) == nullptr;
+    };
+    EXPECT_TRUE(tampered(0, uint32_t(circ->nl + 1)));
+    EXPECT_TRUE(tampered(8 + 8 * 2, uint32_t(circ->l[0].nw + 1)));
+    const auto &l0 = ix->l[0];
+    const size_t entries =
+        reinterpret_cast<const uint8_t *>(l0.entries.data()) -
+        ix->shared.data();
+    EXPECT_TRUE(tampered(entries + sizeof(typename SH::Entry) *
+                                       (l0.entries.size() - 1),
+                         uint32_t(circ->l[0].quad->size() + 1)));
+    const size_t order =
+        reinterpret_cast<const uint8_t *>(l0.into_h0.order.data()) -
+        ix->shared.data();
+    ASSERT_FALSE(l0.into_h0.order.empty());
+    EXPECT_TRUE(tampered(order, uint32_t(l0.entries.size())));
+    // The last layer's h[0] wires: one past the wires, one out of order,
+    // and a count on another layer.
+    const auto &ll = ix->l[circ->nl - 1];
+    const size_t h0 = reinterpret_cast<const uint8_t *>(ll.h0_wires.data()) -
+                      ix->shared.data();
+    ASSERT_GE(ll.h0_wires.size(), size_t(2));
+    EXPECT_TRUE(tampered(h0, uint32_t(ll.nw)));
+    EXPECT_TRUE(tampered(h0 + 4, ll.h0_wires[0]));
+    EXPECT_TRUE(tampered(8 + 8 * 9, 1));
   }
 };
 
@@ -476,21 +578,37 @@ void small(const F &f) {
   for (const auto &[n, nu] : std::vector<std::pair<size_t, size_t>>{
            {3, 3}, {5, 4}, {8, 7}, {13, 3}}) {
     Fixture<F> fx(f, n, nu, 1000 + 17 * n + nu);
+    EXPECT_FALSE(SingleHand<F>::sparse_last(*fx.circ));
+    fx.stored_form();
     fx.complete();
     fx.rejects();
     fx.weights_by_definition();
-    fx.verifier_builds_no_prover_pass();
+  }
+  // A last layer whose terms are few against its wires takes the
+  // h[0]-wire pass: 16 terms over 214 inputs, and 56 over 564.
+  for (const auto &[n, nu, unread] :
+       std::vector<std::tuple<size_t, size_t, size_t>>{{3, 3, 200},
+                                                       {8, 13, 525}}) {
+    Fixture<F> fx(f, n, nu, 2000 + n, unread);
+    EXPECT_TRUE(SingleHand<F>::sparse_last(*fx.circ));
+    fx.stored_form();
+    fx.complete();
+    fx.rejects();
+    fx.weights_by_definition();
   }
 }
 
 template <class F>
 void large(const F &f) {
-  // Enough terms that the passes run in several pieces and the rounds in
+  // Enough terms that the passes run in several lanes and the rounds in
   // several chunks. The constant wire is a hand of every linear term, so
-  // the pieces' cuts fall inside its terms: the weights by definition check
-  // the partial sums the pieces keep apart and the monomial table's
-  // products.
+  // the first column of the pass into h[0] holds many terms and is cut
+  // into chunks: the weights by definition check the chunks' own sums and
+  // the monomial table's products.
   Fixture<F> fx(f, 6000, 5000, 99);
+  EXPECT_FALSE(SingleHand<F>::sparse_last(*fx.circ));
+  fx.stored_form();
+  fx.schedules_split();
   fx.complete();
   fx.parallel_agrees();
   fx.weights_by_definition();

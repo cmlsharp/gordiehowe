@@ -43,6 +43,7 @@
 #include <string>
 #include <vector>
 
+#include "gordiehowe/compiler/test_switches.h"
 #include "gordiehowe/examples/shared/ablation_testing.h"
 #include "gordiehowe/examples/mdoc/mdoc_fixture.h"
 #include "gordiehowe/compiler/plan_export.h"
@@ -410,6 +411,8 @@ TEST(Mdoc, VegaBoundHonestAndTampered) {
 // (plan_program.h): its structural invariants hold, and the MAC's H part
 // is a realization part of the cross-field equality.
 TEST(Mdoc, ProgramExport) {
+  // It reads the realized program: compiled, not loaded.
+  const compiler::RuntimeRoundtripOff compiled;
   const Built b = build_list_radius(1);
   const auto p = compiler::build_program(
       *b.c, compiler::ExportMeta{"mdoc", P::kId, "test", "test", 0});

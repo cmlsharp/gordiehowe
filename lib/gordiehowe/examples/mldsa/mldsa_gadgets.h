@@ -63,16 +63,17 @@ Key<KF, AF> mldsa_key_of(const Scope &s, DA &A, const PK &pk,
   if (a_form == ops::Form::kNtt) {
     k.a_hat = sk[A].pub(Subfield{}, "a_hat", Shape{K, L, kN},
                         depends_on(pk), computes("ExpandA", {K, L, kN}),
-                        host::expand_a<S>)
+                        compiler::function<&host::expand_a<S>>())
                   .cache();
   } else {
     k.a_hat = sk[A].pub(Subfield{}, "a", Shape{K, L, kN}, depends_on(pk),
                         computes("ExpandA.coefficients", {K, L, kN}),
-                        host::expand_a_coefficients<S>)
+                        compiler::function<&host::expand_a_coefficients<S>>())
                   .cache();
   }
   k.t1 = sk[A].pub(Subfield{}, "t1", Shape{K, kN}, depends_on(pk),
-                   computes("pkDecode.t1", {K, kN}), host::decode_t1<S>)
+                   computes("pkDecode.t1", {K, kN}),
+                   compiler::function<&host::decode_t1<S>>())
              .cache();
   return k;
 }

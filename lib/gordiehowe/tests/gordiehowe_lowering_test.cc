@@ -200,22 +200,22 @@ TEST(GordieHoweM3, RangeRealizations) {
   RangeSys r;
   auto c = compile(r.cs);
   std::printf("%s", c->report().c_str());
-  auto kind = [&](RangeHandle<AF> h) { return c->realization(h).kind; };
+  auto kind = [&](RangeHandle<AF> h) { return r.cs.realization(h).kind; };
   EXPECT_EQ(kind(r.ra), RealizationKind::kDirect);
-  EXPECT_EQ(c->proven_bound(r.ra), 2048u);
+  EXPECT_EQ(r.cs.proven_bound(r.ra), 2048u);
   EXPECT_EQ(kind(r.rq), RealizationKind::kDigits);
-  EXPECT_EQ(c->realization(r.rq).k, 2u);
-  EXPECT_TRUE(c->realization(r.rq).bound);
-  EXPECT_EQ(c->proven_bound(r.rq), Bound(2048) * 2048);
+  EXPECT_EQ(r.cs.realization(r.rq).k, 2u);
+  EXPECT_TRUE(r.cs.realization(r.rq).bound);
+  EXPECT_EQ(r.cs.proven_bound(r.rq), Bound(2048) * 2048);
   EXPECT_EQ(kind(r.rhb), RealizationKind::kDirect);
   EXPECT_EQ(kind(r.rlow), RealizationKind::kTwoSided);
-  EXPECT_EQ(c->proven_bound(r.rlow), 128u);
+  EXPECT_EQ(r.cs.proven_bound(r.rlow), 128u);
   EXPECT_EQ(kind(r.rt), RealizationKind::kTwoSided);
-  EXPECT_EQ(c->proven_bound(r.rt), 100u);
+  EXPECT_EQ(r.cs.proven_bound(r.rt), 100u);
   EXPECT_EQ(kind(r.ru), RealizationKind::kTwoSided);
-  EXPECT_EQ(c->realization(r.ru).k, 2u);
-  EXPECT_TRUE(c->realization(r.ru).bound);
-  EXPECT_EQ(c->proven_bound(r.ru), 12289u);
+  EXPECT_EQ(r.cs.realization(r.ru).k, 2u);
+  EXPECT_TRUE(r.cs.realization(r.ru).bound);
+  EXPECT_EQ(r.cs.proven_bound(r.ru), 12289u);
   EXPECT_EQ(kind(r.rbudget), RealizationKind::kDirect);
   EXPECT_EQ(kind(r.rlt), RealizationKind::kDirect);
   // Needles: the fill, a, low (2), t (2), hb, budget (1 coordinate), q (2),
@@ -306,7 +306,7 @@ TEST(GordieHoweM3, RangeAlphaStopsAtStreamBound) {
   auto c = compile(r.cs);
   const AF &f = af();
   const auto &tab = r.A->range_tables().at(0);
-  const auto &sample = r.cs.graph().gens.at(tab.alpha).sample;
+  const auto &sample = r.cs.graph().gens.at(tab.alpha).sample();
   ASSERT_TRUE(bool(sample));
   const ValueStore<Sys::Set> none(r.cs.graph().nodes.size());
   BoundedZeros z(4 * AF::kBytes);
@@ -334,7 +334,8 @@ TEST(GordieHoweM3, RangeAlphaRedrawnOffTable) {
   const AF &f = af();
   const auto &tab = r.A->range_tables().at(0);
   const std::string label = r.cs.graph().nodes.at(tab.alpha).name;
-  EXPECT_EQ(r.cs.graph().nodes.at(tab.alpha).sampler, "field-minus-tables");
+  EXPECT_EQ(r.cs.graph().nodes.at(tab.alpha).extras().sampler,
+            "field-minus-tables");
   EXPECT_NE(c->report().find(label + ": drawn outside [0, 2048)"),
             std::string::npos)
       << c->report();
@@ -386,7 +387,7 @@ TEST(GordieHoweM3, BudgetNeedleThroughSum) {
   auto rb = assert_range(J - Sum(h), 393, MaxBound{kP - 7680},
                       "budget");
   auto c = compile(cs);
-  EXPECT_EQ(c->realization(rb).kind, RealizationKind::kDirect);
+  EXPECT_EQ(cs.realization(rb).kind, RealizationKind::kDirect);
   Assignment ok, bad;
   ok.set(h, avec({100, 100, 100, 50}));
   bad.set(h, avec({100, 100, 100, 100}));
@@ -427,9 +428,9 @@ TEST(GordieHoweM3, RangeCompileErrors) {
     auto v = A.priv(Subfield{}, "v", 1);
     auto h = assert_range(v, 3000, MaxBound{4000}, "v");
     auto c = compile(cs);
-    EXPECT_EQ(c->realization(h).kind, RealizationKind::kDigits);
-    EXPECT_EQ(c->realization(h).table, 15u);
-    EXPECT_EQ(c->proven_bound(h), 3375u);
+    EXPECT_EQ(cs.realization(h).kind, RealizationKind::kDigits);
+    EXPECT_EQ(cs.realization(h).table, 15u);
+    EXPECT_EQ(cs.proven_bound(h), 3375u);
   }
   {
     // R1: a request in characteristic 2.
@@ -505,11 +506,11 @@ TEST(GordieHoweM3, IntervalPropagation) {
     Two t("gh-m3-implied");
     auto hs = assert_range_implied(t.v + t.w, 200, MaxBound{3000}, "sum");
     auto c = compile(t.cs);
-    EXPECT_EQ(c->realization(t.hw).kind, RealizationKind::kDirect);
-    EXPECT_EQ(c->realization(t.hv).kind, RealizationKind::kTwoSided);
-    EXPECT_EQ(c->proven_bound(t.hv), 100u);
-    EXPECT_EQ(c->realization(hs).kind, RealizationKind::kImplied);
-    EXPECT_EQ(c->proven_bound(hs), 2147u);
+    EXPECT_EQ(t.cs.realization(t.hw).kind, RealizationKind::kDirect);
+    EXPECT_EQ(t.cs.realization(t.hv).kind, RealizationKind::kTwoSided);
+    EXPECT_EQ(t.cs.proven_bound(t.hv), 100u);
+    EXPECT_EQ(t.cs.realization(hs).kind, RealizationKind::kImplied);
+    EXPECT_EQ(t.cs.proven_bound(hs), 2147u);
     EXPECT_NE(c->report().find("sum: implied, interval [0, 2146] -> bound "
                                "2147; no needles, coordinates or rows"),
               std::string::npos)
@@ -522,8 +523,8 @@ TEST(GordieHoweM3, IntervalPropagation) {
     Two t("gh-m3-implied-fallback");
     auto hs = assert_range(t.v + t.w, 50, MaxBound{100}, "sum");
     auto c = compile(t.cs);
-    EXPECT_EQ(c->realization(t.hv).kind, RealizationKind::kDirect);
-    EXPECT_EQ(c->realization(hs).kind, RealizationKind::kComplement);
+    EXPECT_EQ(t.cs.realization(t.hv).kind, RealizationKind::kDirect);
+    EXPECT_EQ(t.cs.realization(hs).kind, RealizationKind::kComplement);
     EXPECT_NE(c->report().find("not implied: the interval [0, 4094] needs "
                                "N >= 4095, outside [50, 100]"),
               std::string::npos)
@@ -553,9 +554,9 @@ TEST(GordieHoweM3, IntervalPropagation) {
     auto h3 = assert_range(af().of_scalar(3) * x + k7, 10000, "3x+7");
     auto hm = assert_range(x - k5, 3000, MaxBound{4000}, "x-5");
     auto c = compile(cs);
-    EXPECT_EQ(c->realization(h3).kind, RealizationKind::kImplied);
-    EXPECT_EQ(c->proven_bound(h3), 10000u);
-    EXPECT_NE(c->realization(hm).kind, RealizationKind::kImplied);
+    EXPECT_EQ(cs.realization(h3).kind, RealizationKind::kImplied);
+    EXPECT_EQ(cs.proven_bound(h3), 10000u);
+    EXPECT_NE(cs.realization(hm).kind, RealizationKind::kImplied);
     EXPECT_NE(c->report().find("3x+7: implied, interval [7, 6148]"),
               std::string::npos)
         << c->report();

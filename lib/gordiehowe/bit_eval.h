@@ -212,20 +212,45 @@ class BitProgram {
       }
       return int(add(op));
     }
-    // Coordinate I of node X as (operation, bit): through views to the
-    // first other node.
-    bool source(const ExprNode<F> *x, size_t i, uint32_t &op, size_t &bit) {
-      while (x->op == ExprOp::kGather) {
-        size_t q = x->idx[i], k = 0;
-        while (q >= x->kids[k]->n) q -= x->kids[k++]->n;
-        x = x->kids[k].get();
-        i = q;
+    // LEN coordinates of node X: I, I + STEP, ...
+    struct Walk {
+      const ExprNode<F> *x;
+      size_t i, len;
+      ptrdiff_t step;
+    };
+    // W, coordinates of a gather, as coordinates of one of its operands: the
+    // longest first part of W that stays in the operand holding W's first
+    // coordinate, in steps of one size. W becomes that part and REST what
+    // follows it (of length 0 when nothing does).
+    static void descend(Walk &w, Walk &rest) {
+      const ExprNode<F> &x = *w.x;
+      size_t j, m = w.len;
+      ptrdiff_t step = w.step;
+      if (x.consecutive) {
+        j = x.idx.front() + w.i;
+      } else {
+        const size_t *at = x.idx.vec().data() + w.i;
+        j = *at;
+        if (m > 1) {
+          step = ptrdiff_t(at[w.step] - j);
+          size_t v = j + size_t(step);
+          at += w.step;
+          for (m = 2; m < w.len; ++m) {
+            at += w.step;
+            v += size_t(step);
+            if (*at != v) break;
+          }
+        }
       }
-      const int r = build(*x);
-      if (r < 0) return false;
-      op = uint32_t(r);
-      bit = i;
-      return true;
+      size_t k = 0;
+      while (j >= x.kids[k]->n) j -= x.kids[k++]->n;
+      const ExprNode<F> *kid = x.kids[k].get();
+      if (step > 0)
+        m = std::min(m, (kid->n - 1 - j) / size_t(step) + 1);
+      else if (step < 0)
+        m = std::min(m, j / size_t(-step) + 1);
+      rest = {&x, w.i + m * size_t(w.step), w.len - m, w.step};
+      w = {kid, j, m, step};
     }
     bool zero_run(const Run &r) const {
       const Op &s = p.ops_[r.from];
@@ -235,23 +260,39 @@ class BitProgram {
         if ((c[i / 64] >> (i % 64)) & 1) return false;
       return true;
     }
-    // The runs of the coordinates AT(0), ..., AT(N - 1) of node X.
-    template <class At>
-    bool runs_of(const ExprNode<F> *x, size_t n, At at,
+    // The runs of N coordinates of node X, from I0 on in steps of STEP,
+    // read through views to the first other node: a view maps a stretch of
+    // coordinates at a time, and that node is built once per stretch.
+    bool runs_of(const ExprNode<F> *x, size_t i0, size_t n, ptrdiff_t step,
                  std::vector<Run> &out) {
-      for (size_t d = 0; d < n; ++d) {
-        uint32_t op;
-        size_t bit;
-        if (!source(x, at(d), op, bit)) return false;
-        if (!out.empty()) {
-          Run &b = out.back();
-          if (b.from == op && size_t(b.src) + b.len == bit &&
-              size_t(b.dst) + b.len == d) {
-            ++b.len;
-            continue;
-          }
+      size_t d = 0;
+      std::vector<Walk> todo{{x, i0, n, step}};
+      while (!todo.empty()) {
+        Walk w = todo.back();
+        todo.pop_back();
+        if (w.len == 0) continue;
+        while (w.x->op == ExprOp::kGather) {
+          Walk rest;
+          descend(w, rest);
+          if (rest.len != 0) todo.push_back(rest);
         }
-        out.push_back(Run{op, uint32_t(bit), uint32_t(d), 1});
+        const int r = build(*w.x);
+        if (r < 0) return false;
+        const uint32_t op = uint32_t(r);
+        // The stretch is one run in steps of one, else a run per coordinate.
+        const size_t len = w.step == 1 ? w.len : 1;
+        for (size_t k = 0; k < w.len; k += len, d += len) {
+          const size_t bit = w.i + k * size_t(w.step);
+          if (!out.empty()) {
+            Run &b = out.back();
+            if (b.from == op && size_t(b.src) + b.len == bit &&
+                size_t(b.dst) + b.len == d) {
+              b.len += uint32_t(len);
+              continue;
+            }
+          }
+          out.push_back(Run{op, uint32_t(bit), uint32_t(d), uint32_t(len)});
+        }
       }
       // A run of zero constants copies nothing: the destination starts
       // zero.
@@ -278,9 +319,7 @@ class BitProgram {
     int grouped(const ExprNode<F> &x, size_t n, size_t w, K combine) {
       std::vector<std::vector<Run>> terms(w);
       for (size_t j = 0; j < w; ++j)
-        if (!runs_of(&x, n, [w, j](size_t k) { return k * w + j; },
-                     terms[j]))
-          return -1;
+        if (!runs_of(&x, j, n, ptrdiff_t(w), terms[j])) return -1;
       return int(select(n, terms, combine));
     }
 
@@ -346,8 +385,7 @@ class BitProgram {
           return nary(K::kFill, {build(*x.kids[0])}, x.n);
         case ExprOp::kGather: {
           std::vector<std::vector<Run>> terms(1);
-          if (!runs_of(&x, x.n, [](size_t d) { return d; }, terms[0]))
-            return -1;
+          if (!runs_of(&x, 0, x.n, 1, terms[0])) return -1;
           // A view that reads one operation whole and in order (a reshape)
           // is that operation.
           const auto &r = terms[0];

@@ -42,12 +42,17 @@
 #include "gordiehowe/examples/shared/program_testing.h"
 #include "gordiehowe/examples/shared/proof_layout_testing.h"
 #include "gordiehowe/examples/shared/setup.h"
+#include "gordiehowe/tests/compiled_test.h"
+#include "gordiehowe/tests/scratch_dir.h"
 #include "gtest/gtest.h"
 #include "params/param_sets.h"
 #include "random/secure_random_engine.h"
 
 namespace proofs::gordiehowe::examples {
 namespace {
+
+// The suite's tests export or read the realized program.
+using DegreeDExport = CompiledTest;
 
 using param_sets::V2Params;
 
@@ -61,7 +66,7 @@ struct EmulatedSide {
   static constexpr char kDomain[] = "A";
   static const F &field(const Env &e) { return e.af; }
   static auto &domain(Sys &cs, const Env &e) {
-    return cs.domain(examples::domain_profile<P>(e.af, e.rsa.factory()),
+    return cs.domain(examples::published_profile<P>(e.af, e.rsa.factory()),
                      kDomain);
   }
   // No cells besides the quartic's.
@@ -85,7 +90,7 @@ struct BinarySide {
   static constexpr char kDomain[] = "H";
   static const F &field(const Env &e) { return e.hf; }
   static auto &domain(Sys &cs, const Env &e) {
-    return cs.domain(examples::domain_profile<P>(e.hf, e.rsh), kDomain);
+    return cs.domain(examples::published_profile<P>(e.hf, e.rsh), kDomain);
   }
   struct Extra {
     Ref<F, Bit, Committed> s, t, r;
@@ -241,7 +246,7 @@ void exports_quartic(const std::string &config, const std::string &sub,
                             env_or("GH_V2_EXPORT_COMMIT", "test"),
                             env_or("GH_V2_EXPORT_RUN", "test"), 0, 0};
   const std::string root =
-      env_or("GH_V2_EXPORT_DIR", ::testing::TempDir() + "gh_v2_export") +
+      env_or("GH_V2_EXPORT_DIR", scratch_dir() + "gh_v2_export") +
       "/" + sub;
   std::string path, why;
   try {
@@ -270,17 +275,17 @@ void exports_quartic(const std::string &config, const std::string &sub,
   EXPECT_NE(plan.find(middle), std::string::npos) << middle;
 }
 
-TEST(DegreeDExport, Export) {
+TEST_F(DegreeDExport, Export) {
   exports_quartic<EmulatedSide<V2Params>>("quartic", "v2-quartic",
                                           "Test/Quartic/V2Params");
 }
-TEST(DegreeDExport, ExportGF128) {
+TEST_F(DegreeDExport, ExportGF128) {
   exports_quartic<BinarySide<V2Params, true>>(
       "quartic-gf128", "v2-quartic-gf128", "Test/QuarticGF128/V2Params");
 }
 // Product-free over GF(2^128) without bit cells: no squaring-chain stage,
 // so no Frobenius response is sent or charged.
-TEST(DegreeDExport, ExportGF128Free) {
+TEST_F(DegreeDExport, ExportGF128Free) {
   using Side = BinarySide<V2Params, false>;
   exports_quartic<Side>("quartic-gf128-free", "v2-quartic-gf128-free",
                         "Test/QuarticGF128Free/V2Params");

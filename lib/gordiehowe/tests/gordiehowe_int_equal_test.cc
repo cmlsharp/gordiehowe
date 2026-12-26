@@ -136,6 +136,7 @@
 #include "gordiehowe/compiler/plan_export.h"
 #include "gordiehowe/compiler/plan_program.h"
 #include "gordiehowe/compiler/program_builder.h"
+#include "gordiehowe/compiler/test_switches.h"
 #include "gordiehowe/examples/shared/domain_profile.h"
 #include "gordiehowe/examples/shared/program_testing.h"
 #include "gordiehowe/instances.h"
@@ -438,6 +439,8 @@ TEST(GordieHoweIntEqual, ModZero) {
 // derivation (lift from the row, the sides' intervals and the quotient's
 // range), which the C++ check accepts and refuses mutated.
 TEST(GordieHoweIntEqual, ProductMod) {
+  // It reads the realized program: compiled, not loaded.
+  const compiler::RuntimeRoundtripOff compiled;
   Sys cs("gh-int-mod-product");
   auto &A = cs.domain(env().a_profile(), "A");
   const auto a = A.priv(Subfield{}, "a", 4);
@@ -569,6 +572,8 @@ enum class ProductModKind {
   kOperatorDirect
 };
 void product_mod_export(ProductModKind kind) {
+  // It reads the realized program: compiled, not loaded.
+  const compiler::RuntimeRoundtripOff compiled;
   constexpr uint64_t kQ = 12289;
   constexpr size_t kN = 16;
   const bool sc_direct = kind == ProductModKind::kScalarDirect;
@@ -711,6 +716,8 @@ TEST(GordieHoweIntEqual, ProductModConvBatchExport) {
 // GH_PRODUCT_MOD_EXPORT=DIR writes it there.
 enum class FieldModKind { kScalar, kConv, kAffine };
 void field_mod_export(FieldModKind kind) {
+  // It reads the realized program: compiled, not loaded.
+  const compiler::RuntimeRoundtripOff compiled;
   constexpr size_t kN = 16;
   const bool conv_side = kind == FieldModKind::kConv;
   const bool affine = kind == FieldModKind::kAffine;
@@ -805,6 +812,8 @@ TEST(GordieHoweIntEqual, FieldModAffineExport) { field_mod_export(FieldModKind::
 // domain takes the QROM profile (packing chain 1, 4) so the export states
 // the program's data and check. GH_PRODUCT_MOD_EXPORT=DIR writes it there.
 void conv_equal(ConvRealization r, bool nonaffine, bool integer = false) {
+  // It reads the realized program: compiled, not loaded.
+  const compiler::RuntimeRoundtripOff compiled;
   constexpr size_t kN = 16;
   const std::string name =
       std::string(integer ? "conv-int-" : "conv-") + (nonaffine ? "mul" : "equal") +
@@ -933,7 +942,7 @@ TEST(GordieHoweIntEqual, SlackDerived) {
   has(r, "assert_int_equal 'sum': the Slack request 'x' below 100 may "
          "establish any bound up to " + bound_str(m));
   has(r, "certify:sum.noWrap");
-  const auto &rx = comp->realization("x");
+  const auto &rx = cs.realization("x");
   EXPECT_GE(rx.established, Bound(100));
   EXPECT_LE(rx.established, m);
   Assignment w;
@@ -1140,9 +1149,9 @@ TEST(GordieHoweConv, Operators) {
     for (size_t t = 0; t < opv.size(); ++t)
       for (size_t j = 0; j < 3; ++j)
         f.add(lhs, f.mulf(wt[t], f.mulf(u[j], opv[t][j])));
-    AV a;
+    parallel::Buffer<AElt> a;
     AElt k;
-    map.adjoint(f, wt, u, a, k);
+    map.adjoint(f, parallel::Buffer<AElt>(wt.begin(), wt.end()), u, a, k);
     AElt rhs = k;
     for (size_t i = 0; i < w.size(); ++i) f.add(rhs, f.mulf(a[i], w[i]));
     EXPECT_EQ(lhs, rhs) << "shared=" << shared;
@@ -1308,6 +1317,8 @@ TEST(GordieHoweConv, Realizations) {
 // 0 <= k - t < ly), their product summed over t (`.sum lx`). The views'
 // index maps, read back from the program, give the schoolbook product.
 TEST(GordieHoweConv, ProgramExport) {
+  // It reads the realized program: compiled, not loaded.
+  const compiler::RuntimeRoundtripOff compiled;
   for (bool rows : {false, true}) {
     for (ConvRealization r : kRealizations) {
       const std::string nm =
@@ -1372,18 +1383,34 @@ class DenseTestOperator final : public LinearOperator<AF> {
   }
 };
 
-TEST(GordieHoweConv, DenseOperatorExport) {
-  Sys cs("gh-dense-op-export");
-  auto &A = cs.domain(env().a_profile(), "A");
-  const auto x = A.priv(Subfield{}, "x", Shape{2, 3});
-  const auto y = A.priv(Subfield{}, "y", Shape{2, 3});
-  const Op<AF> m = linear_operator<AF>({
+// The operator, and its kind (linear.h's op_kind).
+Op<AF> dense_test_op();
+struct DenseTestKind {
+  static std::string kind() { return "test/dense_test"; }
+  template <class F>
+  static std::shared_ptr<const OpSpec<F>> rebuild(const OpRebuild<F> &) {
+    return dense_test_op().spec;
+  }
+};
+Op<AF> dense_test_op() {
+  return linear_operator<AF>({
       .name = "dense_test",
       .rows = 3,
       .cols = 3,
       .make = [](const AF &) { return std::make_shared<DenseTestOperator>(); },
       .field = &af(),
+      .kind = op_kind<AF, DenseTestKind>(),
   });
+}
+
+TEST(GordieHoweConv, DenseOperatorExport) {
+  // It reads the realized program: compiled, not loaded.
+  const compiler::RuntimeRoundtripOff compiled;
+  Sys cs("gh-dense-op-export");
+  auto &A = cs.domain(env().a_profile(), "A");
+  const auto x = A.priv(Subfield{}, "x", Shape{2, 3});
+  const auto y = A.priv(Subfield{}, "y", Shape{2, 3});
+  const Op<AF> m = dense_test_op();
   assert_equal(m(x), y, "dense");
   auto comp = compile(cs, table_profile());
   const compiler::ExportMeta meta{"dense", "wide", "c0ffee", "run-0", 0};

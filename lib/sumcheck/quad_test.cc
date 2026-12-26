@@ -204,8 +204,9 @@ class ThreadRunner : public parallel::Runner {
 };
 
 // bind_gh_all of N terms equals bind_g followed by LOGW rounds of bind_h on
-// each hand, serially and in chunks on threads.
-void one_bind_gh_all(index_t n, size_t logv, size_t logw) {
+// each hand, serially and in chunks on threads; the Quad decodes to the
+// canonical terms, and its term indices are 16-bit exactly when NARROW.
+void one_bind_gh_all(index_t n, size_t logv, size_t logw, bool narrow) {
   auto EQUAD = std::make_unique<EQuad<Field>>(n);
   const size_t vmask = (size_t(1) << logv) - 1,
                wmask = (size_t(1) << logw) - 1;
@@ -222,6 +223,17 @@ void one_bind_gh_all(index_t n, size_t logv, size_t logw) {
   }
   EQUAD->canonicalize(F);
   auto QUAD = QuadBuilder<Field>::compress(EQUAD.get(), F);
+  EXPECT_EQ(QUAD->narrow(), narrow);
+  EXPECT_EQ(QUAD->narrow(), QUAD->deltas().size() <= Quad<Field>::kNarrowDeltas);
+  {
+    index_t i = 0;
+    for (const auto& ec : *QUAD) {
+      const auto& want = EQUAD->ec_[i++];
+      EXPECT_TRUE(ec.g == want.g && ec.h[0] == want.h[0] &&
+                  ec.h[1] == want.h[1] && ec.v == want.v);
+    }
+    EXPECT_EQ(i, n);
+  }
   RandomSlice G0(logv), G1(logv), H0(logw), H1(logw);
   const Elt alpha = rng.next(), beta = rng.next();
 
@@ -243,9 +255,11 @@ void one_bind_gh_all(index_t n, size_t logv, size_t logw) {
 }
 
 TEST(EQuad, BindGhAll) {
-  one_bind_gh_all(index_t(1), 3, 3);
-  one_bind_gh_all(index_t(666), 10, 9);
-  one_bind_gh_all(index_t(40000), 14, 12);
+  one_bind_gh_all(index_t(1), 3, 3, true);
+  one_bind_gh_all(index_t(666), 10, 9, true);
+  one_bind_gh_all(index_t(40000), 14, 12, true);
+  // More distinct deltas than 16 bits index.
+  one_bind_gh_all(index_t(90000), 17, 13, false);
 }
 
 TEST(ApproximateDeltaTableBuilder, Basic) {

@@ -32,6 +32,7 @@
 #include <type_traits>
 #include <vector>
 
+#include "gordiehowe/compiler/test_switches.h"
 #include "gordiehowe/examples/falcon/falcon_instance_testing.h"
 #include "gordiehowe/examples/rings/falcon_ring_fixture.h"
 
@@ -241,10 +242,10 @@ TYPED_TEST_P(FalconRingCarrier, CarrierTamperRejected) {
   uint64_t largest = 0;
   for (const auto &t : A->range_tables())
     largest = std::max(largest, uint64_t(t.table));
-  const bool digits = x.c->realization("magnitudes.mag1").k > 0;
+  const bool digits = x.t.cs.realization("magnitudes.mag1").k > 0;
   tamper_cases(x, digits ? "range.magnitudes.mag1.d0" : "magnitudes.mag1",
                largest);
-  const bool qdigits = x.c->realization("signature.equation.q").k > 0;
+  const bool qdigits = x.t.cs.realization("signature.equation.q").k > 0;
   const size_t d = x.id(qdigits ? "range.signature.equation.q.d0"
                                 : "signature.equation.q");
   const auto &af = x.env.af;
@@ -267,6 +268,8 @@ TYPED_TEST_P(FalconRingNative, NativeTamperRejected) {
 // ring size: its structural checks and index maps (program_testing.h).
 template <class P, class T>
 void check_ring_program(const std::string &config) {
+  // It reads the realized program: compiled, not loaded.
+  const compiler::RuntimeRoundtripOff compiled;
   const typename T::Env env;
   T t(env, RingSizes<typename T::Set>::kTamper);
   const auto c = t.compile();

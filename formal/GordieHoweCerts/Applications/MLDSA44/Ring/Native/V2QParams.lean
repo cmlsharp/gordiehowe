@@ -3,7 +3,7 @@
 
 module
 
-public import GordieHoweCerts.Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.Certified
+public import GordieHoweCerts.Generated.MLDSA44.Native.V2QParams.Certified
 public import GordieHoweCerts.Generated.MLDSA44.Ring.Native.V2QParams.Certified
 public import GordieHowe.Applications.MLDSA44.Ring.Tableaux
 public import GordieHoweCerts.Applications.MLDSA44.Ring.Native.V2QParams.Facts
@@ -40,9 +40,9 @@ The configurations are `GordieHowe.Configuration.ofCertifiedWith` at the generat
 (`GordieHowe.Generated.MLDSA44.Ring.Native.V2QParams.certified`), the source program's soundness
 (`source`) and the frontend (`frontend`).
 
-The figures (`GordieHowe.Generated.MLDSA44.Ring.Native.V2QParams.figures`): at most `1288` rounds,
-trees of at most `4189` leaves, `126` queried leaves, `4346` verifier queries, round errors at most
-`2064467 / 2^260`, `8313` positions and `48`-byte digests; the loads are
+The figures (`GordieHowe.Generated.MLDSA44.Ring.Native.V2QParams.figures`): at most `1302` rounds,
+trees of at most `4736` leaves, `124` queried leaves, `4346` verifier queries, round errors at most
+`480 / 2^260`, `8925` positions and `48`-byte digests; the loads are
 checked with granted points, and the argument is sealed.
 
 * **The honest relation** (`ringHonestRel msgLen relH`): statements that pass the check and whose

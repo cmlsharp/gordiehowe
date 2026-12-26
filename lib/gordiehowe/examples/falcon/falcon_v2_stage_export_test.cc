@@ -36,11 +36,16 @@
 #include "gordiehowe/examples/shared/program_testing.h"
 #include "gordiehowe/examples/shared/proof_layout_testing.h"
 #include "gordiehowe/examples/shared/v2_stage_profiles.h"
+#include "gordiehowe/tests/compiled_test.h"
+#include "gordiehowe/tests/scratch_dir.h"
 #include "gtest/gtest.h"
 #include "random/secure_random_engine.h"
 
 namespace proofs::gordiehowe::examples::falcon::emulated {
 namespace {
+
+// The suite's tests export or read the realized program.
+using FalconV2Stage = CompiledTest;
 
 std::string env_or(const char *name, const std::string &other) {
   const char *e = std::getenv(name);
@@ -54,7 +59,7 @@ std::string slurp(const std::string &path) {
   return s.str();
 }
 
-TEST(FalconV2Stage, ExportStageA) {
+TEST_F(FalconV2Stage, ExportStageA) {
   using P = param_sets::V2StageA;
   using S = Falcon512;
   const Instance in = bench_instance<S>();
@@ -71,7 +76,7 @@ TEST(FalconV2Stage, ExportStageA) {
                 P::kId, proof.size());
   }
   const std::string root =
-      env_or("GH_V2_EXPORT_DIR", ::testing::TempDir() + "gh_v2_export") + "/" +
+      env_or("GH_V2_EXPORT_DIR", scratch_dir() + "gh_v2_export") + "/" +
       P::kId;
   compiler::ExportMeta meta{std::string(S::kTag) + "-emulated", P::kId,
                             env_or("GH_V2_EXPORT_COMMIT", "test"),
@@ -167,7 +172,7 @@ void exports_modular() {
                         typename Env<P>::Sys::ProveOptions{});
   }
   const std::string root =
-      env_or("GH_V2_EXPORT_DIR", ::testing::TempDir() + "gh_v2_export") + "/" +
+      env_or("GH_V2_EXPORT_DIR", scratch_dir() + "gh_v2_export") + "/" +
       P::kId;
   compiler::ExportMeta meta{std::string(S::kTag) + "-emulated", P::kId,
                             env_or("GH_V2_EXPORT_COMMIT", "test"),
@@ -204,17 +209,17 @@ void exports_modular() {
             std::string::npos);
   EXPECT_EQ(program.find(root), std::string::npos);
 }
-TEST(FalconV2Stage, ExportStageATail) {
+TEST_F(FalconV2Stage, ExportStageATail) {
   exports_modular<param_sets::V2StageATail>();
 }
-TEST(FalconV2Stage, ExportFullV2) {
+TEST_F(FalconV2Stage, ExportFullV2) {
   exports_modular<param_sets::V2ExportTargets>();
 }
-TEST(FalconV2Stage, ExportFullV2OwnTarget) {
+TEST_F(FalconV2Stage, ExportFullV2OwnTarget) {
   exports_modular<param_sets::V2Params>();
 }
 // The same at the quantum profile (V2QParams itself).
-TEST(FalconV2Stage, ExportFullV2Q) {
+TEST_F(FalconV2Stage, ExportFullV2Q) {
   exports_modular<param_sets::V2QParams>();
 }
 

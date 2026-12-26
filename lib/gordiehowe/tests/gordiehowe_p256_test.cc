@@ -30,6 +30,7 @@
 #include "gordiehowe/compiler/derivation_check.h"
 #include "gordiehowe/compiler/program_builder.h"
 #include "gordiehowe/compiler/program_printer.h"
+#include "gordiehowe/compiler/test_switches.h"
 #include "gordiehowe/examples/p256/p256_testing.h"
 #include "gtest/gtest.h"
 
@@ -71,7 +72,8 @@ struct SmallSystem {
     compiler::FieldRelation<F> abc{"abc-d", 4,
                          {{fp().one(), {0, 1, 2}}, {fp().mone(), {3}}}};
     cs.batch("abc", std::vector<Ref<F, Subfield<>, Committed>>{T}, abc,
-            compiler::AffineOperandMap<F>::columns(fp(), "columns", 4, kN), 4);
+            std::make_shared<const compiler::ColumnMap<F>>(
+                fp(), "columns", 4, kN), 4);
   }
   Assignment statement(const Vec &xv, const Vec &zv) const {
     Assignment st;
@@ -90,6 +92,8 @@ void small_system(bool list_radius) {
     // (1367, 341) over F_p256 at the classical target 2^-113.5 (rate 4).
     EXPECT_EQ(c->compiled_domain(0).plan().t, 108u) << tableau(*c);
   } else {
+    // The walk and the realized program below: compiled, not loaded.
+    const compiler::RuntimeRoundtripOff compiled;
     h = build(profile());
     c = compile(h->cs);
   }
@@ -234,7 +238,8 @@ TEST(P256Domain, SkipCharacteristic) {
   compiler::FieldRelation<F> sq{
       "x^2-y", 2, {{fp().one(), {0, 0}}, {fp().mone(), {1}}}};
   std::vector<compiler::FieldBatchPart<F>> parts = {
-      {sq, compiler::AffineOperandMap<F>::columns(fp(), "columns", 2, 8)}};
+      {sq, std::make_shared<const compiler::ColumnMap<F>>(
+          fp(), "columns", 2, 8)}};
   for (unsigned width : {2u, 4u, 16u, 64u})
     EXPECT_EQ(compiler::field_batch_error(fp(), parts, width), "") << width;
 }
@@ -318,7 +323,8 @@ struct BatchSystem {
     cs.batch(
         "rel", std::vector<Ref<F, Subfield<>, Committed>>{T},
         product_relation(degree),
-        compiler::AffineOperandMap<F>::columns(fp(), "columns", degree + 1, n),
+        std::make_shared<const compiler::ColumnMap<F>>(
+            fp(), "columns", degree + 1, n),
         4);
   }
 };

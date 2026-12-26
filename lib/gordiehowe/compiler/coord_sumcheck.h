@@ -308,8 +308,8 @@ typename F::Elt frobenius_inverse(const F &f, const typename F::Elt &x,
 template <class F>
 struct ProductClaim {
   using Elt = typename F::Elt;
-  std::vector<Elt> alpha;  // per word
-  std::vector<Elt> d;      // D_k, k < d coordinates
+  parallel::Buffer<Elt> alpha;  // per word (BitForms' storage)
+  std::vector<Elt> d;           // D_k, k < d coordinates
   size_t base = 1;         // phi = x^(p^base)
 };
 
@@ -318,7 +318,7 @@ struct ProductClaim {
 // D_k = phi^-k(sum_j phi^k(beta*_j) eq(rho, j)).
 template <class F>
 ProductClaim<F> product_claim(const F &f, size_t base,
-                              std::vector<typename F::Elt> alpha,
+                              parallel::Buffer<typename F::Elt> alpha,
                               const std::vector<typename F::Elt> &eq,
                               const std::vector<typename F::Elt> &twisted_dual) {
   using Elt = typename F::Elt;
@@ -337,7 +337,7 @@ ProductClaim<F> product_claim(const F &f, size_t base,
 // The product claim on the stage ST (its phi and trace-dual basis).
 template <class F>
 ProductClaim<F> product_claim(const F &f, const PackingStage<F> &st,
-                              std::vector<typename F::Elt> alpha,
+                              parallel::Buffer<typename F::Elt> alpha,
                               const std::vector<typename F::Elt> &eq) {
   check(eq.size() == st.d, "product claim: the stage's coordinates");
   return product_claim(f, st.b, std::move(alpha), eq, st.twisted_dual);
@@ -389,7 +389,7 @@ template <class F>
 BitForms<F> product_forms(const F &f, const ProductClaim<F> &pc) {
   using Elt = typename F::Elt;
   const size_t d = pc.d.size(), n = pc.alpha.size();
-  BitForms<F> out{std::vector<Elt>(d * n, f.zero()), f.zero(), n};
+  BitForms<F> out{parallel::Buffer<Elt>(d * n, f.zero()), f.zero(), n};
   if constexpr (F::kCharacteristicTwo) {
     std::vector<LinearMap<F>> maps;
     for (size_t k = 0; k < d; ++k)

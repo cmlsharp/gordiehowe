@@ -371,12 +371,18 @@ TEST(GordieHowe, RejectsCrossDomainReads) {
   }
 }
 
-// An operator whose instantiation contradicts its declared shape is a clear
-// runtime error when the rows are built.
-TEST(GordieHowe, OperatorShapeMismatchIsAnError) {
-  const AF &af = env().af;
-  Small m;
-  const Op<AF> liar = linear_operator<AF>({
+// An operator whose instantiation contradicts its declared shape, and its
+// kind (linear.h's op_kind).
+Op<AF> liar_op(const AF &af);
+struct LiarKind {
+  static std::string kind() { return "test/liar"; }
+  template <class F>
+  static std::shared_ptr<const OpSpec<F>> rebuild(const OpRebuild<F> &a) {
+    return liar_op(*a.f).spec;
+  }
+};
+Op<AF> liar_op(const AF &af) {
+  return linear_operator<AF>({
       .name = "liar",
       .rows = 2,
       .cols = 2,
@@ -385,7 +391,16 @@ TEST(GordieHowe, OperatorShapeMismatchIsAnError) {
             return std::make_shared<DiagonalOperator<AF>>(f, Vec(3, f.one()));
           },
       .field = &af,
+      .kind = op_kind<AF, LiarKind>(),
   });
+}
+
+// An operator whose instantiation contradicts its declared shape is a clear
+// runtime error when the rows are built.
+TEST(GordieHowe, OperatorShapeMismatchIsAnError) {
+  const AF &af = env().af;
+  Small m;
+  const Op<AF> liar = liar_op(af);
   m.A->affine("liar(x) = liar(x)", liar(m.x) - liar(m.x));
   auto c = compile(m.cs);
   auto prep = c->prepare(Assignment{});

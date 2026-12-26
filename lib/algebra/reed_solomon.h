@@ -153,6 +153,35 @@ class ReedSolomonFactory {
                                                                     factory_);
   }
 
+  // The encoder's points are Y_i = i 1, the sum of i ones, in every field:
+  // ReedSolomon's arithmetic is the Lagrange form at those points (the
+  // inverses 1/i of batch_inverse_arithmetic, the binomials), whatever
+  // of_scalar is. The fields it is used with are the prime fields Fp<N>
+  // (Fp256Base among them), Fp24, Fp14, and the extensions Fp2 and Fp24_6
+  // of a prime field, whose i 1 lies in the prime subfield; each declares
+  // kCharacteristicTwo false, and max_rs_domain() is at most the
+  // characteristic (Fp24, Fp14: the modulus; Fp<N>: the modulus, or every
+  // size for a modulus past 2^32; the extensions: their base field's).
+  // Characteristic two has no such points, so it is refused.
+  static_assert(!Field::kCharacteristicTwo,
+                "ReedSolomon evaluates at the points i 1: no field of "
+                "characteristic two");
+  // The points of positions [0, M) are pairwise distinct for every M that
+  // points and make accept: i 1 is injective on [0, char), and both check
+  // M against max_rs_domain(), at most the characteristic.
+  static constexpr bool kDistinctPoints = true;
+  // Points Y_i = i 1 (LigeroCommon::consecutive_points), from the field's
+  // own declaration that its characteristic is not two.
+  static constexpr bool kConsecutivePoints = !Field::kCharacteristicTwo;
+
+  // Y[i] = i 1 for i < M, the point at which every encoder made here
+  // evaluates position i.
+  void points(typename Field::Elt y[/*m*/], size_t m) const {
+    check(m <= f_.max_rs_domain(), "Reed-Solomon length exceeds field domain");
+    for (size_t i = 0; i < m; ++i)
+      y[i] = i == 0 ? f_.zero() : f_.addf(y[i - 1], f_.one());
+  }
+
  private:
   const ConvolutionFactory& factory_;
   const Field& f_;

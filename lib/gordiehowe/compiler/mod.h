@@ -113,6 +113,104 @@ struct ModSpec {
   std::shared_ptr<Placement> pin;
 };
 
+// assert_mod's closures as data (recipes.h's RecipeFn).
+namespace mod_recipes {
+
+// Digit J of floor(a / M) in base B, a the dependency's canonical integer.
+template <class F>
+struct Digit {
+  struct Params {
+    Bound m = 0, b = 0;
+    unsigned j = 0;
+    template <class A>
+    void fields(A &a) {
+      a(m, b, j);
+    }
+  };
+  static auto make(const Params &q, const F &f, const RecipeEnv &) {
+    const Bound p = field_characteristic(f);
+    const range_internal::PublicDivisor dm(q.m, p), db(q.b, p);
+    const NatInt mn = nat_cast(q.m), pn = nat_modulus(p);
+    const unsigned j = q.j;
+    return nat([mn, j, dm, db, pn](NatInt a) {
+      const NatInt q = (mn & (mn - 1)) == 0
+                           ? a >> ct::popcount(uint64_t(mn - 1))
+                           : dm.divmod(a).q;
+      return range_internal::digit(q, j, db, std::nullopt, pn);
+    });
+  }
+};
+
+// floor(a / M), below 2^64 by the reciprocal of M.
+template <class F>
+struct Quotient {
+  struct Params {
+    Bound m = 0;
+    template <class A>
+    void fields(A &a) {
+      a(m);
+    }
+  };
+  static auto make(const Params &q, const F &f, const RecipeEnv &) {
+    const bool small = field_characteristic(f) <= (Bound(1) << 64);
+    const ct::Divisor64 dm(small ? uint64_t(q.m) : 1);
+    const NatInt mn = nat_cast(q.m);
+    return nat([mn, small, dm](NatInt a) -> NatInt {
+      if (small) return dm.divmod(uint64_t(a)).q;
+      return ct::divmod(a, mn).q;
+    });
+  }
+};
+
+// The dependencies' values one after another (the accumulators' copies).
+template <class F>
+struct Concat {
+  struct Params {
+    template <class A>
+    void fields(A &) {}
+  };
+  static auto make(const Params &, const F &, const RecipeEnv &) {
+    return [](const std::vector<const std::vector<typename F::Elt> *> &in) {
+      std::vector<typename F::Elt> out;
+      for (const auto *v : in) out.insert(out.end(), v->begin(), v->end());
+      return out;
+    };
+  }
+};
+
+// The K digits in base T of floor(s / M) of each group sum s.
+template <class F>
+struct GroupDigits {
+  struct Params {
+    Bound m = 0, t = 0;
+    unsigned k = 0;
+    template <class A>
+    void fields(A &a) {
+      a(m, t, k);
+    }
+  };
+  static auto make(const Params &q, const F &f, const RecipeEnv &) {
+    const Bound p = field_characteristic(f);
+    const unsigned k = q.k;
+    return nat([mn = nat_cast(q.m), k, pn = nat_modulus(p),
+                dm = range_internal::PublicDivisor(q.m, p),
+                dt = range_internal::PublicDivisor(q.t, p)](
+                   const Tensor<NatInt> &s) {
+      std::vector<NatInt> out(s.size() * k);
+      for (size_t i = 0; i < s.size(); ++i) {
+        const NatInt q = (mn & (mn - 1)) == 0
+                             ? s[i] >> ct::popcount(uint64_t(mn - 1))
+                             : dm.divmod(s[i]).q;
+        for (unsigned j = 0; j < k; ++j)
+          out[i * k + j] = range_internal::digit(q, j, dt, std::nullopt, pn);
+      }
+      return out;
+    });
+  }
+};
+
+}  // namespace mod_recipes
+
 template <class F, class S>
 class ModLoweringImpl : Lowering {
   using D = Domain<F>;
@@ -319,12 +417,14 @@ class ModLoweringImpl : Lowering {
     if (shift != nullptr) *shift = k.terms.at(0).node;
     return e - k;
   }
-  template <class Dep, class Fn>
+  // An advice value over canonical integers of the domain's prime field,
+  // by kind K's closure (mod_recipes).
+  template <class Dep, class K>
   Ref<F> nat_advice(const std::string &nm, const Shape &shape, Dep dep,
-                    Fn fn) {
+                    RecipeFn<K> fn) {
     if (d_.prime == Space::kField)
-      return priv(d_, Field{}, nm, shape, depends_on(dep), nat(fn));
-    return priv(d_, Subfield{}, nm, shape, depends_on(dep), nat(fn));
+      return priv(d_, Field{}, nm, shape, depends_on(dep), fn);
+    return priv(d_, Subfield{}, nm, shape, depends_on(dep), fn);
   }
   // The table cap of the domain.
   Bound table_cap() const {
@@ -519,8 +619,7 @@ class ModLoweringImpl : Lowering {
       for (size_t id : expr_deps(e)) {
         read.insert(id);
         if (const auto *src = d_.view_sources(id))
-          for (const auto &[s, k] : *src)
-            if (s != kZeroCoordinate) read.insert(s);
+          for (size_t s : src->nodes()) read.insert(s);
       }
     std::vector<size_t> slack;
     Bound nmax = 0;
@@ -1081,12 +1180,8 @@ class ModLoweringImpl : Lowering {
     const NatInt mn = nat_cast(m), pn = nat_modulus(p);
     for (unsigned j = 0; j + 1 < k; ++j) {
       const std::string dn = k == 2 ? nm + ".low" : nm + ".d" + std::to_string(j);
-      dg.push_back(nat_advice(dn, shape, z, [mn, j, dm, db, pn](NatInt a) {
-        const NatInt q = (mn & (mn - 1)) == 0
-                          ? a >> ct::popcount(uint64_t(mn - 1))
-                          : dm.divmod(a).q;
-        return range_internal::digit(q, j, db, std::nullopt, pn);
-      }));
+      dg.push_back(nat_advice(dn, shape, z,
+                              recipe_fn<mod_recipes::Digit<F>>({m, B, j})));
     }
     // top = (diff - m sum_j B^j d_j) / (m B^(k-1)).
     Bound pw = 1;
@@ -1218,10 +1313,7 @@ class ModLoweringImpl : Lowering {
            ", beyond the 128-bit integers witness generation reads");
     const NatInt mn = nat_cast(m);
     const Ref<F> q = nat_advice(nm + ".q", Shape(lhs.dims()), z,
-                                [mn, small, dm](NatInt a) -> NatInt {
-                                  if (small) return dm.divmod(uint64_t(a)).q;
-                                  return ct::divmod(a, mn).q;
-                                });
+                                recipe_fn<mod_recipes::Quotient<F>>({m}));
     d_.assert_range(q, nq, MaxBound{dmax}, nm + ".q");
     d_.affine(nm, diff - elt_of_nat(f_, m) * q);
     mod_row(nm, PlanRecords::ModRow::kCommitted);
@@ -1324,10 +1416,7 @@ class ModLoweringImpl : Lowering {
     const ct::Divisor64 dm(small ? uint64_t(m) : 1);
     const NatInt mn = nat_cast(m);
     const Ref<F> q = nat_advice(nm + ".q", shape, Expr<F>(z),
-                                [mn, small, dm](NatInt a) -> NatInt {
-                                  if (small) return dm.divmod(uint64_t(a)).q;
-                                  return ct::divmod(a, mn).q;
-                                });
+                                recipe_fn<mod_recipes::Quotient<F>>({m}));
     d_.assert_range(q, cq.nq, MaxBound{cq.dmax}, nm + ".q");
     add_predicate(d_, row,
                   expr_internal::binary(
@@ -1440,11 +1529,7 @@ class ModLoweringImpl : Lowering {
     for (size_t g = 0; g < sums.size(); ++g)
       views.push_back(d_.derive(sp_.acc_name + ".sum" + std::to_string(g),
                                 sums[g]));
-    auto copy = [](const std::vector<const std::vector<Elt> *> &in) {
-      std::vector<Elt> out;
-      for (const auto *v : in) out.insert(out.end(), v->begin(), v->end());
-      return out;
-    };
+    const auto copy = recipe_fn<mod_recipes::Concat<F>>({});
     if (d_.prime == Space::kField)
       return priv(d_, Field{}, sp_.acc_name, shape, views, copy);
     return priv(d_, Subfield{}, sp_.acc_name, shape, views, copy);
@@ -1597,20 +1682,7 @@ class ModLoweringImpl : Lowering {
            ", beyond the 128-bit integers witness generation reads");
     const Ref<F> gq = priv(d_,
         Subfield{}, sp_.name + ".gq", Shape{ng, n, size_t(k)}, depends_on(acc),
-        nat([mn = nat_cast(m), k, pn = nat_modulus(p),
-             dm = range_internal::PublicDivisor(m, p),
-             dt = range_internal::PublicDivisor(T, p)](const Tensor<NatInt> &s) {
-          std::vector<NatInt> out(s.size() * k);
-          for (size_t i = 0; i < s.size(); ++i) {
-            const NatInt q = (mn & (mn - 1)) == 0
-                              ? s[i] >> ct::popcount(uint64_t(mn - 1))
-                              : dm.divmod(s[i]).q;
-            for (unsigned j = 0; j < k; ++j)
-              out[i * k + j] =
-                  range_internal::digit(q, j, dt, std::nullopt, pn);
-          }
-          return out;
-        }));
+        recipe_fn<mod_recipes::GroupDigits<F>>({m, T, unsigned(k)}));
     d_.assert_range(gq, T, sp_.name + ".gq");
     const Lin<F> res = acc - elt_of_nat(f_, m) * gq.from_digits(uint64_t(T));
     Ref<F> r;

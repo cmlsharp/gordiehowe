@@ -108,7 +108,7 @@ struct OneDomain {
   explicit OneDomain(size_t n)
       : OneDomain(n, examples::mac_profile<P>("gh-proof-format-test")) {}
   OneDomain(size_t n, const CompileProfile &cp) : len(n) {
-    auto &H = cs.domain(examples::domain_profile<P>(env.hf, env.rsh), "H");
+    auto &H = cs.domain(examples::published_profile<P>(env.hf, env.rsh), "H");
     xh = H.priv(Bit{}, "xh", n);
     H.priv("lin", xh + xh.rotate(1, 0));
     H.priv("quad", xh & xh.rotate(3, 0));
@@ -146,9 +146,9 @@ struct TwoDomains {
   explicit TwoDomains(size_t n)
       : TwoDomains(n, examples::mac_profile<P>("gh-proof-format-test")) {}
   TwoDomains(size_t n, const CompileProfile &cp) : len(n) {
-    auto &H = cs.domain(examples::domain_profile<P>(env.hf, env.rsh), "H");
+    auto &H = cs.domain(examples::published_profile<P>(env.hf, env.rsh), "H");
     auto &A =
-        cs.domain(examples::domain_profile<P>(env.af, env.rsa.factory()), "A");
+        cs.domain(examples::published_profile<P>(env.af, env.rsa.factory()), "A");
     xh = H.priv(Bit{}, "xh", n);
     H.priv("lin", xh + xh.rotate(1, 0));
     H.priv("quad", xh & xh.rotate(3, 0));

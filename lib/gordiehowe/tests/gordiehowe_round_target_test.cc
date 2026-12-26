@@ -30,6 +30,7 @@
 //   - OneBit: a phase one bit above the target is ground by one bit.
 //   - Published: the ROM and QROM parameter sets ignore the override.
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -55,6 +56,15 @@
 #include "gtest/gtest.h"
 #include "params/param_sets.h"
 #include "random/secure_random_engine.h"
+
+// The failing-grind hook (random/transcript.h's grind_testing): this test
+// binary defines it, so its provers can take a failing nonce on request.
+namespace proofs::grind_testing {
+Hook *hook() {
+  static Hook h;
+  return &h;
+}
+}  // namespace proofs::grind_testing
 
 namespace proofs::gordiehowe::examples {
 namespace {
@@ -133,8 +143,8 @@ struct Target {
   explicit Target(size_t n = 300, size_t np = 24, size_t nr = 40,
                   size_t np2 = 0, const CompileOptions &options = {})
       : len(n), perm(np), perm2(np2), range(nr) {
-    auto &H = cs.domain(domain_profile<P>(env.hf, env.rsh), "H");
-    auto &A = cs.domain(domain_profile<P>(env.af, env.rsa.factory()), "A");
+    auto &H = cs.domain(published_profile<P>(env.hf, env.rsh), "H");
+    auto &A = cs.domain(published_profile<P>(env.af, env.rsa.factory()), "A");
     xh = H.priv(Bit{}, "xh", n);
     H.priv("quad", xh & xh.rotate(3, 0));
     for (const auto &pr : H.predicates())
@@ -440,6 +450,8 @@ TEST(RoundTarget, DefaultV2Q) { default_target<V2QParams>(); }
 
 template <class P>
 void ground() {
+  // It reads the realized program: compiled, not loaded.
+  const compiler::RuntimeRoundtripOff compiled;
   TargetEnv env(top_target<P>());
   const Target<P> m;
   const auto &c = *m.c;
@@ -563,6 +575,8 @@ TEST(RoundTarget, GroundProofRejectsV2Q) {
 // recorded choice changes the nodes, which the file's skeleton holds).
 template <class P>
 void interchange() {
+  // It writes a runtime file of its own: compiled, not loaded.
+  const compiler::RuntimeRoundtripOff compiled;
   using M = Target<P>;
   const std::string top = top_target<P>();
   // 2^-121 and the largest: the first leaves this small system's
@@ -605,6 +619,137 @@ void interchange() {
 }
 TEST(RoundTarget, InterchangeV2) { interchange<V2Params>(); }
 TEST(RoundTarget, InterchangeV2Q) { interchange<V2QParams>(); }
+
+// A system loaded from a runtime file grinds as the compiled one: the file
+// holds every ground phase and every domain's column grind, so the loaded
+// prover writes the compiled prover's bytes, and the loaded verifier
+// rejects a proof with a byte of a phase's nonce or of a domain's column
+// nonce changed (the changed nonce fails the grind test or moves the
+// challenges off the prover's).
+template <class P>
+void loaded_grinds() {
+  // It writes a runtime file of its own: compiled, then loaded here.
+  const compiler::RuntimeRoundtripOff compiled;
+  using M = Target<P>;
+  TargetEnv env(top_target<P>());
+  const M m;
+  CompileOptions load;
+  load.runtime = std::make_shared<const compiler::RuntimeFile>(
+      compiler::RuntimeFile::parse(runtime_file(*m.c).bytes()));
+  const M l(300, 24, 40, 0, load);
+  ASSERT_TRUE(l.c->loaded());
+  ASSERT_FALSE(m.c->phase_grinds().empty());
+  EXPECT_EQ(l.c->phase_grinds(), m.c->phase_grinds());
+  size_t column_ground = 0;
+  for (size_t d = 0; d < m.c->num_domains(); ++d) {
+    const DomainPlan a = m.c->compiled_domain(d).plan();
+    const DomainPlan b = l.c->compiled_domain(d).plan();
+    EXPECT_EQ(b.column_grind_bits, a.column_grind_bits) << d;
+    column_ground += a.column_grind_bits != 0;
+  }
+  ASSERT_GT(column_ground, 0u);
+  EXPECT_EQ(l.c->proof_layout().grind, m.c->proof_layout().grind);
+
+  const auto proof = prove(m, m.witness());
+  EXPECT_TRUE(proof == prove(l, m.witness())) << "compiled and loaded provers";
+  const auto prep = l.c->prepare({});
+  ASSERT_TRUE(prep.verify(proof));
+  typename M::Sys::ProveOptions opt;
+  opt.serial_commitments = true;
+  ProofBytes pb;
+  opt.proof_bytes = &pb;
+  threads_testing::SeededEngine rng(7);
+  ASSERT_TRUE(m.c->prepare({}).prove(m.witness(), rng, opt) == proof);
+  size_t phases = 0, columns = 0;
+  for (const auto &p : format_testing::parts_of(pb)) {
+    const bool phase = p.name.rfind("grind_p", 0) == 0;
+    const bool column = p.domain >= 0 && p.name.size() > 6 &&
+                        p.name.compare(p.name.size() - 6, 6, ".grind") == 0;
+    if ((!phase && !column) || p.length == 0) continue;
+    (phase ? phases : columns) += 1;
+    for (const size_t at : {p.offset, p.offset + p.length - 1})
+      for (const uint8_t bit : {uint8_t(1), uint8_t(0x80)}) {
+        auto bad = proof;
+        bad[at] ^= bit;
+        EXPECT_TRUE(rejects(prep, bad)) << p.name << " byte " << at;
+        EXPECT_TRUE(rejects(prep, bad, /*multithreaded=*/true))
+            << p.name << " byte " << at;
+      }
+  }
+  EXPECT_EQ(phases, m.c->phase_grinds().size());
+  EXPECT_EQ(columns, column_ground);
+}
+TEST(RoundTarget, LoadedGrindsV2) { loaded_grinds<V2Params>(); }
+TEST(RoundTarget, LoadedGrindsV2Q) { loaded_grinds<V2QParams>(); }
+
+// A proof consistent in everything but one grind: its prover takes, at one
+// ground point, the least nonce whose test fails and carries on honestly
+// with the challenges that follow (grind_testing::hook, which this file
+// alone defines). The compiled and the loaded verifier reject it, at one
+// thread and on the pool: once at a phase's point, once at a domain's
+// column round. The first byte where it differs from the honest proof lies
+// in that point's nonce, so the nonce is the only change the prover made.
+template <class P>
+void failed_grind_rejected() {
+  // It writes a runtime file of its own: compiled, then loaded here.
+  const compiler::RuntimeRoundtripOff compiled;
+  using M = Target<P>;
+  TargetEnv env(top_target<P>());
+  const M m;
+  CompileOptions load;
+  load.runtime = std::make_shared<const compiler::RuntimeFile>(
+      compiler::RuntimeFile::parse(runtime_file(*m.c).bytes()));
+  const M l(300, 24, 40, 0, load);
+  ASSERT_TRUE(l.c->loaded());
+  size_t column_ground = 0;
+  for (size_t d = 0; d < m.c->num_domains(); ++d)
+    column_ground += m.c->compiled_domain(d).plan().column_grind_bits != 0;
+  const size_t phases = m.c->phase_grinds().size();
+  ASSERT_GT(phases, 0u);
+  ASSERT_GT(column_ground, 0u);
+  grind_testing::Hook &h = *grind_testing::hook();
+  h.fail_call = -1;
+  h.calls = 0;
+  typename M::Sys::ProveOptions opt;
+  opt.serial_commitments = true;
+  ProofBytes pb;
+  opt.proof_bytes = &pb;
+  threads_testing::SeededEngine rng(7);
+  const auto honest = m.c->prepare({}).prove(m.witness(), rng, opt);
+  // One search per ground point, the phases' first (serial prover).
+  ASSERT_EQ(h.calls.load(), long(phases + column_ground));
+  const auto parts = format_testing::parts_of(pb);
+  for (const bool phase : {true, false}) {
+    SCOPED_TRACE(phase ? "a phase's grind" : "a column round's grind");
+    h.calls = 0;
+    h.fail_call = phase ? 0 : long(phases);
+    const auto bad = prove(m, m.witness());
+    h.fail_call = -1;
+    // The challenges after the failed grind differ, so the opened columns
+    // and the proof's length may differ too.
+    const size_t common = std::min(bad.size(), honest.size());
+    size_t first = 0;
+    while (first < common && bad[first] == honest[first]) ++first;
+    ASSERT_LT(first, common);
+    std::string where;
+    for (const auto &p : parts)
+      if (first >= p.offset && first < p.offset + p.length) where = p.name;
+    EXPECT_TRUE(phase ? where.rfind("grind_p", 0) == 0
+                      : where.size() > 6 &&
+                            where.compare(where.size() - 6, 6, ".grind") == 0)
+        << "first difference at " << first << " in " << where;
+    for (const auto *c : {m.c.get(), l.c.get()}) {
+      const auto prep = c->prepare({});
+      const char *who = c->loaded() ? "loaded" : "compiled";
+      EXPECT_TRUE(rejects(prep, bad)) << who;
+      EXPECT_TRUE(rejects(prep, bad, /*multithreaded=*/true)) << who;
+    }
+  }
+}
+TEST(RoundTarget, FailedGrindRejectedV2) { failed_grind_rejected<V2Params>(); }
+TEST(RoundTarget, FailedGrindRejectedV2Q) {
+  failed_grind_rejected<V2QParams>();
+}
 
 // The message of the CompileError that building FN's system throws.
 template <class Fn>

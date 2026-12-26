@@ -21,6 +21,7 @@
 #ifndef PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_SYSTEM_CORE_H_
 #define PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_SYSTEM_CORE_H_
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -49,10 +50,20 @@ class Scope;
 class SystemCore;
 namespace compiler {
 class Lowering;
+struct BytesCheck;
 }  // namespace compiler
 namespace internal {
 struct RelationAccess;
 }  // namespace internal
+
+// A check of a statement member (relation.h's In::check): a byte range of
+// the statement and a predicate, true when the range is well formed, and
+// the check as data (compiler/recipes.h) when its kind is one.
+struct StatementCheck {
+  size_t offset = 0, len = 0;
+  std::function<bool(const std::vector<uint8_t> &)> pred;
+  std::shared_ptr<const compiler::BytesCheck> recipe;
+};
 template <class St, class W>
 class Relation;
 
@@ -216,6 +227,18 @@ class SystemCore {
     return k;
   }
   const std::string &lowering_failure() const { return failure_; }
+  // The relation's own nodes before the lowering (app_shape_), once it
+  // began.
+  const std::optional<std::pair<size_t, std::array<uint8_t, 32>>> &
+  app_shape() const {
+    return app_shape_;
+  }
+  // Whether a runtime file was loaded over this system (runtime_loaded_).
+  bool runtime_loaded() const { return runtime_loaded_; }
+  // Whether the system was built in a witness pass (core.h's WitnessPass):
+  // its declarations record no constraint.
+  bool witness() const { return witness_; }
+  void mark_runtime_loaded() const { runtime_loaded_ = true; }
   // The name of the lowering running now ("" outside compile).
   const std::string &lowering() const { return lowering_; }
   // The root scope.
@@ -246,9 +269,10 @@ class SystemCore {
       size_t id, const void *tag) const = 0;
   // Declares the statement's Bytes node of N bytes (statement_node).
   virtual size_t declare_statement(size_t n) = 0;
-  // Sets the codec of the statement node ID (relation.h's Input::check).
+  // Sets the codec of the statement node ID to its member checks CHECKS
+  // (relation.h's Input::check).
   virtual void statement_codec(
-      size_t id, std::function<long(const std::vector<uint8_t> &)> accepts) = 0;
+      size_t id, std::shared_ptr<const std::vector<StatementCheck>> checks) = 0;
   friend class Scope;
   friend class compiler::Lowering;
   template <class>
@@ -301,6 +325,14 @@ class SystemCore {
   std::vector<PendingMod> mods_;
   std::vector<PendingGroup> grouped_;
   std::optional<CompileProfile> profile_;
+  // The relation's own nodes before the lowering (their count and the
+  // SHA-256 of their skeleton, system.h's app_skeleton), recorded when the
+  // lowering begins: a runtime file holds every node from the count on.
+  std::optional<std::pair<size_t, std::array<uint8_t, 32>>> app_shape_;
+  // Whether a runtime file was loaded over this system (system.h's load):
+  // it holds the relation's own nodes only, and no compile lowers it.
+  mutable bool runtime_loaded_ = false;
+  const bool witness_ = in_witness_pass();
   std::vector<std::pair<std::string, LoweringSummary>> summaries_;
   std::string failure_;
   std::string lowering_;
@@ -308,13 +340,7 @@ class SystemCore {
   // (SIZE_MAX: none), and its node once the first domain exists.
   size_t statement_bytes_ = SIZE_MAX;
   size_t statement_node_ = SIZE_MAX;
-  // The checks of the statement's members (Input::check): each a byte
-  // range of the statement and a predicate, true when the range is well
-  // formed.
-  struct StatementCheck {
-    size_t offset = 0, len = 0;
-    std::function<bool(const std::vector<uint8_t> &)> pred;
-  };
+  // The checks of the statement's members (Input::check).
   std::shared_ptr<std::vector<StatementCheck>> statement_checks_ =
       std::make_shared<std::vector<StatementCheck>>();
   template <class, class>
@@ -352,6 +378,51 @@ struct Name {
 
 namespace internal {
 struct Predicates;
+
+// Runs BODY(IN...), the part of a library gadget in SYS that states
+// constraints about the values IN and builds what only they read; it returns
+// its predicate, or nothing. A witness pass records no constraint, so it
+// skips BODY, and returns a predicate that nothing reads, as
+// Domain::assert_zero does there. What a load skips must be missed by
+// nobody:
+//  - BODY captures nothing and takes IN by const reference (a compile-time
+//    check), so it assigns no variable of the gadget;
+//  - BODY declares no value (a view of a handle is one, a view of an
+//    expression is not): a compile that finds one is a CompileError. It runs
+//    every BODY a load of its file skips, on the same public shapes.
+template <class Body, class... In>
+std::invoke_result_t<Body, const In &...> assertion(const SystemCore &sys,
+                                                     Body body,
+                                                     const In &...in) {
+  using R = std::invoke_result_t<Body, const In &...>;
+  static_assert(std::is_void_v<R> || std::is_same_v<R, Predicate>,
+                "assertion: the body returns its predicate or nothing");
+  static_assert(std::is_empty_v<Body>,
+                "assertion: the body captures nothing; it takes what it reads "
+                "as arguments");
+  if (sys.witness()) {
+    if constexpr (std::is_void_v<R>)
+      return;
+    else
+      return Predicate(std::make_shared<Placement>(Placement::kAuto));
+  } else {
+    const NodeList &nodes = sys.graph().nodes;
+    const size_t n = nodes.size();
+    auto check = [&] {
+      if (nodes.size() != n)
+        fail("a gadget's constraints declare the value '" + nodes[n].name +
+             "', which a system loaded from a runtime file would lack");
+    };
+    if constexpr (std::is_void_v<R>) {
+      body(in...);
+      check();
+    } else {
+      Predicate p = body(in...);
+      check();
+      return p;
+    }
+  }
+}
 }  // namespace internal
 
 // --------------------------------------------------------------- Scope --
@@ -478,7 +549,7 @@ class Scope {
       decl.m = m;
       decl.name = scoped(label);
       pm.decl = std::make_shared<const ModDecl<F>>(std::move(decl));
-      sys_->mods_.push_back(std::move(pm));
+      if (!sys_->witness()) sys_->mods_.push_back(std::move(pm));
       return Predicate::unplaced("assert_mod (lowered to its own rows)");
     } else {
       const ExprPtr<F> l = expr_node(lhs), r = expr_node(rhs);
@@ -504,7 +575,7 @@ class Scope {
       decl.r = r;
       decl.pin = pin;
       pm.decl = std::make_shared<const ModDecl<F>>(std::move(decl));
-      sys_->mods_.push_back(std::move(pm));
+      if (!sys_->witness()) sys_->mods_.push_back(std::move(pm));
       return Predicate(pin);
     }
   }
@@ -536,7 +607,7 @@ class Scope {
     decl.r = r;
     decl.pin = pin;
     pm.decl = std::make_shared<const ModDecl<F>>(std::move(decl));
-    sys_->mods_.push_back(std::move(pm));
+    if (!sys_->witness()) sys_->mods_.push_back(std::move(pm));
     return Predicate(pin);
   }
   // The same with an integer right side (a constant node NM.rhs).
@@ -588,10 +659,15 @@ class Scope {
   // (assert_zero.<k> by default).
   template <class X, class = std::enable_if_t<kIsPoly<X>>>
   Predicate assert_zero(const X &e, const std::string &nm = "") const {
-    const auto x = as_expr(e);
-    auto &d = infer<PolyField<X>>(expr_deps(x.node),
-                                  nm.empty() ? std::string("assert_zero") : nm);
-    return d.assert_zero(pred_name(d, nm, "assert_zero"), x);
+    return internal::assertion(
+        *sys_,
+        [](const Scope &sc, const X &e, const std::string &nm) {
+          const auto x = as_expr(e);
+          auto &d = sc.infer<PolyField<X>>(
+              expr_deps(x.node), nm.empty() ? std::string("assert_zero") : nm);
+          return d.assert_zero(sc.pred_name(d, nm, "assert_zero"), x);
+        },
+        *this, e, nm);
   }
   // B = 1 at every coordinate of the Bit expression B.
   template <class X, class = std::enable_if_t<kIsPoly<X>>>
@@ -599,10 +675,15 @@ class Scope {
     static_assert(is_bit_v<PolyType<X>>,
                   "assert_true: the expression is a Bit (a Bit handle, a "
                   "gate or a builder)");
-    const auto x = as_expr(b);
-    auto &d = infer<PolyField<X>>(expr_deps(x.node),
-                                  nm.empty() ? std::string("assert_true") : nm);
-    return d.assert_true(pred_name(d, nm, "assert_true"), x);
+    return internal::assertion(
+        *sys_,
+        [](const Scope &sc, const X &e, const std::string &nm) {
+          const auto x = as_expr(e);
+          auto &d = sc.infer<PolyField<X>>(
+              expr_deps(x.node), nm.empty() ? std::string("assert_true") : nm);
+          return d.assert_true(sc.pred_name(d, nm, "assert_true"), x);
+        },
+        *this, b, nm);
   }
   // Range requests on any expression: an affine one is read as it is (its
   // constants as a constant node); otherwise an advice value equal to the
@@ -718,24 +799,12 @@ class Scope {
     out.embeddings.insert(out.embeddings.end(), inputs.embeddings.begin(), inputs.embeddings.end());
     if (!inputs.expr_table_end.empty()) out.expr_table_end = scoped(inputs.expr_table_end);
     out.phase_count = out.phase_count || inputs.phase_count;
-    // One naming schema per system, its source names scoped. A count's
-    // table, a domain's or field's declaration name and an embedding's name
-    // (its data or its challenges' images) are not source paths; an unnamed
-    // member selector stays unnamed.
-    if (!inputs.naming.fields.empty()) {
-      if (!out.naming.fields.empty()) fail("shape input: a second naming schema");
-      using Kind = NamingField::Kind;
-      for (NamingField &f : inputs.naming.fields) {
-        if (f.kind == Kind::kCount || f.kind == Kind::kDomain || f.kind == Kind::kField ||
-            f.kind == Kind::kEmbedding || f.form == NamingField::Form::kEmbeddingChallenges)
-          continue;
-        for (std::string &n : f.names) n = scoped(n);
-        for (std::string &n : f.v1_members) n = scoped(n);
-        for (ShapeExprSelector &s : f.selector)
-          if (!s.name.empty()) s.name = scoped(s.name);
-        if (!f.before.empty()) f.before = scoped(f.before);
-      }
-      out.naming = std::move(inputs.naming);
+    // One naming schema per system; naming_schema reads its source names in
+    // this scope.
+    if (inputs.naming != nullptr) {
+      if (out.naming != nullptr) fail("shape input: a second naming schema");
+      out.naming = inputs.naming;
+      records().source_metadata.naming_scope = prefix_;
     }
   }
 
@@ -884,14 +953,14 @@ class Scope {
             ChallengeCharge<F, T, P> c) const {
     note_kind(kind, "charge", name);
     Node &n = challenge_node(name, c.challenge.id);
-    n.origin = name;
+    n.set_extras().origin = name;
     records().charges.push_back({n.name, c.degree});
   }
   template <class F, class T, class P>
   void note(const std::string &kind, const std::string &name,
             Ref<F, T, P> challenge) const {
     note_kind(kind, "origin", name);
-    challenge_node(name, challenge.id).origin = name;
+    challenge_node(name, challenge.id).set_extras().origin = name;
   }
 
   // A request that compile() lowers together with the other requests of
@@ -911,7 +980,7 @@ class Scope {
       for (const auto &r : rs) typed.push_back(static_cast<const Req *>(r.get()));
       lower(b, typed);
     };
-    sys_->grouped_.push_back(std::move(g));
+    if (!sys_->witness()) sys_->grouped_.push_back(std::move(g));
   }
 
   // A per-proof input of N_BYTES bytes that generators read and nothing
@@ -1024,7 +1093,7 @@ class Scope {
     SystemCore::PendingEquality e;
     e.x = xt.id;
     e.y = yt.id;
-    sys_->equalities_.push_back(std::move(e));
+    if (!sys_->witness()) sys_->equalities_.push_back(std::move(e));
   }
   // The integer form: each side holds integers of W.bits bits, either as
   // Bit values (W.bits per integer, least significant first) or as
@@ -1368,8 +1437,9 @@ class ScopedDomain {
   auto challenge(A &&...a) const {
     return d_->challenge_in(*sc_, std::forward<A>(a)...);
   }
+  template <class In>
   auto challenge_outside(std::string label, std::vector<size_t> reads,
-                         ExcludedSet<F> in_u) const {
+                         In in_u) const {
     return d_->challenge_outside_in(*sc_, std::move(label), std::move(reads),
                                     std::move(in_u));
   }

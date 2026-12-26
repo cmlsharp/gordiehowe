@@ -9,12 +9,14 @@
 #include "gf2k/gf2_128.h"
 #include "gf2k/gf2_256.h"
 #include "random/transcript.h"
+#include "sumcheck/eq_weights.h"
 #include "sumcheck/skip_gfni.h"
 #include "sumcheck/skip_neon.h"
 #include "util/panic.h"
 #include "util/parallel.h"
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -23,14 +25,74 @@
 #include <utility>
 #include <vector>
 namespace proofs {
-// The 8-bit skip subfield of a binary field, in the same representation.
+// The 8-bit skip subfield of a binary field, in the same representation. A
+// byte's bits are its coordinates on the basis 1, g, ..., g^7 of the
+// subfield's generator g (Small::of_scalar), and kG8 is the byte of g^8,
+// which fixes the bytes' product.
 template <class Field> struct SkipByteField;
 template <size_t k> struct SkipByteField<GF2_128<k>> {
   using type = GF2_128<3>;
+  static constexpr uint8_t kG8 = 0x2d;
 };
 template <size_t k> struct SkipByteField<GF2_256<k>> {
   using type = GF2_256<3>;
+  static constexpr uint8_t kG8 = 0xcf;
 };
+// The products and inverses of the skip subfield's bytes with g^8 = G8: a
+// compile-time constant that every kernel of the field reads (inv[0] = 0).
+// With them, the field isomorphism to GF2P8MULB's field
+// GF(2)[X]/(X^8 + X^4 + X^3 + X + 1) (to_aes) and its inverse (from_aes):
+// sum_s a_s g^s goes to sum_s a_s h^s, h the smallest root there of g's
+// minimal polynomial X^8 + sum_s (bit s of G8) X^s.
+template <uint8_t G8> struct SkipByteTables {
+  uint8_t mul[256][256]{}, inv[256]{}, to_aes[256]{}, from_aes[256]{};
+  constexpr SkipByteTables() {
+    // Linear in each argument: row 2^k is row 2^(k-1) times g, and row i is
+    // the sum of the row of its lowest bit and the row of the others.
+    for (unsigned j = 0; j < 256; ++j) mul[1][j] = uint8_t(j);
+    for (unsigned i = 2; i < 256; ++i) {
+      const uint8_t *half = mul[i / 2], *rest = mul[i & (i - 1)],
+                    *low = mul[i & (0u - i)];
+      const bool power = (i & (i - 1)) == 0;
+      for (unsigned j = 0; j < 256; ++j)
+        mul[i][j] = power ? times_g(half[j]) : uint8_t(rest[j] ^ low[j]);
+    }
+    // g has order 255: the inverse of g^k is g^(255 - k).
+    uint8_t power[256]{1};
+    for (unsigned k = 1; k < 256; ++k) power[k] = times_g(power[k - 1]);
+    for (unsigned k = 0; k < 255; ++k) inv[power[k]] = power[255 - k];
+    // h's powers h^0, ..., h^8, for the first h with h^8 = sum_s G8_s h^s.
+    uint8_t hs[9]{1};
+    for (unsigned h = 2;; ++h) {
+      uint8_t sum = 0;
+      for (unsigned s = 0; s < 8; ++s) {
+        sum ^= (G8 >> s) & 1 ? hs[s] : 0;
+        hs[s + 1] = aes_multiply(hs[s], uint8_t(h));
+      }
+      if (sum == hs[8]) break;
+    }
+    for (unsigned a = 1; a < 256; ++a) {
+      const unsigned low = a & (0u - a);
+      to_aes[a] = a == low ? hs[std::countr_zero(a)]
+                           : uint8_t(to_aes[a ^ low] ^ to_aes[low]);
+      from_aes[to_aes[a]] = uint8_t(a);
+    }
+  }
+  static constexpr uint8_t times_g(uint8_t a) {
+    return uint8_t((a << 1) ^ (a >> 7 ? G8 : 0));
+  }
+  // The product in GF2P8MULB's field.
+  static constexpr uint8_t aes_multiply(uint8_t a, uint8_t b) {
+    uint8_t p = 0;
+    for (unsigned k = 0; k < 8; ++k) {
+      if ((b >> k) & 1) p ^= a;
+      a = uint8_t((a << 1) ^ (a >> 7 ? 0x1b : 0));
+    }
+    return p;
+  }
+};
+template <uint8_t G8>
+inline constexpr SkipByteTables<G8> kSkipByteTables{};
 // The bytes of a field element for the GFNI kernels (sumcheck/skip_gfni.h):
 // 16 or 32 for the binary fields whose elements are their raw coefficient
 // bits, 0 (the portable kernels) for any other field.
@@ -72,8 +134,10 @@ template <unsigned K> struct SkipLanes {
 // The adjoint of an operand map for a characteristic-2 bit-packed table:
 // sum_j u_j op_j(r, s) = constant + sum_k Frob^k(<a_k, W>), where W are the
 // table's GF(2^16) words, a_k = a[k * stride .. (k + 1) * stride).
+// A's storage is a parallel::Buffer: a verification's workspace when it has
+// one (util/parallel.h), written in full by every builder before any read.
 template <class Field> struct BitForms {
-  std::vector<typename Field::Elt> a;
+  parallel::Buffer<typename Field::Elt> a;
   typename Field::Elt constant;
   size_t stride;
 };
@@ -121,22 +185,8 @@ public:
     // The skip polynomial's D (w - 1) + 1 points lie in the 8-bit subfield.
     check(D * (w - 1) + 1 <= 256, "skip width too large for the degree");
     Small small_field;
-    std::array<typename Small::Elt, 256> small_embed;
-    for (unsigned i = 0; i < 256; ++i) {
-      small_embed[i] = small_field.of_scalar(i);
-      embed[i] = f.of_scalar_field(small_embed[i].unpack().u64());
-    }
     for (unsigned i = 0; i < 256; ++i)
-      for (unsigned j = 0; j < 256; ++j) {
-        uint8_t b;
-        small_field.to_bytes_subfield(
-            &b, small_field.mulf(small_embed[i], small_embed[j]));
-        mul[i][j] = b;
-      }
-    for (unsigned i = 1; i < 256; ++i)
-      for (unsigned j = 1; j < 256; ++j)
-        if (mul[i][j] == 1)
-          inv[i] = j;
+      embed[i] = f.of_scalar_field(small_field.of_scalar(i).unpack().u64());
     // Fixed-address 16-byte register-shuffle tables for each input nibble.
     small.resize(extra() * chunks() * 32);
     for (unsigned x = w; x < w + extra(); ++x) {
@@ -194,7 +244,8 @@ public:
     for (auto &x : batch)
       x = challenge(ts);
     Eqs<Field> weights(logn, n, batch.data(), f);
-    std::vector<Elt> e = std::move(static_cast<Dense<Field> &>(weights).v_);
+    const auto &ev = static_cast<Dense<Field> &>(weights).v_;
+    std::vector<Elt> e(ev.begin(), ev.end());
     stats.weights = elapsed(start);
     Proof proof;
     start = now();
@@ -323,6 +374,85 @@ public:
       return Relation::lane(input[l], j);
     });
   }
+  // The rows of rows_of(NL, LANE) read in place, each row made from its
+  // lane when read: rows_of's values without its storage (K words per row,
+  // 64 / w rows per lane). SIZE is rows_of's row count, a power of two;
+  // the rows from NL 64 / w on are zero rows.
+  template <class Lane>
+  class LaneRows {
+   public:
+    LaneRows(unsigned w, size_t nl, Lane lane)
+        : w_(w), per_(64 / w), live_(nl * (64 / w)), lane_(std::move(lane)),
+          mask_(w == 64 ? ~uint64_t(0) : (uint64_t(1) << w) - 1) {
+      // A power-of-two width (1, 2, 4, ..., 64): a row's lane and bit
+      // offset are a shift and a mask.
+      if ((w & (w - 1)) == 0) {
+        lgw_ = unsigned(std::countr_zero(w));
+        lgper_ = 6 - lgw_;
+        pow2_ = true;
+      }
+      n_ = 1;
+      while (n_ < live_) n_ *= 2;
+    }
+    size_t size() const { return n_; }
+    Row operator[](size_t i) const {
+      Row r{};
+      if (i >= live_) return r;
+      size_t l;
+      unsigned z;
+      if (pow2_) {
+        l = i >> lgper_;
+        z = unsigned(i & (per_ - 1)) << lgw_;
+      } else {
+        l = i / per_;
+        z = unsigned(i % per_) * w_;
+      }
+      for (unsigned j = 0; j < K; ++j) r[j] = (lane_(l, j) >> z) & mask_;
+      return r;
+    }
+    // Rows I .. I + M into OUT, in order: each lane's operands read once,
+    // its rows by shifts.
+    void fill(size_t i, size_t m, Row *out) const {
+      size_t l = pow2_ ? i >> lgper_ : i / per_;
+      size_t k = pow2_ ? i & (per_ - 1) : i % per_;
+      for (size_t q = 0; q < m;) {
+        if (l * per_ >= live_) {
+          for (; q < m; ++q) out[q] = Row{};
+          return;
+        }
+        uint64_t v[K];
+        for (unsigned j = 0; j < K; ++j) v[j] = lane_(l, j);
+        for (unsigned z = unsigned(k) * w_; k < per_ && q < m;
+             ++k, ++q, z += w_)
+          for (unsigned j = 0; j < K; ++j) out[q][j] = (v[j] >> z) & mask_;
+        k = 0;
+        ++l;
+      }
+    }
+
+   private:
+    unsigned w_;
+    size_t per_, live_, n_ = 1;
+    Lane lane_;
+    uint64_t mask_;
+    unsigned lgw_ = 0, lgper_ = 0;
+    bool pow2_ = false;
+  };
+  template <class Lane>
+  LaneRows<Lane> lane_rows(size_t nl, Lane lane) const {
+    return LaneRows<Lane>(w, nl, std::move(lane));
+  }
+  // Rows I .. I + 8 of WORDS in a row array: stored rows in place, rows
+  // made from their lanes into TMP.
+  template <class Ws>
+  static const Row *row_ptr(const Ws &words, size_t i, Row (&tmp)[8]) {
+    if constexpr (std::is_same_v<Ws, Rows>) {
+      return &words[i];
+    } else {
+      words.fill(i, 8, tmp);
+      return tmp;
+    }
+  }
   // The rows of NL words, operand j's lane of word l LANE(l, j). In chunks
   // of rows under a runner, each chunk writing its rows, the zero rows'
   // included, so each chunk's thread first touches its own pages; the
@@ -369,8 +499,9 @@ public:
   // loops stop there. Under a runner (util/parallel.h) the rows run in
   // chunks of a multiple of 16 rows, each chunk's accumulators added in
   // chunk order: the same field elements.
-  std::vector<Elt> skip_values(const Rows &words,
-                               const std::vector<Elt> &e,
+  template <class Ws, class E>
+  std::vector<Elt> skip_values(const Ws &words,
+                               const E &e,
                                size_t live = SIZE_MAX) const {
 #if PROOFS_SKIP_GFNI
     if constexpr (kGfniBytes != 0) return skip_values_gfni(words, e, live);
@@ -381,9 +512,13 @@ public:
     return skip_values_portable(words, e, live);
   }
   // skip_values on any target: the residuals 16 rows per register shuffle,
-  // each row's weight added to eight masked accumulators per point.
-  std::vector<Elt> skip_values_portable(const Rows &words,
-                                        const std::vector<Elt> &e,
+  // each row's weight added to eight masked accumulators per point. The
+  // weights per tile of kSpanRows rows (eq_span), one product per row when
+  // they are two factors, as the vector kernels take them, so the counted
+  // operations (gordiehowe/compiler/op_counts.h) are the vector kernels'.
+  template <class Ws, class E>
+  std::vector<Elt> skip_values_portable(const Ws &words,
+                                        const E &e,
                                         size_t live = SIZE_MAX) const {
     const size_t n = std::min(words.size(), live);
     std::vector<Elt> out;
@@ -397,18 +532,27 @@ public:
     // chunk c and point x, at sums[(c extra() + x) 8 + b].
     std::vector<Elt> sums(nc * extra() * 8, f.zero());
     parallel::for_chunks(n, grain, [&](size_t lo, size_t hi) {
-      std::vector<uint8_t> residual(hi - lo);
-      for (unsigned x = 0; x < extra(); ++x) {
-        small_residual(words, bytes, n, x, lo, hi, residual.data());
-        // Local accumulators, which the compiler keeps in registers.
-        std::array<Elt, 8> bit_sums;
-        bit_sums.fill(f.zero());
-        for (size_t i = lo; i < hi; ++i)
-          for (unsigned b = 0; b < 8; ++b)
-            f.add(bit_sums[b], select_bit(e[i], (residual[i - lo] >> b) & 1));
-        for (unsigned b = 0; b < 8; ++b)
-          sums[((lo / grain) * extra() + x) * 8 + b] = bit_sums[b];
+      std::vector<Elt> ew(kSpanRows);
+      std::vector<uint8_t> residual(kSpanRows);
+      // Per point, the eight basis accumulators across the tiles.
+      std::vector<std::array<Elt, 8>> point_sums(extra());
+      for (auto &a : point_sums) a.fill(f.zero());
+      for (size_t t = lo; t < hi; t += kSpanRows) {
+        const size_t rows = std::min(kSpanRows, hi - t);
+        const Elt *const we = eq_span(e, t, rows, ew.data());
+        for (unsigned x = 0; x < extra(); ++x) {
+          small_residual(words, bytes, n, x, t, t + rows, residual.data());
+          // Local accumulators, which the compiler keeps in registers.
+          std::array<Elt, 8> bit_sums = point_sums[x];
+          for (size_t i = 0; i < rows; ++i)
+            for (unsigned b = 0; b < 8; ++b)
+              f.add(bit_sums[b], select_bit(we[i], (residual[i] >> b) & 1));
+          point_sums[x] = bit_sums;
+        }
       }
+      for (unsigned x = 0; x < extra(); ++x)
+        for (unsigned b = 0; b < 8; ++b)
+          sums[((lo / grain) * extra() + x) * 8 + b] = point_sums[x][b];
     });
     return combine(sums, nc);
   }
@@ -417,8 +561,9 @@ public:
   // chunks: per tile of rows, the rows' bytes by position, every point's
   // residuals 64 rows per affine product, then the weights' bit-plane
   // sums.
-  std::vector<Elt> skip_values_gfni(const Rows &words,
-                                    const std::vector<Elt> &e,
+  template <class Ws, class E>
+  std::vector<Elt> skip_values_gfni(const Ws &words,
+                                    const E &e,
                                     size_t live = SIZE_MAX) const {
     constexpr size_t B = kGfniBytes;
     using Sums = skip_gfni::PlaneSums<B>;
@@ -430,6 +575,8 @@ public:
     std::vector<Elt> sums(nc * extra() * 8, f.zero());
     parallel::for_chunks(n, grain, [&](size_t lo, size_t hi) {
       Sums acc(extra());
+      // The tile's weights (eq_span): the table's, or their products.
+      std::vector<Elt> ew(Sums::kTile);
       std::vector<uint8_t> residual(extra() * Sums::kTile);
       std::vector<uint8_t> tile(K * chunks() * Sums::kTile);
       for (size_t t = lo; t < hi; t += Sums::kTile) {
@@ -438,7 +585,9 @@ public:
         for (unsigned x = 0; x < extra(); ++x)
           small_residual_gfni(tile.data(), x, rows,
                               &residual[x * Sums::kTile]);
-        acc.add(reinterpret_cast<const uint8_t *>(&e[t]), residual.data(),
+        acc.add(reinterpret_cast<const uint8_t *>(
+                    eq_span(e, t, rows, ew.data())),
+                residual.data(),
                 rows);
       }
       for (unsigned x = 0; x < extra(); ++x)
@@ -455,15 +604,22 @@ public:
   // rows). Under a runner the rows run in chunks, which write every entry
   // (util/parallel.h's Buffer), the zero rows' included, so each chunk's
   // thread first touches its own pages.
-  std::array<parallel::Buffer<Elt>, K> bind(const Rows &words,
+  template <class Ws>
+  std::array<parallel::Buffer<Elt>, K> bind(const Ws &words,
                                        const Elt &r,
                                        size_t live = SIZE_MAX) const {
     std::array<parallel::Buffer<Elt>, K> op;
     bind_into(words, r, live, op.data());
     return op;
   }
+  // A bound table's entries: the ROWS rows, or with fewer LIVE rows, the
+  // live rows and one zero after them, the last a round's pairs read.
+  static size_t bound_rows(size_t rows, size_t live) {
+    return live < rows ? live + 1 : rows;
+  }
   // bind into OP[0, K), whose buffers keep their capacity.
-  void bind_into(const Rows &words, const Elt &r, size_t live,
+  template <class Ws>
+  void bind_into(const Ws &words, const Elt &r, size_t live,
                  parallel::Buffer<Elt> *op) const {
 #if PROOFS_SKIP_GFNI
     if constexpr (kGfniBytes != 0) return bind_gfni_into(words, r, live, op);
@@ -475,17 +631,20 @@ public:
   }
   // bind on any target: each row's operand a masked sum of w basis
   // elements.
+  template <class Ws>
   std::array<parallel::Buffer<Elt>, K> bind_portable(
-      const Rows &words, const Elt &r,
+      const Ws &words, const Elt &r,
       size_t live = SIZE_MAX) const {
     std::array<parallel::Buffer<Elt>, K> op;
     bind_portable_into(words, r, live, op.data());
     return op;
   }
-  void bind_portable_into(const Rows &words, const Elt &r, size_t live,
+  template <class Ws>
+  void bind_portable_into(const Ws &words, const Elt &r, size_t live,
                           parallel::Buffer<Elt> *op) const {
     const auto tables = basis(0, w, r);
-    const size_t rows = words.size(), n = std::min(rows, live);
+    const size_t n = std::min(words.size(), live);
+    const size_t rows = bound_rows(words.size(), live);
     for (unsigned j = 0; j < K; ++j) op[j].resize(rows);
     parallel::for_chunks(
         rows, parallel::grain_for(rows, parallel::kChunks),
@@ -502,21 +661,24 @@ public:
 #if PROOFS_SKIP_GFNI
   // bind with the GFNI kernel (sumcheck/skip_gfni.h), 8 rows per
   // operand at a time; the rows after the last multiple of 8 portably.
+  template <class Ws>
   std::array<parallel::Buffer<Elt>, K> bind_gfni(
-      const Rows &words, const Elt &r,
+      const Ws &words, const Elt &r,
       size_t live = SIZE_MAX) const {
     std::array<parallel::Buffer<Elt>, K> op;
     bind_gfni_into(words, r, live, op.data());
     return op;
   }
-  void bind_gfni_into(const Rows &words, const Elt &r, size_t live,
+  template <class Ws>
+  void bind_gfni_into(const Ws &words, const Elt &r, size_t live,
                       parallel::Buffer<Elt> *op) const {
     constexpr size_t B = kGfniBytes;
     static_assert(sizeof(Elt) == B && sizeof(Row) == 8 * K, "element bytes");
     const auto tables = basis(0, w, r);
     const skip_gfni::BitEval<B> eval(
         reinterpret_cast<const uint8_t *>(tables.data()), w);
-    const size_t rows = words.size(), n = std::min(rows, live);
+    const size_t n = std::min(words.size(), live);
+    const size_t rows = bound_rows(words.size(), live);
     for (unsigned j = 0; j < K; ++j) op[j].resize(rows);
     const RowLanes lanes;
     parallel::for_chunks(
@@ -529,7 +691,8 @@ public:
           size_t i = lo;
           for (; i + 8 <= hi; i += 8) {
             __m512i z[K];
-            lanes.load(&words[i], z);
+            Row tmp[8];
+            lanes.load(row_ptr(words, i, tmp), z);
             for (unsigned j = 0; j < K; ++j)
               eval.eval(lanes.operand(z, j),
                         reinterpret_cast<uint8_t *>(&op[j][i]));
@@ -544,8 +707,9 @@ public:
   // skip_values with the NEON kernels (sumcheck/skip_neon.h), in the same
   // chunks: per tile of rows, every point's residuals 16 rows per register
   // shuffle (small_residual), then the weights' bit-plane sums.
-  std::vector<Elt> skip_values_neon(const Rows &words,
-                                    const std::vector<Elt> &e,
+  template <class Ws, class E>
+  std::vector<Elt> skip_values_neon(const Ws &words,
+                                    const E &e,
                                     size_t live = SIZE_MAX) const {
     constexpr size_t B = kNeonBytes;
     using Sums = skip_neon::PlaneSums<B>;
@@ -558,13 +722,17 @@ public:
     std::vector<Elt> sums(nc * extra() * 8, f.zero());
     parallel::for_chunks(n, grain, [&](size_t lo, size_t hi) {
       Sums acc(extra());
+      // The tile's weights (eq_span): the table's, or their products.
+      std::vector<Elt> ew(Sums::kTile);
       std::vector<uint8_t> residual(extra() * Sums::kTile);
       for (size_t t = lo; t < hi; t += Sums::kTile) {
         const size_t rows = std::min(Sums::kTile, hi - t);
         for (unsigned x = 0; x < extra(); ++x)
           small_residual(words, bytes, n, x, t, t + rows,
                          &residual[x * Sums::kTile]);
-        acc.add(reinterpret_cast<const uint8_t *>(&e[t]), residual.data(),
+        acc.add(reinterpret_cast<const uint8_t *>(
+                    eq_span(e, t, rows, ew.data())),
+                residual.data(),
                 rows);
       }
       for (unsigned x = 0; x < extra(); ++x)
@@ -577,14 +745,16 @@ public:
   }
   // bind with the NEON kernel (sumcheck/skip_neon.h), 16 rows per operand
   // at a time; the rows after the last multiple of 16 portably.
-  void bind_neon_into(const Rows &words, const Elt &r, size_t live,
+  template <class Ws>
+  void bind_neon_into(const Ws &words, const Elt &r, size_t live,
                       parallel::Buffer<Elt> *op) const {
     constexpr size_t B = kNeonBytes;
     static_assert(sizeof(Elt) == B, "element bytes");
     const auto tables = basis(0, w, r);
     const skip_neon::BitEval<B> eval(
         reinterpret_cast<const uint8_t *>(tables.data()), w);
-    const size_t rows = words.size(), n = std::min(rows, live);
+    const size_t n = std::min(words.size(), live);
+    const size_t rows = bound_rows(words.size(), live);
     for (unsigned j = 0; j < K; ++j) op[j].resize(rows);
     parallel::for_chunks(
         rows, parallel::grain_for(rows, parallel::kChunks),
@@ -685,7 +855,10 @@ private:
   }
   unsigned w;
   std::array<Elt, 256> embed;
-  uint8_t mul[256][256]{}, inv[256]{};
+  static constexpr const auto &mul =
+      kSkipByteTables<SkipByteField<Field>::kG8>.mul;
+  static constexpr const auto &inv =
+      kSkipByteTables<SkipByteField<Field>::kG8>.inv;
   std::vector<uint8_t> small;
   unsigned chunks() const { return (w + 7) / 8; }
   // GF2P8AFFINEQB matrices of the GFNI residual (gfni_setup): per point x
@@ -696,7 +869,8 @@ private:
   uint64_t to_skip = 0;
   // The operands' bytes of the first N rows: byte b of operand j of row i
   // at [(j chunks() + b) N + i]. Only public loop indices address it.
-  parallel::Buffer<uint8_t> row_bytes(const Rows &words, size_t n,
+  template <class Ws>
+  parallel::Buffer<uint8_t> row_bytes(const Ws &words, size_t n,
                                       size_t grain) const {
     // Every byte written in the chunks (util/parallel.h's Buffer).
     parallel::Buffer<uint8_t> bytes(K * chunks() * n);
@@ -727,55 +901,12 @@ private:
     return out;
   }
 #if PROOFS_SKIP_GFNI
-  // A field isomorphism phi from the skip subfield's bytes (the table mul)
-  // to GF2P8MULB's field GF(2)[X]/(X^8 + X^4 + X^3 + X + 1): phi(g^k) =
-  // h^k for a generator g, with h the first byte for which that map is
-  // additive and multiplicative. Then the matrices gm of phi composed with
-  // the Lagrange maps of small, and to_skip of phi's inverse. Public
-  // constants only.
+  // The matrices gm of the isomorphism phi to GF2P8MULB's field
+  // (SkipByteTables::to_aes) composed with the Lagrange maps of small, and
+  // to_skip of phi's inverse. Public constants only.
   void gfni_setup() {
-    auto aes = [](uint8_t a, uint8_t b) {
-      uint8_t p = 0;
-      for (unsigned k = 0; k < 8; ++k) {
-        p ^= a & uint8_t(0 - (b & 1));
-        b >>= 1;
-        a = uint8_t((a << 1) ^ (0x1b & (0 - (a >> 7))));
-      }
-      return p;
-    };
-    unsigned g = 0;
-    for (unsigned c = 2; c < 256 && g == 0; ++c) {
-      unsigned order = 0;
-      uint8_t x = 1;
-      do {
-        x = mul[x][c];
-        ++order;
-      } while (x != 1 && order < 256);
-      if (order == 255) g = c;
-    }
-    check(g != 0, "skip subfield generator");
-    std::array<uint8_t, 256> phi{}, psi{};
-    bool found = false;
-    for (unsigned h = 2; h < 256 && !found; ++h) {
-      phi.fill(0);
-      uint8_t x = 1, y = 1;
-      for (unsigned k = 0; k < 255; ++k) {
-        phi[x] = y;
-        x = mul[x][g];
-        y = aes(y, uint8_t(h));
-      }
-      found = true;
-      for (unsigned a = 0; a < 256 && found; ++a) {
-        uint8_t sum = 0;
-        for (unsigned s = 0; s < 8; ++s)
-          if ((a >> s) & 1) sum ^= phi[1u << s];
-        found = sum == phi[a];
-        for (unsigned b = 0; b < 256 && found; ++b)
-          found = phi[mul[a][b]] == aes(phi[a], phi[b]);
-      }
-    }
-    check(found, "skip subfield isomorphism");
-    for (unsigned a = 0; a < 256; ++a) psi[phi[a]] = uint8_t(a);
+    const auto &phi = kSkipByteTables<SkipByteField<Field>::kG8>.to_aes;
+    const auto &psi = kSkipByteTables<SkipByteField<Field>::kG8>.from_aes;
     uint8_t col[8];
     for (unsigned s = 0; s < 8; ++s) col[s] = psi[1u << s];
     to_skip = skip_gfni::matrix(col);
@@ -834,7 +965,8 @@ private:
   // zero from ROWS to the next multiple of 64. 8 rows per K loads and
   // constant permutes, the rows after the last multiple of 8 one byte at a
   // time.
-  void tile_bytes(const Rows &words, size_t t, size_t rows,
+  template <class Ws>
+  void tile_bytes(const Ws &words, size_t t, size_t rows,
                   uint8_t *tile) const {
     constexpr size_t kTile = skip_gfni::PlaneSums<kGfniBytes>::kTile;
     const skip_gfni::RowBytes by_position;
@@ -842,7 +974,8 @@ private:
     size_t r = 0;
     for (; r + 8 <= rows; r += 8) {
       __m512i z[K];
-      lanes.load(&words[t + r], z);
+      Row tmp[8];
+      lanes.load(row_ptr(words, t + r, tmp), z);
       for (unsigned j = 0; j < K; ++j) {
         alignas(64) uint64_t q[8];
         _mm512_store_si512(q, by_position(lanes.operand(z, j)));
@@ -890,6 +1023,9 @@ private:
 #endif
   // The rows of skip_values' chunks: parallel::grain_for's, rounded up to
   // the register shuffle's 16 rows. It depends only on N.
+  // The rows per tile of the portable skip_values' weights (eq_span): a
+  // multiple of the 16 rows of a residual step.
+  static constexpr size_t kSpanRows = 256;
   static size_t skip_grain(size_t n) {
     return (parallel::grain_for(n, parallel::kChunks) + 15) / 16 * 16;
   }
@@ -998,7 +1134,8 @@ private:
   // Q at skip point POINT (0 the first after the zero domain) of rows
   // LO <= i < HI, into RESULT[i - LO]; BYTES is the transposition of N
   // rows.
-  void small_residual(const Rows &words,
+  template <class Ws>
+  void small_residual(const Ws &words,
                       const parallel::Buffer<uint8_t> &bytes, size_t n,
                       unsigned point, size_t lo, size_t hi,
                       uint8_t *result) const {

@@ -48,6 +48,7 @@
 #include "gordiehowe/examples/shared/domain_profile.h"
 #include "gordiehowe/examples/shared/ligero_testing.h"
 #include "gordiehowe/examples/shared/program_testing.h"
+#include "gordiehowe/examples/shared/setup.h"
 #include "gordiehowe/examples/sha256/sha256_preimage.h"
 #include "gordiehowe/lib/sha256.h"
 #include "gordiehowe/system.h"
@@ -147,7 +148,8 @@ constexpr double baseline_target() {
 // The GordieHowe columns' per-round target, the profile's.
 template <class P>
 constexpr double gh_target() {
-  return compiler::target_bits(ligero_target<P>());
+  return compiler::target_bits(
+      domain_target<P>(P::kFormat.hash_comparison.target_half));
 }
 
 // ---------------------------------------------------------- list radius --
@@ -262,14 +264,14 @@ struct LigeroChoice {
   std::shared_ptr<size_t> ud_rule_t;
 };
 
-// Domain H at the default profile of its field (domain_profile.h), the
-// profile of every application's H domain, with Ligero CHOICE.
+// Domain H at its field's profile (domain_profile.h) and the parameter set's
+// hash_comparison target, with Ligero CHOICE.
 template <class P>
 DomainProfile<typename Env<P>::HF, typename Env<P>::RSH, typename Env<P>::PH>
 h_profile(const Env<P> &env, const LigeroChoice &choice) {
   using HF = typename Env<P>::HF;
   using PH = typename Env<P>::PH;
-  auto p = domain_profile<P>(env.hf, env.rsh);
+  auto p = domain_profile<P>(env.hf, env.rsh, P::kFormat.hash_comparison);
   p.unpacked_s0 = choice.unpacked_s0;
   p.bit_phase = choice.bit_phase;
   p.no_skip = choice.no_skip;
@@ -322,7 +324,8 @@ class ShaSystem {
   using Assignment = typename Sys::Assignment;
   using Compiled = typename Sys::Compiled;
 
-  Sys cs{"gh-sha256-compare"};
+  static constexpr const char *kName = "gh-sha256-compare";
+  Sys cs{kName};
   // A committed value only SHA-256's constraints read, for the tampering
   // test: its node and index, and whether it is a GF(2^16) word.
   size_t tamper_node = 0, tamper_at = 0;
@@ -351,7 +354,9 @@ class ShaSystem {
     }
   }
 
-  std::unique_ptr<Compiled> compile() { return gordiehowe::compile(cs); }
+  std::unique_ptr<Compiled> compile() {
+    return gordiehowe::compile(cs, comparison_profile<P>(kName));
+  }
 
   Assignment statement(bool wrong = false) const {
     auto d = openssl_sha256(msg_);
@@ -630,7 +635,8 @@ struct Prepared {
     using HF = typename P::HashField;
     ligero.unpacked_s0 = unpacked;
     ligero.no_skip = no_skip;
-    const size_t rate = domain_profile<P>(env.hf, env.rsh).rate;
+    const size_t rate =
+        domain_profile<P>(env.hf, env.rsh, P::kFormat.hash_comparison).rate;
     auto build = [&](const LigeroChoice &l) {
       auto t0 = Clock::now();
       t = std::make_unique<T>(env, blocks, col, l, bytes);

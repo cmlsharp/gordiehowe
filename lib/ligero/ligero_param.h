@@ -30,6 +30,7 @@
 #include <vector>
 
 #include "algebra/blas.h"
+#include "algebra/utility.h"
 #include "merkle/merkle_commitment.h"
 #include "merkle/merkle_tree.h"
 #include "random/transcript.h"
@@ -330,11 +331,16 @@ inline double merkle_frontier_expected(size_t n, size_t t) {
   std::vector<uint32_t> m(2 * n, 1);
   for (size_t i = n - 1; i >= 1; --i) m[i] = m[2 * i] + m[2 * i + 1];
   const double lgn = std::lgamma(double(n) + 1) - std::lgamma(double(n - t) + 1);
-  // (N - x)_T / (N)_T.
+  // (N - x)_T / (N)_T, computed once per x: the tree has few distinct
+  // subtree sizes. Negative: not computed.
+  std::vector<double> known(n + 1, -1.0);
   auto none = [&](size_t x) -> double {
     if (n - x < t) return 0;
-    return std::exp(std::lgamma(double(n - x) + 1) -
-                    std::lgamma(double(n - x - t) + 1) - lgn);
+    double &v = known[x];
+    if (v < 0)
+      v = std::exp(std::lgamma(double(n - x) + 1) -
+                   std::lgamma(double(n - x - t) + 1) - lgn);
+    return v;
   };
   double e = 0;
   for (size_t i = 1; i < n; ++i) {
@@ -351,7 +357,6 @@ inline double merkle_frontier_expected(size_t n, size_t t) {
 // (LigeroCommon::polynomial_tables): functions of the parameters, the field
 // and the encoder alone, the same for every proof.
 //   Y     the point of every position [0, BLOCK_ENC) (subfield_points)
-//   YK    Y^BLOCK at every position
 //   V     at every position, the monic polynomial in Y of degree BLOCK that
 //         vanishes at the logical positions (zero there)
 //   ZR    at every position, the polynomial of degree < BLOCK that is 0 at
@@ -362,7 +367,7 @@ inline double merkle_frontier_expected(size_t n, size_t t) {
 template <class Field>
 struct LigeroPolynomialTables {
   using Elt = typename Field::Elt;
-  std::vector<Elt> y, yk, v, zr, vinv, dinv;
+  std::vector<Elt> y, v, zr, vinv, dinv;
 };
 
 // Hash is the protocol hash policy (util/crypto.h); it sizes the Merkle
@@ -377,9 +382,13 @@ struct LigeroParam {
   // copies serve one field and one encoder.  Null until a constructor that
   // lays the tableau out has run under kPolynomial (a LayoutOnly object
   // has none).
+  // The prover's Y^BLOCK at every position (LigeroCommon::point_powers)
+  // has a flag of its own: no verifier reads it.
   struct TableCache {
     std::once_flag once;
     LigeroPolynomialTables<Field> tables;
+    std::once_flag powers_once;
+    std::vector<Elt> powers;
   };
   std::shared_ptr<TableCache> table_cache;
 
@@ -483,7 +492,11 @@ struct LigeroParam {
       : nw(nw), nq(nq), rateinv(rateinv), nreq(nreq), mode(mode),
         block_enc(be) {
     r = nreq;
-    check(layout(block_enc) < SIZE_MAX, "block_enc too large");
+    // Without layout()'s size estimate: the polynomial test's sums over the
+    // Merkle tree.
+    check(mode.polynomial() ? lay_out_polynomial(block_enc)
+                            : layout(block_enc) < SIZE_MAX,
+          "block_enc too large");
     sanity();
   }
 
@@ -530,6 +543,8 @@ struct LigeroParam {
     return proofs::grind_nonce_bytes(mode.grind_bits, Hash::kDigestSize);
   }
 
+  static constexpr size_t kMaxLgSize = 28;
+
   // Return an estimate of the proof size.
   //
   // This function is kind of a hack in that it breaks abstraction
@@ -542,9 +557,11 @@ struct LigeroParam {
     // 32-bit machine, and for maximum paranoia we restrict to 28
     // bits, since one cannot malloc 2^{28} Elts on a 32-bit machine
     // anyway.
-    constexpr size_t max_lg_size = 28;
+    constexpr size_t max_lg_size = kMaxLgSize;
     constexpr size_t max_size = static_cast<size_t>(1) << max_lg_size;
-    if (mode.polynomial()) return layout_polynomial(e, max_size);
+    if (mode.polynomial()) {
+      return lay_out_polynomial(e) ? polynomial_size() : SIZE_MAX;
+    }
     block_enc = e;
     hblock = 0;
 
@@ -682,53 +699,47 @@ struct LigeroParam {
     return static_cast<size_t>(sz);
   }
 
-  // layout() of the polynomial opening test (LigeroMasking::kPolynomial) at
-  // the row length E = BLOCK + N, BLOCK = mode.poly_block.  The estimate:
-  // the root; the responses, LDT_REPS (BLOCK + POLY_S) + 2 BLOCK - R - 1
-  // elements, or LDT_REPS (BLOCK + POLY_S) + 1 + 2 NK + BLOCK under the
-  // evaluation test; the opened entries of the committed rows but fstar and
-  // u (sent_rows), at the subfield's
-  // width (the caller corrects the rows outside the subfield, as for the
-  // other maskings); the nonces at their length (salt_bytes()); and the
-  // compressed Merkle path at its expected number of digests with its
-  // 4-byte count.
-  size_t layout_polynomial(size_t e, size_t max_size) {
+  // Lays out the polynomial opening test (LigeroMasking::kPolynomial) at the
+  // row length E = BLOCK + N, BLOCK = mode.poly_block; false when it admits
+  // no layout there.
+  bool lay_out_polynomial(size_t e) {
+    constexpr size_t max_size = static_cast<size_t>(1) << kMaxLgSize;
     block_enc = e;
     size_t subfield_bits = 8 * Field::kSubFieldBytes;
     if (subfield_bits < 8 * sizeof(size_t) &&
         block_enc >= (static_cast<size_t>(1) << subfield_bits)) {
-      return SIZE_MAX;
+      return false;
     }
     block = mode.poly_block;
     if (!mode.list_radius || mode.ldt_reps == 0 || block < 2 ||
         block_enc >= max_size || mode.poly_s >= max_size || r == 0 ||
         r >= block) {
-      return SIZE_MAX;
+      return false;
     }
     // The evaluation test: one repetition of the batching round, and no
     // products.
     const bool eval = mode.poly_evaluation;
     if (eval && (mode.ldt_reps != 1 || nq != 0)) {
-      return SIZE_MAX;
+      return false;
     }
     w = block - r;
     hblock = (block + 1) / 2;
     // The leaves start at position BLOCK.
     dblock = block;
     if (block_enc <= block) {
-      return SIZE_MAX;
+      return false;
     }
     block_ext = block_enc - dblock;
     // H is sent at positions [0, BLOCK + POLY_S) and Z at [0, 2 BLOCK); the
     // opened leaves are distinct.
     if (block_ext < block || block_ext < mode.poly_s || block_ext < nreq) {
-      return SIZE_MAX;
+      return false;
     }
     nk = 0;
     if (eval) {
       // The cube is the W witness positions: W = 2^NK or W >= 2^(NK - 1) + 2.
       if (!evaluation_cube_ok(w)) {
-        return SIZE_MAX;
+        return false;
       }
       nk = evaluation_rounds(w);
     }
@@ -736,7 +747,7 @@ struct LigeroParam {
     if (nq > 0) {
       // A left or right row holds R blinding cells and HBLOCK - R operands.
       if (hblock <= r) {
-        return SIZE_MAX;
+        return false;
       }
       wq = hblock - r;
       nqtriples = ceildiv(nq, wq);
@@ -749,14 +760,26 @@ struct LigeroParam {
     nldt = 2 + nwqrow;
     nrow = mode.ldt_reps + 2 + nwrow + 2 * nqtriples;
     if (nrow >= max_size / block_enc || nldt >= max_size / (mode.poly_s + 1)) {
-      return SIZE_MAX;
+      return false;
     }
     mc_pathlen = merkle_commitment_len(block_ext);
     ny_ldt = block + mode.poly_s;
     ny_dot = eval ? 1 + 2 * nk + block : 2 * block - r - 1;
     ny_quad_0 = 0;
     ny_quad_2 = 0;
+    return true;
+  }
 
+  // layout()'s estimate for the polynomial opening test, once laid out:
+  // the root; the responses, LDT_REPS (BLOCK + POLY_S) + 2 BLOCK - R - 1
+  // elements, or LDT_REPS (BLOCK + POLY_S) + 1 + 2 NK + BLOCK under the
+  // evaluation test; the opened entries of the committed rows but fstar and
+  // u (sent_rows), at the subfield's
+  // width (the caller corrects the rows outside the subfield, as for the
+  // other maskings); the nonces at their length (salt_bytes()); and the
+  // compressed Merkle path at its expected number of digests with its
+  // 4-byte count.
+  size_t polynomial_size() const {
     uint64_t sz = 0;
     // commitment
     sz += Hash::kDigestSize;
@@ -1063,16 +1086,27 @@ class LigeroCommon {
 
   // The split-mask evaluation points (LigeroMasking): Y_i at every position
   // i < BLOCK_ENC, the evaluation point of position i under the affine map
-  // that sends the points of positions 0 and 1 to 0 and 1.  The line through
-  // (0, 0) and (1, 1) in position coordinates, extended by the row encoder.
+  // that sends the points of positions 0 and 1 to 0 and 1: with P_i the
+  // encoder's point of position i (the factory's points),
+  // Y_i = (P_i - P_0) / (P_1 - P_0), the value at P_i of the line through
+  // (P_0, 0) and (P_1, 1).
   template <class Hash, class InterpolatorFactory>
   static std::vector<Elt> split_points(const LigeroParam<Field, Hash> &p,
                                        const InterpolatorFactory &interpolator,
                                        const Field &F) {
-    std::vector<Elt> y(p.block_enc);
-    y[0] = F.zero();
-    y[1] = F.one();
-    interpolator.make(2, p.block_enc)->interpolate(y.data());
+    return split_points(p.block_enc, interpolator, F);
+  }
+  // The same at the positions [0, M).
+  template <class InterpolatorFactory>
+  static std::vector<Elt> split_points(size_t m,
+                                       const InterpolatorFactory &interpolator,
+                                       const Field &F) {
+    check(m >= 2, "split_points: fewer than two positions");
+    std::vector<Elt> y(m);
+    interpolator.points(y.data(), m);
+    if (y[0] == F.zero() && y[1] == F.one()) return y;
+    const Elt y0 = y[0], d = F.invertf(F.subf(y[1], y0));
+    for (Elt &x : y) x = F.mulf(F.subf(x, y0), d);
     return y;
   }
 
@@ -1173,10 +1207,92 @@ class LigeroCommon {
     low.assign(m, F.zero());
     for (size_t i = 0; i < p.block; ++i)
       low[i] = point_power(y[i], p.block, F);
-    interp->interpolate(low.data());
+    // Y^BLOCK and z_R are subfield values: an encoder that encodes a
+    // subfield row by its first component alone (subfield_only) gives the
+    // values a full encoding gives, the other components' rows being zero.
+    interp->interpolate(low.data(), /*subfield_only=*/true);
+    zr_polynomial(zr, m, p, *interp, F);
+  }
+
+  // z_R of public_polynomials alone, with INTERP the encoder from BLOCK to
+  // M positions.
+  template <class Hash, class Interp>
+  static void zr_polynomial(std::vector<Elt> &zr, size_t m,
+                            const LigeroParam<Field, Hash> &p,
+                            const Interp &interp, const Field &F) {
     zr.assign(m, F.zero());
     for (size_t i = p.r; i < p.block; ++i) zr[i] = F.one();
-    interp->interpolate(zr.data());
+    interp.interpolate(zr.data(), /*subfield_only=*/true);
+  }
+
+  // X[i] <- 1 / X[i] for i < N, each as F.invertf(X[i]) gives it, with
+  // one field inversion: the running products of the nonzero entries
+  // forward, the inverse of their product back. A zero entry gets
+  // F.invertf(0), as an inversion of its own would.
+  static void invert_all(Elt x[/*n*/], size_t n, const Field &F) {
+    std::vector<Elt> run(n);
+    Elt acc = F.one();
+    for (size_t i = 0; i < n; ++i) {
+      run[i] = acc;
+      if (x[i] != F.zero()) F.mul(acc, x[i]);
+    }
+    Elt inv = F.invertf(acc);
+    for (size_t i = n; i-- > 0;) {
+      if (x[i] == F.zero()) {
+        x[i] = F.invertf(x[i]);
+        continue;
+      }
+      const Elt xi = x[i];
+      x[i] = F.mulf(inv, run[i]);
+      F.mul(inv, xi);
+    }
+  }
+
+  // Whether the encoder's points are Y_i = i 1, the sum of i ones, for
+  // i below a bound at most the characteristic that its points checks
+  // (the factory's kConsecutivePoints: the generic Reed-Solomon encoder,
+  // and the extension encoder made of it).
+  template <class InterpolatorFactory>
+  static constexpr bool consecutive_points() {
+    if constexpr (requires { InterpolatorFactory::kConsecutivePoints; })
+      return InterpolatorFactory::kConsecutivePoints;
+    return false;
+  }
+
+  // V at the positions [0, N) for points Y_i = i 1 (consecutive_points):
+  // V(i) = prod_{j < BLOCK} (i - j), 0 for i < BLOCK, BLOCK! at BLOCK, and
+  // V(i + 1) = V(i) (i + 1) / (i + 1 - BLOCK) for i >= BLOCK, where
+  // i + 1 - BLOCK lies in [1, N - BLOCK], nonzero below the bound the
+  // encoder checked N against; for BLOCK = 0, the empty product 1. Every
+  // factor is a subfield value (mul_point).
+  static void consecutive_vanishing(std::vector<Elt> &v,
+                                    const std::vector<Elt> &y, size_t k,
+                                    size_t n, const Field &F) {
+    v.assign(n, F.zero());
+    if (k == 0) {
+      for (Elt &x : v) x = F.one();
+      return;
+    }
+    if (n <= k) return;
+    // inv[j] = 1 / Y_j = 1 / j for 1 <= j <= n - k, by one inversion of
+    // their product (none is zero).
+    const size_t m = n - k;
+    std::vector<Elt> inv(m + 1);
+    Elt acc = F.one();
+    for (size_t j = 1; j <= m; ++j) {
+      inv[j] = acc;
+      acc = mul_point(acc, y[j], F);
+    }
+    Elt a = F.invertf(acc);
+    for (size_t j = m; j >= 1; --j) {
+      inv[j] = mul_point(a, inv[j], F);
+      a = mul_point(a, y[j], F);
+    }
+    Elt vk = F.one();
+    for (size_t j = 1; j <= k; ++j) vk = mul_point(vk, y[j], F);
+    v[k] = vk;
+    for (size_t i = k; i + 1 < n; ++i)
+      v[i + 1] = mul_point(mul_point(v[i], y[i + 1], F), inv[i + 1 - k], F);
   }
 
   // The polynomial opening test's public tables of P
@@ -1191,32 +1307,43 @@ class LigeroCommon {
       // The points of the logical positions and of the leaves lie in the
       // subfield (subfield_points) and are pairwise distinct: the code is
       // Reed-Solomon, a subfield row's entries are subfield values at every
-      // position, and V vanishes at no leaf.
+      // position, and V vanishes at no leaf. Distinct as the encoder's
+      // points are (kDistinctPoints, which its points checks the length
+      // for), under an affine map with nonzero slope.
+      static_assert(InterpolatorFactory::kDistinctPoints,
+                    "an encoder whose points need not be distinct");
+      check(n >= k, "polynomial tables: fewer positions than the block");
       t.y = subfield_points(p, interpolator, F);
-      {
-        std::vector<std::array<uint8_t, Field::kBytes>> key(n);
-        for (size_t i = 0; i < n; ++i) F.to_bytes_field(key[i].data(), t.y[i]);
-        std::sort(key.begin(), key.end());
-        check(std::adjacent_find(key.begin(), key.end()) == key.end(),
-              "two positions with one evaluation point");
+      if constexpr (consecutive_points<InterpolatorFactory>()) {
+        consecutive_vanishing(t.v, t.y, k, n, F);
+        zr_polynomial(t.zr, n, p, *interpolator.make(k, n), F);
+      } else {
+        std::vector<Elt> low;
+        public_polynomials(low, t.zr, n, t.y, p, interpolator, F);
+        t.v.assign(n, F.zero());
+        parallel::for_each(
+            n - k, parallel::grain_for(n - k, parallel::kChunks),
+            [&](size_t j) {
+              const size_t i = k + j;
+              t.v[i] = F.subf(point_power(t.y[i], k, F), low[i]);
+            });
       }
-      t.yk.resize(n);
-      parallel::for_each(n, parallel::grain_for(n, parallel::kChunks),
-                         [&](size_t i) { t.yk[i] = point_power(t.y[i], k, F); });
-      std::vector<Elt> low;
-      public_polynomials(low, t.zr, n, t.y, p, interpolator, F);
-      t.v.assign(n, F.zero());
-      for (size_t i = k; i < n; ++i) {
-        t.v[i] = F.subf(t.yk[i], low[i]);
+      for (size_t i = k; i < n; ++i)
         check(t.v[i] != F.zero(), "V vanishes at a leaf");
-      }
-      t.vinv.resize(s);
-      t.dinv.assign(s * s, F.zero());
-      for (size_t i = 0; i < s; ++i) {
-        t.vinv[i] = F.invertf(t.v[k + i]);
+      // No input is zero: V vanishes at no leaf (checked above), and the
+      // points are distinct (kDistinctPoints). invert_all gives a zero
+      // what F.invertf gives it all the same.
+      t.vinv.assign(t.v.begin() + long(k), t.v.begin() + long(k + s));
+      invert_all(t.vinv.data(), s, F);
+      std::vector<Elt> d;
+      d.reserve(s * (s - (s > 0)) / 2);
+      for (size_t i = 0; i < s; ++i)
         for (size_t j = 0; j < i; ++j)
-          t.dinv[i * s + j] = F.invertf(F.subf(t.y[k + i], t.y[k + j]));
-      }
+          d.push_back(F.subf(t.y[k + i], t.y[k + j]));
+      invert_all(d.data(), d.size(), F);
+      t.dinv.assign(s * s, F.zero());
+      for (size_t i = 0, e = 0; i < s; ++i)
+        for (size_t j = 0; j < i; ++j) t.dinv[i * s + j] = d[e++];
     };
     if (p.table_cache == nullptr) {
       auto t = std::make_shared<LigeroPolynomialTables<Field>>();
@@ -1226,6 +1353,30 @@ class LigeroCommon {
     std::call_once(p.table_cache->once, [&] { fill(p.table_cache->tables); });
     return std::shared_ptr<const LigeroPolynomialTables<Field>>(
         p.table_cache, &p.table_cache->tables);
+  }
+
+  // Y^BLOCK at every position of TAB's points, for the prover (the
+  // polynomial masks): P's own, built on the first call and shared with
+  // P's copies, or, for parameters without a cache, built here.
+  template <class Hash>
+  static std::shared_ptr<const std::vector<Elt>> point_powers(
+      const LigeroParam<Field, Hash> &p,
+      const LigeroPolynomialTables<Field> &tab, const Field &F) {
+    auto fill = [&](std::vector<Elt> &yk) {
+      const size_t n = tab.y.size();
+      yk.resize(n);
+      parallel::for_each(n, parallel::grain_for(n, parallel::kChunks),
+                         [&](size_t i) { yk[i] = point_power(tab.y[i], p.block, F); });
+    };
+    if (p.table_cache == nullptr) {
+      auto yk = std::make_shared<std::vector<Elt>>();
+      fill(*yk);
+      return yk;
+    }
+    std::call_once(p.table_cache->powers_once,
+                   [&] { fill(p.table_cache->powers); });
+    return std::shared_ptr<const std::vector<Elt>>(p.table_cache,
+                                                   &p.table_cache->powers);
   }
 
   // The values at the points Y (of the subfield, N of them) of the

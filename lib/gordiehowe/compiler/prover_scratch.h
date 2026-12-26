@@ -5,9 +5,9 @@
 //
 // A domain's proof fills its large per-proof vectors into a scratch
 // object's vectors, which keep their capacity when the proof ends: a
-// batch's table words, its first round's tables, lanes and rows, its eq
-// weights, its bound operand tables and their fold targets; the GKR input
-// row's eq tables, the single-hand sumcheck's working vectors, the
+// batch's first round's tables, lanes and rows, its bound
+// operand tables; the GKR input
+// row's weights, the single-hand sumcheck's working vectors, the
 // packing stages' and the root's combination buffers, the rows' term lists
 // and dense coefficients, the Ligero inner-product vector and the Ligero
 // tableau. The next proof that takes the same
@@ -17,7 +17,7 @@
 // the process's allocation history, and would fault on every page.
 //
 // A verification's rows take the same buffers (the single-hand replay's
-// vectors, the GKR input row's term list, the stages' and the root's
+// vectors, the GKR input row's weights, the stages' and the root's
 // combinations), so a verifier that checks proof after proof keeps them
 // too.
 //
@@ -64,16 +64,16 @@ struct BatchScratch {
   // buffer goes back to the allocator once it is used, where the
   // per-proof vectors were freed.
   bool keep = true;
-  // The batch's table words (CompiledDomain::batch_words).
-  std::vector<Elt> words;
-  // The first round's host-word tables, one per table space, and the
-  // operand map's lanes.
+  // The first round's host-word tables, one per table space, which the
+  // bit phase reads, and the operand map's lanes; a merged batch's parts'
+  // own (MergedOperands).
   std::vector<std::vector<uint64_t>> tables;
   std::vector<uint64_t> lanes;
-  // The zerocheck's eq weights, its bound operand tables and the tables'
-  // fold targets (MaskedFieldSkip::prove).
-  std::vector<Elt> eq;
-  std::vector<Table> bound, fold;
+  std::vector<BatchScratch> parts;
+  // The zerocheck's bound operand tables, which it folds in place
+  // (MaskedFieldSkip::prove). Its eq weights are two small factors
+  // (sumcheck/eq_weights.h), the call's own.
+  std::vector<Table> bound;
   // The first round's rows, whose type depends on the batch's relation
   // (BasicBooleanSkip's Rows, RuntimeBooleanSkip's Rows): one buffer per
   // type.
@@ -85,6 +85,11 @@ struct BatchScratch {
   }
   // Every row buffer given back to the allocator.
   void release_rows() { rows_.clear(); }
+  // The first round's tables given back to the allocator.
+  void release_tables() {
+    std::vector<std::vector<uint64_t>>().swap(tables);
+    std::vector<BatchScratch>().swap(parts);
+  }
 
  private:
   std::unordered_map<std::type_index, std::shared_ptr<void>> rows_;
@@ -144,7 +149,7 @@ class ScratchPool {
 };
 
 // The working buffers of one domain's proof: the batches' BatchScratch,
-// the GKR input row's eq tables (gkr_rows), the packing stages' and the
+// the GKR input row's weights (TreeRows::Row), the packing stages' and the
 // root's combination buffers (TreeRows), the rows' term lists, the Ligero
 // inner-product vector and the Ligero tableau.
 template <class F>
@@ -155,31 +160,33 @@ struct DomainScratch {
   // (none before) each user gives its buffers back to the allocator once
   // it is done with them, as the per-proof vectors did, so that a
   // process's first proof reuses freed memory within the proof; from its
-  // second on (KEEP) the buffers stay.
+  // second on (KEEP) the buffers stay. The packing stages' combination
+  // and region pass from stage to stage and to the root in every proof
+  // (TreeRows::stage): each is L elements, which glibc's default malloc
+  // maps afresh for each user once the process holds no freed memory of
+  // that size.
   size_t proofs = 0;
   bool keep() const { return proofs > 0; }
   // The batches' buffers, one lent to each batch branch while it runs:
   // batches that run one after another share one, and batches that run
   // at once on the pool hold their own.
   ScratchPool<BatchScratch<F>> batches;
-  std::vector<Elt> input_eq[2];
   // The single-hand sumcheck's working vectors (SingleHand::Work), of the
-  // prover's rounds and of the replay that both sides run for the rows,
-  // and the prover's input weights.
+  // prover's rounds and of the replay that both sides run for the rows.
   typename SingleHand<F>::Work gkr;
-  std::vector<Elt> gkr_weights;
   // The combination over L positions of each packing stage
   // (TreeRows::stage), the stages one at a time, and then of the root
   // (TreeRows::root).
   parallel::Buffer<Elt> combination;
-  // Each stage's region coordinates, and then the Ligero inner-product
-  // vector (LigeroProver::prove).
+  // Each stage's region coordinates (unless the stage keeps them, as the
+  // verifier's do), and then the Ligero inner-product vector
+  // (LigeroProver::prove, LigeroVerifier::verify).
   parallel::Buffer<Elt> region;
   // The Ligero tableau (LigeroProver), returned when the proof ends.
   parallel::Buffer<Elt> tableau;
   // The term lists of the rows a proof built (TreeRows::Row::terms), which
-  // the rows return when the proof ends: the next proof's input row and
-  // remainder rows take the largest. Empty, with their capacity.
+  // the rows return when the proof ends: the next proof's remainder
+  // rows take the largest. Empty, with their capacity.
   std::vector<Terms> spare_terms;
   Terms take_terms() {
     if (spare_terms.empty()) return {};
@@ -221,36 +228,6 @@ struct DomainScratch {
     spare_dense.push_back(std::move(d));
   }
 };
-
-// Eqs' table EQ[Q, i], i < N <= 2^LOGN (arrays/eqs.h), into OUT, which
-// keeps its capacity: the recurrence of Eqs' filleq, with the same field
-// operations, in place of Eqs' own allocation.
-template <class F>
-void fill_eq(const F &f, size_t logn, size_t n, const typename F::Elt *q,
-             std::vector<typename F::Elt> &out) {
-  using Elt = typename F::Elt;
-  out.resize(n);
-  Elt *eq = out.data();
-  eq[0] = f.one();
-  for (size_t l = logn; l-- > 0;) {
-    const size_t nl = 1 + ((n - 1) >> l);
-    size_t i = 1 + ((nl - 1) >> 1);
-    if (2 * i - 1 >= nl) {
-      i--;
-      Elt v = eq[i], qv = q[l];
-      f.mul(qv, v);
-      eq[2 * i] = v;
-      f.sub(eq[2 * i], qv);
-    }
-    while (i-- > 0) {
-      Elt v = eq[i], qv = q[l];
-      f.mul(qv, v);
-      eq[2 * i] = v;
-      f.sub(eq[2 * i], qv);
-      eq[2 * i + 1] = qv;
-    }
-  }
-}
 
 }  // namespace proofs::gordiehowe::compiler
 

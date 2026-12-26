@@ -7,9 +7,11 @@
 // domain's profile is a function of the field and of P's targets and rates
 // (P::kTargets, P::kRates):
 //
-//   target      the per-round Ligero target, P::kTargets' (2^-113.5 at
-//               the ROM parameters and 2^-236 at the QROM parameters;
-//               compiler/ligero_choice.h): the compiler chooses
+//   target      the per-round Ligero target: the application's where it
+//               names one, else P::kTargets' (2^-113.5 at the ROM
+//               parameters and 2^-236 at the QROM parameters;
+//               compiler/ligero_choice.h). At a V2 set the application
+//               must name one. The compiler chooses
 //               block_enc, the opened columns, the masking and the
 //               agreement threshold for the tableau it builds
 //   test        the opening test of the tableau, P::kFormat's: the
@@ -86,12 +88,33 @@ inline std::optional<compiler::LigeroTarget> round_target_override() {
   return compiler::LigeroTarget{uint16_t(half), false};
 }
 
+// The rounds of a domain over F that stays at the published sets' target by
+// choice: the set's own at a published set; at a V2 set, whose domains must
+// name a target (Targets::named_only), the same number, named: 2^-113.5 or
+// 2^-236, or the field's where F is too small for it
+// (ProofFormat::falcon_native_field_target_half).
+template <class P, class F>
+constexpr param_sets::DomainRounds published_rounds() {
+  if (!P::kTargets.named_only) return {};
+  if constexpr (std::is_same_v<F, typename P::FalconNativeField>)
+    if (P::kFormat.falcon_native_field_target_half != 0)
+      return {P::kFormat.falcon_native_field_target_half};
+  return {P::kTargets.ligero_half};
+}
+
 // The per-round target of a domain of parameter set P: the application's
 // APP_HALF, in half bits and without a fallback, when it names one (the
-// tracked applications', param_sets.h's ProofFormat); else the set's; or,
-// in the V2 format, the measurement's override.
+// tracked applications', param_sets.h's ProofFormat); else the set's, or a
+// failure where the set has none (Targets::named_only); or, in the V2
+// format, the measurement's override.
 template <class P>
 compiler::LigeroTarget domain_target(uint16_t app_half = 0) {
+  if (P::kTargets.named_only && app_half == 0)
+    fail(std::string("domain_profile: a domain at the parameter set ") +
+         P::kId +
+         " names no per-round target, and the set has no default. Name the "
+         "application's in ProofFormat (params/param_sets.h), or call "
+         "published_profile for the published sets' target");
   if (P::kFormat.single_hand)
     if (const auto t = round_target_override()) return *t;
   if (app_half != 0) return compiler::LigeroTarget{app_half, false};
@@ -152,13 +175,7 @@ DomainProfile<F, RSF, typename P::ProtocolHash> domain_profile(
   p.f = &f;
   p.rsf = &rsf;
   p.rates = param_sets::placement_rates<F>();
-  uint16_t app_half = app.target_half;
-  // A domain over the set's Falcon native field whose application names no
-  // target takes that field's where the set names one.
-  if constexpr (std::is_same_v<F, typename P::FalconNativeField>) {
-    if (app_half == 0) app_half = P::kFormat.falcon_native_field_target_half;
-  }
-  p.target = domain_target<P>(app_half);
+  p.target = domain_target<P>(app.target_half);
   p.min_skip_width = app.min_skip_width != 0 ? app.min_skip_width
                                              : P::kFormat.min_skip_width;
   if (P::kFormat.single_hand)
@@ -219,11 +236,30 @@ DomainProfile<F, RSF, typename P::ProtocolHash> domain_profile(
 }
 
 // The same with the application's per-round target APP_HALF in half bits
-// (0: the set's) under the set's policy.
+// under the set's policy.
 template <class P, class F, class RSF>
 DomainProfile<F, RSF, typename P::ProtocolHash> domain_profile(
-    const F &f, const RSF &rsf, uint16_t app_half = 0) {
+    const F &f, const RSF &rsf, uint16_t app_half) {
   return domain_profile<P>(f, rsf, param_sets::DomainRounds{app_half});
+}
+// The same at the set's target and policy: a published set's only.
+template <class P, class F, class RSF>
+DomainProfile<F, RSF, typename P::ProtocolHash> domain_profile(
+    const F &f, const RSF &rsf) {
+  static_assert(!P::kTargets.named_only,
+                "domain_profile: a V2 parameter set has no default per-round "
+                "target. Name the application's (ProofFormat, "
+                "params/param_sets.h), or call published_profile for the "
+                "published sets' target");
+  return domain_profile<P>(f, rsf, param_sets::DomainRounds{});
+}
+
+// The same at the published sets' target, named (published_rounds): the
+// systems whose V2 proofs stay at it, unit-test fixtures among them.
+template <class P, class F, class RSF>
+DomainProfile<F, RSF, typename P::ProtocolHash> published_profile(
+    const F &f, const RSF &rsf) {
+  return domain_profile<P>(f, rsf, published_rounds<P, F>());
 }
 
 }  // namespace proofs::gordiehowe::examples

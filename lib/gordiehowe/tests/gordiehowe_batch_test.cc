@@ -703,5 +703,24 @@ TYPED_TEST(GordieHoweAffineBitsProfile, AffineOnlyBitsBesideCircuit) {
   affine_only_bits<TypeParam>(/*with_circuit=*/true);
 }
 
+// Domain::link_obstacle's bit-view clause: a bit view reads its words node
+// (deps.at(0)), so linking the words must be refused, and a value no
+// constraint reads must not be refused because its node id happens to equal
+// a selected word index.
+TEST(GordieHoweBatch, LinkObstacleBitViewReadsItsWords) {
+  Sys cs("gh-link-obstacle-views");
+  auto &H = cs.domain(env().profile(), "H");
+  auto b = H.priv(Bit{}, "b", 1);
+  auto w = H.priv(Subfield<GF<32>>{}, "w", b.id + 1);
+  // The view selects word index b.id: an index, not the node b.
+  auto v = H.bits("v", w, std::vector<size_t>{b.id});
+  ASSERT_LT(b.id, w.n);
+  ASSERT_GE(w.id, w.n) << "w's id must exceed every word index";
+  EXPECT_EQ(H.link_obstacle(w.id), "a bit view reads it")
+      << "b=" << b.id << " w=" << w.id << " v=" << v.id;
+  EXPECT_EQ(H.link_obstacle(b.id), "")
+      << "b=" << b.id << " w=" << w.id << " v=" << v.id;
+}
+
 }  // namespace
 }  // namespace proofs::gordiehowe

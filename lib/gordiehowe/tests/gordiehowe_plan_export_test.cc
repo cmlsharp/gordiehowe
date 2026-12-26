@@ -42,11 +42,15 @@
 #include "gordiehowe/examples/shared/program_testing.h"
 #include "gordiehowe/lib/cutoff_select.h"
 #include "gordiehowe/system.h"
+#include "gordiehowe/tests/compiled_test.h"
 #include "random/secure_random_engine.h"
 #include "gtest/gtest.h"
 
 namespace proofs::gordiehowe {
 namespace {
+
+// The suite's tests export or read the realized program.
+using GordieHowePlanExport = CompiledTest;
 
 // Exact list order matters: the producer is checked against Lean list equality,
 // not set equality. Nested shared entries also distinguish the prefix closure
@@ -695,7 +699,7 @@ end GordieHowe.Generated.Toy.QROMParams.Plan
 // A late value of GF(2^32) < GF(2^256): its message lies in a proper
 // subfield, and its pad in the packing tree's GF(2^32) node, named as the
 // packing edge's child is; the pad's cell is a GF(2^32) cell.
-TEST(GordieHowePlanExport, LateSubfieldPadSpace) {
+TEST_F(GordieHowePlanExport, LateSubfieldPadSpace) {
   static const Env *e = new Env;
   Sys cs{"gh-plan-export-late"};
   auto &H = cs.domain(e->h_profile(), "H");
@@ -733,7 +737,7 @@ TEST(GordieHowePlanExport, LateSubfieldPadSpace) {
 // t = m ^ y (m + y + t = 0). The program has one batch of both parts with
 // its merged flag set, the plan its merge group; an honest proof verifies, and a
 // witness that violates one relation is rejected.
-TEST(GordieHowePlanExport, MergedBitBatch) {
+TEST_F(GordieHowePlanExport, MergedBitBatch) {
   static const Env *e = new Env;
   const HF &f = e->hf;
   constexpr size_t n = 128;
@@ -816,7 +820,7 @@ TEST(GordieHowePlanExport, MergedBitBatch) {
 
 // A domain with no circuit constraint runs no GKR: its plan lists no
 // circuit, and its first stream point counts its own rows only.
-TEST(GordieHowePlanExport, CircuitFreeDomain) {
+TEST_F(GordieHowePlanExport, CircuitFreeDomain) {
   static const Env *e = new Env;
   Sys cs{"gh-plan-export-nogkr"};
   auto &A = cs.domain(e->a_profile(), "A");
@@ -834,7 +838,7 @@ TEST(GordieHowePlanExport, CircuitFreeDomain) {
 // Lean's LigeroCert.matchesB reads for them, .listRadius (Masking.kind),
 // with its tableau's numbers; split masks export .split. The masking is
 // forced through the mask-test ablation's hook, at the post-quantum target.
-TEST(GordieHowePlanExport, UntestedMasksExportAsListRadius) {
+TEST_F(GordieHowePlanExport, UntestedMasksExportAsListRadius) {
   static const Env *e = new Env;
   for (const LigeroMasking m :
        {LigeroMasking::kUntested, LigeroMasking::kSplit}) {
@@ -874,7 +878,7 @@ TEST(GordieHowePlanExport, UntestedMasksExportAsListRadius) {
 // sides' intervals, their span below p and the field equation's target.
 // Its Slack operands' in records carry the honest bound and the maximum
 // the equality derived.
-TEST(GordieHowePlanExport, IntegerEquality) {
+TEST_F(GordieHowePlanExport, IntegerEquality) {
   static const Env *e = new Env;
   Sys cs{"gh-plan-export-int"};
   auto &A = cs.domain(e->a_profile(), "A");
@@ -927,7 +931,7 @@ TEST(GordieHowePlanExport, IntegerEquality) {
 // (its parameters hold the bound, no root); by a spectrum, the NTT form
 // with the scheme root psi, psi^n = -1 in the prime field (the exporter
 // fails on any other root).
-TEST(GordieHowePlanExport, NegacyclicConvForms) {
+TEST_F(GordieHowePlanExport, NegacyclicConvForms) {
   static const Env *e = new Env;
   const AF &af = e->af;
   constexpr size_t n = 8;
@@ -965,7 +969,7 @@ TEST(GordieHowePlanExport, NegacyclicConvForms) {
 // the statement, not of the values it reads: it exports as an opaque value
 // with no argument (read from the statement). One that reads only values
 // exports them as its arguments.
-TEST(GordieHowePlanExport, OpaqueOfStatementBytesHasNoArguments) {
+TEST_F(GordieHowePlanExport, OpaqueOfStatementBytesHasNoArguments) {
   static const Env *e = new Env;
   const AF &af = e->af;
   Sys cs{"gh-plan-export-opaque-bytes"};
@@ -1015,7 +1019,7 @@ TEST(GordieHowePlanExport, OpaqueOfStatementBytesHasNoArguments) {
 }
 
 // Constant shapes preserve every entry, including zeros and repeated entries.
-TEST(GordieHowePlanExport, ShapeConstant) {
+TEST_F(GordieHowePlanExport, ShapeConstant) {
   ir::Program prog;
   ir::Value value;
   value.name = "constant";
@@ -1030,7 +1034,7 @@ TEST(GordieHowePlanExport, ShapeConstant) {
   EXPECT_EQ(facts[0].sound, "kindConstant");
 }
 
-TEST(GordieHowePlanExport, ShapeEqualityHeader) {
+TEST_F(GordieHowePlanExport, ShapeEqualityHeader) {
   ir::Program prog;
   ir::Predicate q;
   q.name = "padding";
@@ -1058,7 +1062,7 @@ TEST(GordieHowePlanExport, ShapeEqualityHeader) {
 // named fact per listed value (its kind) and predicate (its body's parts),
 // checked once by shapesB; a kind or body no claim states is refused; a
 // configuration with no shape inputs has no Shapes module.
-TEST(GordieHowePlanExport, ShapeFacts) {
+TEST_F(GordieHowePlanExport, ShapeFacts) {
   static const Env *e = new Env;
   const AF &af = e->af;
   Sys cs{"gh-plan-export-shape-facts"};
@@ -1211,7 +1215,7 @@ ir::Expr embedding_node(ir::Expr::Op op, uint64_t x) {
 // states the expression x twice (entries 0 and 1); a source with one such
 // entry takes the target's first, one with two takes both in order, and one
 // with three is refused.
-TEST(GordieHowePlanExport, EmbeddingEqualSharedExpressionsInOrder) {
+TEST_F(GordieHowePlanExport, EmbeddingEqualSharedExpressionsInOrder) {
   using E = ir::Expr;
   // Nodes: the leaf x, then a reference to each shared entry.
   const std::vector<ir::Expr> nodes = {
@@ -1252,7 +1256,7 @@ TEST(GordieHowePlanExport, EmbeddingEqualSharedExpressionsInOrder) {
 // its constant 1; the target holds x at 1, the constant at 2 (after a
 // constant of other entries) and the shared expression at 1, and its own
 // predicate p at 1.
-TEST(GordieHowePlanExport, EmbeddingDataComputedFromBothPrograms) {
+TEST_F(GordieHowePlanExport, EmbeddingDataComputedFromBothPrograms) {
   using E = ir::Expr;
   const ir::Program source = embedding_program(
       {{"const0", "1"}, {"x", ""}},
@@ -1306,7 +1310,7 @@ TEST(GordieHowePlanExport, EmbeddingDataComputedFromBothPrograms) {
                std::runtime_error);
 }
 
-TEST(GordieHowePlanExport, RequestedPhaseCountAndExprTableAreClaimed) {
+TEST_F(GordieHowePlanExport, RequestedPhaseCountAndExprTableAreClaimed) {
   ir::Program p;
   p.phases = 3;
   p.nodes.resize(1);
@@ -1333,7 +1337,7 @@ TEST(GordieHowePlanExport, RequestedPhaseCountAndExprTableAreClaimed) {
   EXPECT_THROW(compiler::append_named_shape_metadata(p, in, facts), std::runtime_error);
 }
 
-TEST(GordieHowePlanExport, SourcePredicateRangesResolveByName) {
+TEST_F(GordieHowePlanExport, SourcePredicateRangesResolveByName) {
   NamedShapeInputs names;
   names.source_predicate_ranges = {{"first", "last"}};
   const compiler::NamedIds predicates{{"first", 2}, {"last", 7}};
@@ -1344,7 +1348,7 @@ TEST(GordieHowePlanExport, SourcePredicateRangesResolveByName) {
   EXPECT_THROW(compiler::resolve_shape_inputs(names, {}, predicates, {}), std::runtime_error);
 }
 
-TEST(GordieHowePlanExport, MldsaRingFrontendsNameTheirConsumerInputs) {
+TEST_F(GordieHowePlanExport, MldsaRingFrontendsNameTheirConsumerInputs) {
   using namespace examples::mldsa;
   auto has = [](const std::vector<std::string> &names, const char *name) {
     return std::find(names.begin(), names.end(), name) != names.end();
@@ -1374,7 +1378,7 @@ TEST(GordieHowePlanExport, MldsaRingFrontendsNameTheirConsumerInputs) {
   check(mldsa_ring_carrier_shape_inputs(carrier));
 }
 
-TEST(GordieHowePlanExport, MldsaSemanticMetadataUsesUniqueNames) {
+TEST_F(GordieHowePlanExport, MldsaSemanticMetadataUsesUniqueNames) {
   using namespace examples::mldsa;
   Sys cs("mldsa-semantic-metadata");
   auto shapes = mldsa_native_shape_inputs(cs);
@@ -1406,7 +1410,7 @@ TEST(GordieHowePlanExport, MldsaSemanticMetadataUsesUniqueNames) {
                       "key.a_hat"), coefficient_shapes.values.end());
 }
 
-TEST(GordieHowePlanExport, PadCopyAndNamedPrivateFieldOwnership) {
+TEST_F(GordieHowePlanExport, PadCopyAndNamedPrivateFieldOwnership) {
   ir::Program p;
   p.values.resize(2);
   p.domains.resize(2);
@@ -1442,7 +1446,7 @@ TEST(GordieHowePlanExport, PadCopyAndNamedPrivateFieldOwnership) {
   EXPECT_THROW(compiler::resolve_shape_inputs(names, {{"w1.words", 0}}, {}, {}), std::runtime_error);
 }
 
-TEST(GordieHowePlanExport, ShapeFamilyRowsGroupByShape) {
+TEST_F(GordieHowePlanExport, ShapeFamilyRowsGroupByShape) {
   ir::Program p;
   p.values.resize(4);
   p.domains.resize(1);
@@ -1490,7 +1494,7 @@ TEST(GordieHowePlanExport, ShapeFamilyRowsGroupByShape) {
   EXPECT_THROW(compiler::resolve_shape_inputs(names, values, {}, {}), std::runtime_error);
 }
 
-TEST(GordieHowePlanExport, PrivateFieldOwnershipOnlyRequestIsEmitted) {
+TEST_F(GordieHowePlanExport, PrivateFieldOwnershipOnlyRequestIsEmitted) {
   Env e;
   Sys cs("private-field-only");
   auto &A = cs.domain(e.a_profile(), "A");
@@ -1511,7 +1515,7 @@ TEST(GordieHowePlanExport, PrivateFieldOwnershipOnlyRequestIsEmitted) {
   EXPECT_EQ(data.shape_facts[0].claim, ".privateFieldSources 0");
 }
 
-TEST(GordieHowePlanExport, NamedShapesFollowActualProfileIndices) {
+TEST_F(GordieHowePlanExport, NamedShapesFollowActualProfileIndices) {
   const std::vector<std::string> names = {"ring.keys", "ring.mu", "member.select.index",
       "member.table.gamma", "member.table.powers", "member.table.digests"};
   const std::vector<size_t> rom = {53, 54, 58, 59, 527, 528};
@@ -1541,7 +1545,7 @@ TEST(GordieHowePlanExport, NamedShapesFollowActualProfileIndices) {
             compiler::shape_fact_name("value", "a_b", "kind"));
 }
 
-TEST(GordieHowePlanExport, NamedExpressionSelectorsFollowStructure) {
+TEST_F(GordieHowePlanExport, NamedExpressionSelectorsFollowStructure) {
   using Root = ShapeExprSelector::Root;
   using Edge = ShapeExprSelector::Edge;
   ir::Program p;
@@ -1603,7 +1607,7 @@ TEST(GordieHowePlanExport, NamedExpressionSelectorsFollowStructure) {
       {Root::kValueDefinition, "bound", {}}), std::runtime_error);
 }
 
-TEST(GordieHowePlanExport, PredicateAliasesDistinguishSourceAndRealization) {
+TEST_F(GordieHowePlanExport, PredicateAliasesDistinguishSourceAndRealization) {
   using Role = PredicateShapeSelector::Role;
   using Body = PredicateShapeSelector::Body;
   const PredicateShapeSelector source{"equation", Role::kSource, Body::kMod};
@@ -1633,7 +1637,7 @@ TEST(GordieHowePlanExport, PredicateAliasesDistinguishSourceAndRealization) {
   EXPECT_THROW(compiler::resolve_shape_predicate(p, source), std::runtime_error);
 }
 
-TEST(GordieHowePlanExport, ApplicationShapeAliasesResolveWithoutChangingProgram) {
+TEST_F(GordieHowePlanExport, ApplicationShapeAliasesResolveWithoutChangingProgram) {
   Env e;
   auto make = [&](bool metadata) {
     auto sys = std::make_unique<Sys>("named-shape-aliases");
@@ -1723,7 +1727,7 @@ TEST(GordieHowePlanExport, ApplicationShapeAliasesResolveWithoutChangingProgram)
 // each identifier checked against the program, the V1 extension at a
 // published program and the shared class at a V2 one, and every missing,
 // ambiguous or malformed field an error.
-TEST(GordieHowePlanExport, NamingSchemaResolvesByName) {
+TEST_F(GordieHowePlanExport, NamingSchemaResolvesByName) {
   using Kind = NamingField::Kind;
   using Form = NamingField::Form;
   ir::Program p;
@@ -1904,7 +1908,7 @@ TEST(GordieHowePlanExport, NamingSchemaResolvesByName) {
 // A family of shared expressions selected below each named predicate, the
 // grid of source-role slots of named values with the role format's fixed
 // slots, and a fact covering the predicates, each checked.
-TEST(GordieHowePlanExport, NamingMemberSelectorsRoleSlotsAndCover) {
+TEST_F(GordieHowePlanExport, NamingMemberSelectorsRoleSlotsAndCover) {
   using Kind = NamingField::Kind;
   using Form = NamingField::Form;
   using Root = ShapeExprSelector::Root;
@@ -2016,7 +2020,7 @@ TEST(GordieHowePlanExport, NamingMemberSelectorsRoleSlotsAndCover) {
 // Vectors and matrices of shared expressions selected below named
 // predicates, a shared expression and a constant by one named selector, and
 // an embedding's challenges' images, each checked.
-TEST(GordieHowePlanExport, NamingVectorsMatricesSelectionsAndEmbeddingChallenges) {
+TEST_F(GordieHowePlanExport, NamingVectorsMatricesSelectionsAndEmbeddingChallenges) {
   using Kind = NamingField::Kind;
   using Form = NamingField::Form;
   using Root = ShapeExprSelector::Root;
@@ -2123,7 +2127,7 @@ TEST(GordieHowePlanExport, NamingVectorsMatricesSelectionsAndEmbeddingChallenges
 }
 
 // A range bound: the one N of the named range predicates, checked.
-TEST(GordieHowePlanExport, NamingRangeBoundReadsTheRangeTable) {
+TEST_F(GordieHowePlanExport, NamingRangeBoundReadsTheRangeTable) {
   using Kind = NamingField::Kind;
   ir::Program p;
   p.predicates.resize(3);
@@ -2155,7 +2159,7 @@ TEST(GordieHowePlanExport, NamingRangeBoundReadsTheRangeTable) {
 
 // A digit base: the one b of the named bound values' digit sums
 // `d_0 + b d_1 + b^2 d_2 + …`, checked.
-TEST(GordieHowePlanExport, NamingDigitBaseReadsTheBoundExpressions) {
+TEST_F(GordieHowePlanExport, NamingDigitBaseReadsTheBoundExpressions) {
   using Kind = NamingField::Kind;
   ir::Program p;
   p.coefs = {{true, "256"}, {true, "65536"}, {true, "645"}, {true, "18446744069414584320"},
@@ -2211,7 +2215,7 @@ TEST(GordieHowePlanExport, NamingDigitBaseReadsTheBoundExpressions) {
 
 // The module Reads: per named object, its numeral-keyed rewrites from its
 // shape facts; the values' kind facts given `shape_reads`.
-TEST(GordieHowePlanExport, NamingReadsFromShapeFacts) {
+TEST_F(GordieHowePlanExport, NamingReadsFromShapeFacts) {
   using Kind = NamingField::Kind;
   ir::Program p;
   p.domains.resize(1);
@@ -2317,7 +2321,7 @@ TEST(GordieHowePlanExport, NamingReadsFromShapeFacts) {
 // The module Names: the schema's instance at the program, its fields in
 // the schema's order, importing the schema's module and the program, and
 // the program's Shapes where a field reads an embedding's data.
-TEST(GordieHowePlanExport, NamesModuleText) {
+TEST_F(GordieHowePlanExport, NamesModuleText) {
   compiler::ProofModuleData d;
   d.meta = {"mldsa-emulated", "narrow", "EXPORTER_COMMIT", "exports", 0};
   d.naming.schema = {"GordieHowe.MLDSA44.Emulated.MldsaENames",
@@ -2459,7 +2463,7 @@ end GordieHowe.Generated.MLDSA44.Emulated.ROMParams.Names
 
 // The module NameFacts: the program's source challenges are the
 // schema's source-challenge field's members; no module without that field.
-TEST(GordieHowePlanExport, NameFactsModuleText) {
+TEST_F(GordieHowePlanExport, NameFactsModuleText) {
   compiler::ProofModuleData d;
   d.meta = {"mldsa-emulated", "narrow", "EXPORTER_COMMIT", "exports", 0};
   const std::string C = "GordieHowe.MLDSA44.Emulated.MldsaENames";
@@ -2517,7 +2521,7 @@ TEST(GordieHowePlanExport, NameFactsModuleText) {
 // The module NameFacts at the scalar challenge fields drawn whole: each
 // field's size, sampler and field by name, from its challenge's shape fact;
 // none without the certified program.
-TEST(GordieHowePlanExport, NameFactsChallengeFieldsModuleText) {
+TEST_F(GordieHowePlanExport, NameFactsChallengeFieldsModuleText) {
   using Shape = compiler::ResolvedNamingField::Shape;
   using Kind = NamingField::Kind;
   compiler::ProofModuleData d;
@@ -2550,9 +2554,11 @@ TEST(GordieHowePlanExport, NameFactsChallengeFieldsModuleText) {
 // A compiled program's names: aliases and source names resolve through the
 // same tables as the shape inputs, the export lists Names, and declaring a
 // schema changes no other module.
-TEST(GordieHowePlanExport, CompiledProgramNamesResolveAndExport) {
+TEST_F(GordieHowePlanExport, CompiledProgramNamesResolveAndExport) {
   using Kind = NamingField::Kind;
   Env e;
+  static int built;
+  built = 0;
   auto make = [&](bool naming) {
     auto sys = std::make_unique<Sys>("named-schema");
     Sys &cs = *sys;
@@ -2568,22 +2574,28 @@ TEST(GordieHowePlanExport, CompiledProgramNamesResolveAndExport) {
     cs.shape_expr("witness.square", square);
     NamedShapeInputs names{{"witness.x"}, {"square"}, {"witness.square"}, {}};
     if (naming)
-      names.naming = {"Test.Names", "", "Test.Names.Schema", "The test schema",
-                      {{"domainA", Kind::kDomain, {"A"}},
-                       {"x", Kind::kValue, {"witness.x"}},
-                       {"y", Kind::kValue, {"y"}},
-                       {"square", Kind::kPred, {"square"}},
-                       {"squareExpr", Kind::kExpr, {"witness.square"}},
-                       {"predicates", Kind::kCount, {"predicates"}}}};
+      names.naming = [] {
+        ++built;
+        return NamingSchema{"Test.Names", "", "Test.Names.Schema", "The test schema",
+                            {{"domainA", Kind::kDomain, {"A"}},
+                             {"x", Kind::kValue, {"witness.x"}},
+                             {"y", Kind::kValue, {"y"}},
+                             {"square", Kind::kPred, {"square"}},
+                             {"squareExpr", Kind::kExpr, {"witness.square"}},
+                             {"predicates", Kind::kCount, {"predicates"}}}};
+      };
     cs.shape_inputs(std::move(names));
     auto c = compile(cs);
     return Toy{std::move(sys), std::move(c)};
   };
   auto plain = make(false);
   auto named = make(true);
+  // Only the export below builds the schema.
+  EXPECT_EQ(built, 0);
   const compiler::ExportMeta meta{"names-toy", "narrow", "EXPORTER_COMMIT", "exports", 0};
   const ir::Program &prog = named.c->program();
   const auto p = compiler::build_program(*named.c, meta);
+  EXPECT_EQ(built, 1);
   const auto &n = p.source_metadata.naming;
   EXPECT_EQ(n.cls, "Test.Names");
   ASSERT_EQ(n.fields.size(), 6);
@@ -2616,7 +2628,7 @@ TEST(GordieHowePlanExport, CompiledProgramNamesResolveAndExport) {
 // The emulated ML-DSA-44 schema: the shared class and its V1 extension,
 // the V1 fields last (formal/GordieHowe/Applications/MLDSA44/Names/Emulated.lean),
 // every field named once.
-TEST(GordieHowePlanExport, MldsaEmulatedNamingSchemaFields) {
+TEST_F(GordieHowePlanExport, MldsaEmulatedNamingSchemaFields) {
   const NamingSchema s = examples::mldsa::mldsa_emulated_names();
   EXPECT_EQ(s.schema, "GordieHowe.MLDSA44.Emulated.MldsaENames");
   EXPECT_EQ(s.schema_v1, "GordieHowe.MLDSA44.Emulated.MldsaENamesV1");
@@ -2639,7 +2651,7 @@ TEST(GordieHowePlanExport, MldsaEmulatedNamingSchemaFields) {
 // The Falcon-512 ring schemas (formal/GordieHowe/Applications/Falcon512/Names/Ring.lean):
 // the common fields, then the native ring's norm or the carrier's algebra, every field
 // named once, no V1 extension.
-TEST(GordieHowePlanExport, FalconRingNamingSchemaFields) {
+TEST_F(GordieHowePlanExport, FalconRingNamingSchemaFields) {
   for (const bool carrier : {false, true}) {
     const NamingSchema s = examples::falcon::falcon_ring_names(carrier);
     EXPECT_EQ(s.schema, carrier ? "GordieHowe.Falcon512.Ring.FalconRingCNames"
@@ -2663,7 +2675,7 @@ TEST(GordieHowePlanExport, FalconRingNamingSchemaFields) {
 // The native ML-DSA-44 schema: its components' fields, then the V1
 // extension's (formal/GordieHowe/Applications/MLDSA44/Names/Native.lean),
 // every field named once, with the facts class's fields.
-TEST(GordieHowePlanExport, MldsaNativeNamingSchemaFields) {
+TEST_F(GordieHowePlanExport, MldsaNativeNamingSchemaFields) {
   const NamingSchema s = examples::mldsa::mldsa_native_names();
   EXPECT_EQ(s.schema, "GordieHowe.MLDSA44.MldsaNNames");
   EXPECT_EQ(s.schema_v1, "GordieHowe.MLDSA44.MldsaNNamesV1");
@@ -2682,7 +2694,7 @@ TEST(GordieHowePlanExport, MldsaNativeNamingSchemaFields) {
   for (size_t i = 0; i < s.fields.size(); ++i) EXPECT_EQ(s.fields[i].v1, i >= 285) << i;
 }
 
-TEST(GordieHowePlanExport, NamedMetadataUsesResolvedFieldsAndCompleteSummaries) {
+TEST_F(GordieHowePlanExport, NamedMetadataUsesResolvedFieldsAndCompleteSummaries) {
   ir::Program p;
   p.domains.resize(1);
   p.domains[0].field = 3;
@@ -2763,7 +2775,7 @@ TEST(GordieHowePlanExport, NamedMetadataUsesResolvedFieldsAndCompleteSummaries) 
   EXPECT_EQ(facts[10].sound, "kindExprEq");
 }
 
-TEST(GordieHowePlanExport, NamedChallengesKeepSamplerAndSourceCoverageSeparate) {
+TEST_F(GordieHowePlanExport, NamedChallengesKeepSamplerAndSourceCoverageSeparate) {
   ir::Program p;
   ir::Challenge c;
   c.name = "gamma"; c.field = 3; c.size = 2;
@@ -2797,7 +2809,7 @@ TEST(GordieHowePlanExport, NamedChallengesKeepSamplerAndSourceCoverageSeparate) 
   EXPECT_EQ(facts[7].claim, ".sourceChallenges [1, 2]");
 }
 
-TEST(GordieHowePlanExport, NamedSourceRolesResolveAndRejectMalformedNames) {
+TEST_F(GordieHowePlanExport, NamedSourceRolesResolveAndRejectMalformedNames) {
   Env e;
   auto make = [&](int mode) {
     auto sys = std::make_unique<Sys>("named-source-roles");
@@ -2851,7 +2863,7 @@ TEST(GordieHowePlanExport, NamedSourceRolesResolveAndRejectMalformedNames) {
   EXPECT_THROW(empty.source_role("", SourceRole::kInput, 0), std::runtime_error);
 }
 
-TEST(GordieHowePlanExport, NamedShapeExpiredAliasIsRejected) {
+TEST_F(GordieHowePlanExport, NamedShapeExpiredAliasIsRejected) {
   Env e;
   Sys cs("expired-shape-alias");
   auto &A = cs.domain(e.a_profile(), "A");
@@ -2866,7 +2878,7 @@ TEST(GordieHowePlanExport, NamedShapeExpiredAliasIsRejected) {
   EXPECT_THROW(compiler::build_program(*c, meta), std::runtime_error);
 }
 
-TEST(GordieHowePlanExport, ToyIsStable) {
+TEST_F(GordieHowePlanExport, ToyIsStable) {
   const std::string out = toy_export();
   if (std::getenv("GH_PRINT_GOLDEN")) std::printf("%s", out.c_str());
   EXPECT_EQ(out, std::string(kGolden));
@@ -2879,7 +2891,7 @@ TEST(GordieHowePlanExport, ToyIsStable) {
 // exported in, has the name below, and no two share one; an explicit
 // lean_name wins; a test's own profile names its parameter set; a
 // malformed family member has no name.
-TEST(GordieHowePlanExport, LeanNames) {
+TEST_F(GordieHowePlanExport, LeanNames) {
   const std::vector<std::tuple<std::string, std::string, std::string>> named =
       {
           {"mldsa-emulated", "narrow", "MLDSA44.Emulated.ROMParams"},
@@ -2967,7 +2979,7 @@ TEST(GordieHowePlanExport, LeanNames) {
 // Two exports never write one module path: an export to a path that holds
 // another configuration's module fails, and a rerun of the same export
 // replaces its own.
-TEST(GordieHowePlanExport, ModulePathsAreNotShared) {
+TEST_F(GordieHowePlanExport, ModulePathsAreNotShared) {
   const std::filesystem::path dir =
       std::filesystem::temp_directory_path() /
       ("gh-plan-export-" + std::to_string(::getpid()));
@@ -2989,7 +3001,7 @@ TEST(GordieHowePlanExport, ModulePathsAreNotShared) {
 // hold; the MAC's H part <mac>.H is an affine realization part of the
 // cross-field equality, of degree nch = 32 in mac.beta; the selection's
 // predicates are the source program's; the late values' reads are closed.
-TEST(GordieHowePlanExport, ToyProgram) {
+TEST_F(GordieHowePlanExport, ToyProgram) {
   const Toy t = toy_system();
   const auto p = compiler::build_program(
       *t.c, compiler::ExportMeta{"toy", "wide", "c0ffee", "run-0", 0});
@@ -3058,7 +3070,7 @@ TEST(GordieHowePlanExport, ToyProgram) {
 // its entries (constEntries definitions chained by their tails); a long
 // constant with repeats as its runs (constRuns definitions). Both decode to
 // their entries, and a changed entry does not.
-TEST(GordieHowePlanExport, IndexMapsHaveNamedConstructionEquations) {
+TEST_F(GordieHowePlanExport, IndexMapsHaveNamedConstructionEquations) {
   ir::Program p;
   p.index_maps = {{0, 1, 2}, {1, 3}};
   p.index_map_forms = {"[(0, 1, 3)]", ""};
@@ -3077,7 +3089,7 @@ TEST(GordieHowePlanExport, IndexMapsHaveNamedConstructionEquations) {
 
 // The realized program prints its ground phases after the seal, and a
 // program without ground phases prints no phaseGrinds field.
-TEST(GordieHowePlanExport, RealizedProgramPrintsPhaseGrinds) {
+TEST_F(GordieHowePlanExport, RealizedProgramPrintsPhaseGrinds) {
   ir::Program p;
   const compiler::ExportMeta meta{"phase-grinds", "wide", "c0ffee", "run-0", 0};
   const auto plain = compiler::print_program(p, meta, {});
@@ -3088,7 +3100,7 @@ TEST(GordieHowePlanExport, RealizedProgramPrintsPhaseGrinds) {
             std::string::npos);
 }
 
-TEST(GordieHowePlanExport, LongConstantForms) {
+TEST_F(GordieHowePlanExport, LongConstantForms) {
   ir::Program P;
   P.domains.push_back({"A", 0});
   ir::Value a, b;
@@ -3126,7 +3138,7 @@ TEST(GordieHowePlanExport, LongConstantForms) {
 // first, the field naming the first; reading the field follows the chain to
 // every entry in order, and a constant's chain likewise. A chain to a
 // missing definition does not decode.
-TEST(GordieHowePlanExport, LongListsChainedByTails) {
+TEST_F(GordieHowePlanExport, LongListsChainedByTails) {
   ir::Program P;
   P.domains.push_back({"A", 0});
   for (size_t i = 0; i < 2100; ++i) {
@@ -3176,7 +3188,7 @@ TEST(GordieHowePlanExport, LongListsChainedByTails) {
 // check; every import written before its importer, the check's tactic
 // imported with each import also as `meta`, and the data and check modules
 // with no heartbeat options.
-TEST(GordieHowePlanExport, ToyProofModules) {
+TEST_F(GordieHowePlanExport, ToyProofModules) {
   const Toy t = toy_system();
   const compiler::ExportMeta meta{"toy", "wide", "c0ffee", "run-0", 0};
   const auto p = compiler::build_program(*t.c, meta);
@@ -3334,7 +3346,7 @@ TEST(GordieHowePlanExport, ToyProofModules) {
 
 // The opaque-function set (field_registry.h's opaque_set, the plan's
 // `opaqueSet`): one row per kind, in the table's order.
-TEST(GordieHowePlanExport, OpaqueSet) {
+TEST_F(GordieHowePlanExport, OpaqueSet) {
   using compiler::Frontend;
   EXPECT_STREQ(compiler::opaque_set(false, Frontend::kMdoc, 2), "none");
   EXPECT_STREQ(compiler::opaque_set(false, Frontend::kFalcon, 2), "none");
@@ -3355,7 +3367,7 @@ TEST(GordieHowePlanExport, OpaqueSet) {
 // Johnson certificate), the data, the check (native and kernel), the pending
 // conditions, the core conditions and the certified program; none for a
 // field the library has no model of.
-TEST(GordieHowePlanExport, ProgramDataModules) {
+TEST_F(GordieHowePlanExport, ProgramDataModules) {
   using Data = compiler::ProofModuleData;
   auto has = [](const std::string &s, const std::string &x) {
     return s.find(x) != std::string::npos;
@@ -3765,7 +3777,7 @@ TEST(GordieHowePlanExport, ProgramDataModules) {
 // the published format at a configuration with no figures; its parameters
 // state the evaluation test's numbers. It
 // states no figures where the published format's configuration does.
-TEST(GordieHowePlanExport, V2ProgramDataModules) {
+TEST_F(GordieHowePlanExport, V2ProgramDataModules) {
   using Data = compiler::ProofModuleData;
   auto modules = [](const Data &d) {
     std::map<std::string, std::string> out;
@@ -3937,7 +3949,7 @@ TEST(GordieHowePlanExport, V2ProgramDataModules) {
 // Every field of odd characteristic in the registry names its linear integer reading
 // (read_linear, the model of a field-form mod_q), so a field registered without one fails here
 // and not in a program's compile; the fields of characteristic 2 name none.
-TEST(GordieHowePlanExport, OddFieldsReadLinear) {
+TEST_F(GordieHowePlanExport, OddFieldsReadLinear) {
   size_t odd = 0;
   for (const compiler::FieldModelEntry &e : compiler::field_models()) {
     const std::string name = e.name;
@@ -3965,7 +3977,7 @@ std::vector<std::pair<size_t, std::string>> ivl_text(const compiler::StructureRe
 
 // The structure records' printer: every list keyed and sorted, a list out
 // of order refused.
-TEST(GordieHowePlanExport, StructureRecordsPrint) {
+TEST_F(GordieHowePlanExport, StructureRecordsPrint) {
   compiler::StructureRecords r;
   r.gadgets.push_back({compiler::StructureRecords::GadgetKind::macSite, {7, 5}, {3, 4}, {1, 2, 3}, {}});
   r.origins = {{3, {0, 0}}, {4, {0, 1}}};
@@ -3992,7 +4004,7 @@ TEST(GordieHowePlanExport, StructureRecordsPrint) {
 
 // The digit requests of a modular equality (Lean
 // `Export.ModEquality.digitRequests`).
-TEST(GordieHowePlanExport, StructureDigitRequests) {
+TEST_F(GordieHowePlanExport, StructureDigitRequests) {
   using compiler::structure_records_internal::digit_requests;
   EXPECT_EQ(digit_requests("m", 1, true), (std::vector<std::string>{"m.q"}));
   EXPECT_EQ(digit_requests("m", 1, false), (std::vector<std::string>{"m.q"}));
@@ -4006,7 +4018,7 @@ TEST(GordieHowePlanExport, StructureDigitRequests) {
 // bound to its digits and one bound to the digits of itself + c each name
 // the range lookup whose record they are; a bound value without a record
 // fails the export.
-TEST(GordieHowePlanExport, StructureBoundRecs) {
+TEST_F(GordieHowePlanExport, StructureBoundRecs) {
   static const Env *e = new Env;
   Sys cs{"gh-plan-export-bound"};
   auto &A = cs.domain(e->a_profile(), "A");
@@ -4055,7 +4067,7 @@ TEST(GordieHowePlanExport, StructureBoundRecs) {
 // The late values' messages (Structure.messages): the toy's MAC tag is a
 // late value whose message is listed, keyed by the tag; every message value
 // is listed. Two messages of one late value fail the export.
-TEST(GordieHowePlanExport, StructureMessages) {
+TEST_F(GordieHowePlanExport, StructureMessages) {
   const Toy t = toy_system();
   const ir::Program &P = t.c->program();
   const auto ms = compiler::structure_records_internal::messages_of(P);
@@ -4115,7 +4127,7 @@ std::vector<std::string> domain_names(const std::string &text) {
 // `Plan.domainAt`, checked by `domainsAlignedB`): the toy's plan and
 // program name H, A in that order; a program whose domains are swapped
 // does not.
-TEST(GordieHowePlanExport, DomainOrder) {
+TEST_F(GordieHowePlanExport, DomainOrder) {
   const Toy t = toy_system();
   const compiler::ExportMeta meta{"toy", "wide", "c0ffee", "run-0", 0};
   const std::string plan = compiler::export_lean_plan(*t.c, meta);
@@ -4131,7 +4143,7 @@ TEST(GordieHowePlanExport, DomainOrder) {
 }
 
 // The Honest module's nodes, whole.
-TEST(GordieHowePlanExport, HonestNodesModuleText) {
+TEST_F(GordieHowePlanExport, HonestNodesModuleText) {
   compiler::ProofModuleData d;
   d.meta = compiler::ExportMeta{"mldsa-native", "narrow", "d42b085", "exports", 0};
   d.one_nodes = {{0, "GF(p^1)"}, {1, "bit"}, {1, "GF(2^16)"}};
@@ -4186,7 +4198,7 @@ end GordieHowe.Generated.MLDSA44.Native.ROMParams.Honest
 
 // The description format's number is one constant, printed as the command
 // line of the program's and the parameters' modules.
-TEST(GordieHowePlanExport, DescriptionFormatLine) {
+TEST_F(GordieHowePlanExport, DescriptionFormatLine) {
   EXPECT_EQ(compiler::kLeanDescriptionFormat, 8u);
   EXPECT_EQ(compiler::lean_format_line(), "gh_format 8\n\n");
   const Toy toy = toy_system();
@@ -4209,7 +4221,7 @@ TEST(GordieHowePlanExport, DescriptionFormatLine) {
 // rules. A literal missing a field written always, with a field of no
 // record or with a field never written fails; so does a schema field with
 // no decision.
-TEST(GordieHowePlanExport, DescriptionFieldsHaveDecisions) {
+TEST_F(GordieHowePlanExport, DescriptionFieldsHaveDecisions) {
   for (const auto &x : compiler::description_table_errors()) ADD_FAILURE() << x;
   EXPECT_EQ(compiler::defaulted_fields().size(), 30u);
   // Literals of the records, by their field names.
@@ -4269,7 +4281,7 @@ TEST(GordieHowePlanExport, DescriptionFieldsHaveDecisions) {
 // the rate rule passes (N = 913, k = 56, s = 3, t = 27: row 969, cutoff 63,
 // cube 29, 5 rounds, the first restricted), and each number that departs
 // from its definition, and each relation that fails, is named.
-TEST(GordieHowePlanExport, EvalDefinitions) {
+TEST_F(GordieHowePlanExport, EvalDefinitions) {
   auto err = [](size_t N, size_t k, size_t s, size_t t, size_t be, size_t a,
                 size_t kappa, size_t nu, bool restricted, size_t blinding) {
     return compiler::eval_definition_error(N, k, s, t, be, a, kappa, nu,
@@ -4299,7 +4311,7 @@ TEST(GordieHowePlanExport, EvalDefinitions) {
 // every domain under a polynomial test): prefix rows without the term are
 // refused by name, and so is the term over no prefix row (the proved bound
 // has the term exactly when there are prefix rows).
-TEST(GordieHowePlanExport, SubfieldTermAgainstPrefixRows) {
+TEST_F(GordieHowePlanExport, SubfieldTermAgainstPrefixRows) {
   EXPECT_EQ(compiler::subfield_term_error(true, 3), "");
   EXPECT_EQ(compiler::subfield_term_error(false, 0), "");
   const std::string why = compiler::subfield_term_error(false, 3);
@@ -4317,7 +4329,7 @@ TEST(GordieHowePlanExport, SubfieldTermAgainstPrefixRows) {
 // the blind and the accumulators, `.twoTail` with the other side's blind
 // before them, or `.modular` with its bound, the weights' vector, the taps
 // and one index each for its cells, quotient, carries and rows.
-TEST(GordieHowePlanExport, MacRealizationText) {
+TEST_F(GordieHowePlanExport, MacRealizationText) {
   using compiler::program_printer_internal::Printer;
   ir::MacRealization m;
   m.mac_field = 1;
@@ -4411,7 +4423,7 @@ TEST(GordieHowePlanExport, MacRealizationText) {
 
 // The configurations' figure inputs: today's values, and none (no Choices
 // module) for a configuration that states no figures.
-TEST(GordieHowePlanExport, FigureInputs) {
+TEST_F(GordieHowePlanExport, FigureInputs) {
   const compiler::FigureInputs *in = compiler::figure_inputs("mldsa-native-narrow");
   ASSERT_NE(in, nullptr);
   EXPECT_EQ(in->chernoff, 2800u);
@@ -4569,7 +4581,7 @@ TEST(GordieHowePlanExport, FigureInputs) {
 
 // The packing descriptors: one per field a domain has, at its queries (an
 // edge whose shape Lean does not realize answered `false`).
-TEST(GordieHowePlanExport, PackingDescriptors) {
+TEST_F(GordieHowePlanExport, PackingDescriptors) {
   compiler::ProofModuleData d;
   d.meta = compiler::ExportMeta{"toy", "wide", "c0ffee", "run-0", 0};
   d.fields = {{"GF(2^128)", "2", 128}};
@@ -4606,7 +4618,7 @@ TEST(GordieHowePlanExport, PackingDescriptors) {
 
 // Mask counts for both a non-prime mask subfield and the multi-stage odd
 // field. A key that the registry does not recognize must not invent a kit.
-TEST(GordieHowePlanExport, PackingMaskCounts) {
+TEST_F(GordieHowePlanExport, PackingMaskCounts) {
   const auto *binary = compiler::field_model("GF(2^256)");
   const auto *odd = compiler::field_model("F_q^20");
   ASSERT_NE(binary, nullptr);
@@ -4636,7 +4648,7 @@ TEST(GordieHowePlanExport, PackingMaskCounts) {
 // A proof module's path is guarded like the data modules': a rerun of the
 // same export replaces its file, another configuration's export fails. A
 // dotted leaf is a module below its group's.
-TEST(GordieHowePlanExport, ProofModulePathsAreNotShared) {
+TEST_F(GordieHowePlanExport, ProofModulePathsAreNotShared) {
   const std::filesystem::path dir =
       std::filesystem::temp_directory_path() /
       ("gh-plan-proofs-" + std::to_string(::getpid()));
@@ -4679,7 +4691,7 @@ TEST(GordieHowePlanExport, ProofModulePathsAreNotShared) {
 // A field-form assert_mod (m = p): its modField record names it and its
 // field row, whose role is the realization of the mod; without the
 // lowering's kField row record the export fails naming the mod.
-TEST(GordieHowePlanExport, StructureModField) {
+TEST_F(GordieHowePlanExport, StructureModField) {
   static const Env *e = new Env;
   Sys cs{"gh-plan-export-modfield"};
   auto &A = cs.domain(e->a_profile(), "A");
@@ -4767,7 +4779,7 @@ IvlToy ivl_toy(Bound declared) {
   return IvlToy{std::move(sys), std::move(c)};
 }
 
-TEST(GordieHowePlanExport, StructureIvlSources) {
+TEST_F(GordieHowePlanExport, StructureIvlSources) {
   const IvlToy t = ivl_toy(50);
   const auto p = compiler::build_program(
       *t.c, compiler::ExportMeta{"ivl", "wide", "c0ffee", "run-0", 0});
@@ -4833,7 +4845,7 @@ TEST(GordieHowePlanExport, StructureIvlSources) {
 // cannot state a range on a statement value (a constraint reads a
 // committed value), so the test adds one to the toy's program: a direct
 // lookup of h below 100, the in of w2 read at h.
-TEST(GordieHowePlanExport, StructureIvlDeclaredWiderFails) {
+TEST_F(GordieHowePlanExport, StructureIvlDeclaredWiderFails) {
   for (const Bound declared : {Bound(1000), Bound(50)}) {
     const IvlToy t = ivl_toy(declared);
     ir::Program P = t.c->program();
@@ -4988,7 +5000,7 @@ void check_placement(const ir::Program &P, const compiler::StructureRecords &r) 
   }
 }
 
-TEST(GordieHowePlanExport, StructurePlacement) {
+TEST_F(GordieHowePlanExport, StructurePlacement) {
   const Toy t = toy_system();
   const auto p = compiler::build_program(
       *t.c, compiler::ExportMeta{"toy", "wide", "c0ffee", "run-0", 0});
@@ -5082,7 +5094,7 @@ ir::Id add_node(ir::Program &P, ir::Expr::Op op, uint64_t x, ir::Id a = ir::kNon
 // order: the left sides first, then the right, pre-order, a before b;
 // equal shared entries and identical subexpressions consume none; equal
 // parameters at distinct ids (a coefficient) match.
-TEST(GordieHowePlanExport, StructureRealizedMismatchOrder) {
+TEST_F(GordieHowePlanExport, StructureRealizedMismatchOrder) {
   using ir::Expr;
   ir::Program P = placement_program();
   P.coefs.push_back({true, "3", ir::kNone, 0});
@@ -5155,7 +5167,7 @@ TEST(GordieHowePlanExport, StructureRealizedMismatchOrder) {
 // The other routes and the hosts on the hand-built program: a batch part,
 // a circuit entry, a row on bit views; rejections: a predicate its target
 // batch lacks, a group with no host, a MAC with no H host.
-TEST(GordieHowePlanExport, StructureUnknownTargetRejects) {
+TEST_F(GordieHowePlanExport, StructureUnknownTargetRejects) {
   ir::Program P = placement_program();
   P.predicates.resize(1);
   P.predicates[0].target.kind = static_cast<ir::Target::Kind>(255);
@@ -5165,7 +5177,7 @@ TEST(GordieHowePlanExport, StructureUnknownTargetRejects) {
   EXPECT_TRUE(out.routes.empty());
 }
 
-TEST(GordieHowePlanExport, StructurePlacementRejects) {
+TEST_F(GordieHowePlanExport, StructurePlacementRejects) {
   using ir::Expr;
   ir::Program P = placement_program();
   P.predicates.resize(1);

@@ -113,11 +113,17 @@ Predicate assert_equal(const X &x, const Y &y, const Name &nm = {}) {
       internal::operands_graph(x, y), nm, "assert_equal");
   // Two handles subtract as an affine expression, which no circuit-only
   // value enters: such a difference is taken between expressions.
-  if constexpr (internal::kCircuitOnlyRef<X> ||
-                internal::kCircuitOnlyRef<Y>)
-    return internal::Predicates::zero(sc, as_expr(x) - as_expr(y), nm.name);
-  else
-    return internal::Predicates::zero(sc, x - y, nm.name);
+  return internal::assertion(
+      sc.system(),
+      [](const Scope &sc, const X &x, const Y &y, const Name &nm) {
+        if constexpr (internal::kCircuitOnlyRef<X> ||
+                      internal::kCircuitOnlyRef<Y>)
+          return internal::Predicates::zero(sc, as_expr(x) - as_expr(y),
+                                            nm.name);
+        else
+          return internal::Predicates::zero(sc, x - y, nm.name);
+      },
+      sc, x, y, nm);
 }
 template <class F1, class T1, class P1, class F2, class T2, class P2,
           class = std::enable_if_t<!std::is_same_v<F1, F2>>>
@@ -153,7 +159,9 @@ namespace internal {
 template <class FFrom, class FTo>
 auto copy_bits(const FFrom *from, const FTo *to) {
   return [from, to](const std::vector<typename FFrom::Elt> &v) {
-    std::vector<typename FTo::Elt> y(v.size());
+    std::vector<typename FTo::Elt> y;
+    parallel::reserve_large(y, v.size());
+    y.resize(v.size());
     for (size_t i = 0; i < v.size(); ++i)
       y[i] = ct::bit_elt(*to, ct::bit_of(*from, v[i]));
     return y;
@@ -257,11 +265,56 @@ Ref<F, Bit, Committed> Domain<F>::priv(const std::string &nm,
                                        const Expr<F, Bit> &e,
                                        const HostStep<F> &step,
                                        Placement placement) {
-  const auto y = expr_advice(Bit{}, nm + ".value", e.node, &step);
-  const Predicate p = assert_equal(y, e, Name(nm));
-  if (placement != Placement::kAuto) p.pin(placement);
+  if constexpr (F::kCharacteristicTwo) {
+    if (e.node->f != f_)
+      fail("priv '" + nm + "': an expression of another field");
+    auto bits = BitProgram<F>::compile(*f_, step.base, *g_);
+    if (bits != nullptr && BitProgram<F>::compile(*f_, e.node, *g_)) {
+      const auto y = step_advice(nm + ".value", Shape(e.dims()), step,
+                                 std::move(bits), expr_deps(e.node));
+      const Predicate p = assert_equal(y, e, Name(nm));
+      if (placement != Placement::kAuto) p.pin(placement);
+      return y;
+    }
+  }
+  return priv(nm, e, placement);
+}
+namespace internal {
+// D.priv(nm, e, step) for the Bit expression E = EXPR(IN...) of SHAPE, for a
+// library gadget whose E is large: only the predicate reads E, so a witness
+// pass does not build it (assertion, whose rules on a body EXPR keeps). STEP's
+// base has a word-level program (bit_eval.h), and E reads the values the base
+// reads.
+template <class F, class Fn, class... In>
+Ref<F, Bit, Committed> step_priv(Domain<F> &D, const std::string &nm,
+                                 const Shape &shape, const HostStep<F> &step,
+                                 Fn expr, const In &...in) {
+  static_assert(F::kCharacteristicTwo,
+                "step_priv: a host step works on packed bits, in "
+                "characteristic 2");
+  static_assert(std::is_empty_v<Fn>,
+                "step_priv: the expression's function captures nothing");
+  auto bits = BitProgram<F>::compile(D.field(), step.base, *D.g_);
+  if (bits == nullptr)
+    fail("priv '" + nm + "': the host step's base has no word-level program");
+  const auto y = D.step_advice(nm + ".value", shape, step, std::move(bits),
+                               expr_deps(step.base));
+  assertion(
+      D,
+      [](const auto &y, const std::string &nm, const HostStep<F> &step,
+         const Fn &expr, const In &...in) {
+        const Expr<F, Bit> e = expr(in...);
+        if (e.dims() != y.dims())
+          fail("priv '" + nm + "': the expression has another shape");
+        if (expr_deps(e.node) != expr_deps(step.base))
+          fail("priv '" + nm + "': the expression reads other values than the "
+               "host step's base");
+        assert_equal(y, e, Name(nm));
+      },
+      y, nm, step, expr, in...);
   return y;
 }
+}  // namespace internal
 
 // Every coordinate of V lies in [0, N): a range request (assert_in of the
 // table [0, N)), which the compiler realizes by its digit, two-sided,

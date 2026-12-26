@@ -25,6 +25,7 @@
 // arm's (MLDSARingCarrier). The benches, the plan export and the compile
 // report are mldsa_ring_bench's commands (mldsa_ring_bench.cc).
 
+#include "gordiehowe/compiler/test_switches.h"
 #include "gordiehowe/examples/rings/mldsa_ring_fixture.h"
 
 namespace proofs::gordiehowe::examples::mldsa {
@@ -102,6 +103,8 @@ TYPED_TEST(MLDSARing, BytesStatementOverNativeField) {
 // The realized programs (plan_program.h) of both arms at 64 members: their
 // structural checks and index maps (program_testing.h).
 TYPED_TEST(MLDSARing, ProgramExport) {
+  // It reads the realized program: compiled, not loaded.
+  const compiler::RuntimeRoundtripOff compiled;
   using P = TypeParam;
   const auto &ex = ml_dsa::GetMlDsa44BenchmarkExample();
   auto one = [&](auto arm) {

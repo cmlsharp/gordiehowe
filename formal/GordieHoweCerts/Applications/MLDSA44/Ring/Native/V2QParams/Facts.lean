@@ -5,9 +5,9 @@ module
 
 public import GordieHoweCerts.Applications.MLDSA44.Ring.Native.RoleSemantics
 public import GordieHoweCerts.Generated.MLDSA44.Ring.Native.V2QParams.SourceRoleFacts
-public import GordieHoweCerts.Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.ShapeFacts
+public import GordieHoweCerts.Generated.MLDSA44.Native.V2QParams.ShapeFacts
 public import GordieHoweCerts.Applications.MLDSA44.Ring.Native.V2QParams.Frontend.Front
-public import GordieHoweCerts.Applications.MLDSA44.Ring.Native.V2QParams.NativeSource.Facts
+public import GordieHoweCerts.Applications.MLDSA44.Native.V2QParams.Facts
 public import GordieHoweCerts.Generated.MLDSA44.Ring.Native.V2QParams.Certified
 public import GordieHoweCerts.Generated.MLDSA44.Ring.Native.V2QParams.NameFacts
 
@@ -19,7 +19,7 @@ public import GordieHoweCerts.Generated.MLDSA44.Ring.Native.V2QParams.NameFacts
 The program facts the honest execution of the native ML-DSA-44 ring program at the V2Q parameters
 reads (`GordieHowe.MLDSA44.Ring.Native.MldsaRingHonest`), from the named shape facts of
 `GordieHowe.Generated.MLDSA44.Ring.Native.V2QParams.Program.program` and of the native program it holds
-(`GordieHowe.Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.Program.program`), its checked source roles and its
+(`GordieHowe.Generated.MLDSA44.Native.V2QParams.Program.program`), its checked source roles and its
 embedding, and the native program's honest classes at the held program.
 -/
 
@@ -98,41 +98,41 @@ instance : MldsaRingHonest program where
         valueShape_field value_signature_2eQ_header.2⟩
   privCell := fun _ hu h => privCell_held hu h
   coreV := by
-    change ((Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.Names.names.w1Words : ℕ) ∈ embedData.V ∧
-        (Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.Names.names.muOutWords : ℕ) ∈ embedData.V) ∧
+    change ((Generated.MLDSA44.Native.V2QParams.Names.names.w1Words : ℕ) ∈ embedData.V ∧
+        (Generated.MLDSA44.Native.V2QParams.Names.names.muOutWords : ℕ) ∈ embedData.V) ∧
       ∀ p : Fin 10, (p : ℕ) ≠ 0 → ∀ t : Fin 24,
-          Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.Names.names.wordsVal p t ∈ embedData.V
+          Generated.MLDSA44.Native.V2QParams.Names.names.wordsVal p t ∈ embedData.V
     decide +kernel
   selV := by
-    change ∀ u ∈ [Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.Names.names.selectJ,
-        Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.Names.names.selectThresholdWords,
-        Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.Names.names.memReadValue,
-      Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.Names.names.memReadOrigin,
-          Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.Names.names.memCEnc,
-          Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.Names.names.memFinalOrigin,
-          Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.Names.names.memUnit,
-      Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.Names.names.memOrigin], (u : ℕ) ∈ embedData.V
+    change ∀ u ∈ [Generated.MLDSA44.Native.V2QParams.Names.names.selectJ,
+        Generated.MLDSA44.Native.V2QParams.Names.names.selectThresholdWords,
+        Generated.MLDSA44.Native.V2QParams.Names.names.memReadValue,
+      Generated.MLDSA44.Native.V2QParams.Names.names.memReadOrigin,
+          Generated.MLDSA44.Native.V2QParams.Names.names.memCEnc,
+          Generated.MLDSA44.Native.V2QParams.Names.names.memFinalOrigin,
+          Generated.MLDSA44.Native.V2QParams.Names.names.memUnit,
+      Generated.MLDSA44.Native.V2QParams.Names.names.memOrigin], (u : ℕ) ∈ embedData.V
     decide +kernel
   aV := by
-    change ∀ u ∈ MLDSA44.Native.AValues nat ++ [(Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.Names.names.z :
-        ℕ), Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.Names.names.hintOffset,
-        Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.Names.names.hintSlack],
+    change ∀ u ∈ MLDSA44.Native.AValues nat ++ [(Generated.MLDSA44.Native.V2QParams.Names.names.z :
+        ℕ), Generated.MLDSA44.Native.V2QParams.Names.names.hintOffset,
+        Generated.MLDSA44.Native.V2QParams.Names.names.hintSlack],
       u ∈ embedData.V
     decide +kernel
   boundExprs := by
-    change ([(Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.Names.names.z : ℕ),
-        Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.Names.names.hintOffset,
-        Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.Names.names.hintSlack] : List ℕ).all (fun u =>
+    change ([(Generated.MLDSA44.Native.V2QParams.Names.names.z : ℕ),
+        Generated.MLDSA44.Native.V2QParams.Names.names.hintOffset,
+        Generated.MLDSA44.Native.V2QParams.Names.names.hintSlack] : List ℕ).all (fun u =>
       match (nat.value u).kind with
       | .bound E => E.opsFree && E.directNodes.all (· ∈ embedData.V) && E.refs.isEmpty
       | _ => true) = true
     simp only [List.all_cons, List.all_nil, Bool.and_true,
-        Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.Names.z_val,
-      Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.Names.hintOffset_val,
-          Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.Names.hintSlack_val,
-      Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.ShapeFacts.value_z_kind,
-      Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.ShapeFacts.value_hint_2eoffset_kind,
-      Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.ShapeFacts.value_hint_2eslack_kind]
+        Generated.MLDSA44.Native.V2QParams.Names.z_val,
+      Generated.MLDSA44.Native.V2QParams.Names.hintOffset_val,
+          Generated.MLDSA44.Native.V2QParams.Names.hintSlack_val,
+      Generated.MLDSA44.Native.V2QParams.ShapeFacts.value_z_kind,
+      Generated.MLDSA44.Native.V2QParams.ShapeFacts.value_hint_2eoffset_kind,
+      Generated.MLDSA44.Native.V2QParams.ShapeFacts.value_hint_2eslack_kind]
     decide +kernel
   lenRight := by
     have hk : program.expr names.macEqualRight ≠ default := by
@@ -197,8 +197,8 @@ theorem cell_classes : (List.range program.values.length).all (fun v =>
         (inv := heldInv σ embedData.V)
     (held := heldB σ embedData.V) ?_ rfl (fun _ h => mem_of_heldB h) ?_
   · change Generated.MLDSA44.Ring.Native.V2QParams.SourceRoles.roles.all
-      (rowB Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.Names.names
-          Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.Names.roleSlots
+      (rowB Generated.MLDSA44.Native.V2QParams.Names.names
+          Generated.MLDSA44.Native.V2QParams.Names.roleSlots
             [(names.ringTr : ℕ), names.ringKeys, names.ringMu, names.z, names.hintOffset,
             names.hintSlack,
       names.memberTablePowers, names.memberTableDigests]
@@ -252,8 +252,8 @@ theorem role_coordinates {msgLen : ℕ} (y : RingIn msgLen) {v j : ℕ}
       names.memberTableDigests]) (val := σ.val) (inv := heldInv σ embedData.V)
     (held := heldB σ embedData.V) ?_ rfl (fun _ h => mem_of_heldB h) ?_ hs hc hpad
   · change Generated.MLDSA44.Ring.Native.V2QParams.SourceRoles.roles.all
-      (roleRowB Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.Names.names
-          Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.Names.roleSlots
+      (roleRowB Generated.MLDSA44.Native.V2QParams.Names.names
+          Generated.MLDSA44.Native.V2QParams.Names.roleSlots
             [(names.ringTr : ℕ), names.ringKeys, names.ringMu, names.memberTablePowers,
       names.memberTableDigests]
           names.memberAHat names.memberT1 names.memberMu names.memberSelectIndex names.signatureQ

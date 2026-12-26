@@ -3,17 +3,21 @@
 
 // GordieHowe runtime files (compiler/runtime_file.h, system.h's
 // runtime_file, write_runtime_file and load; gordiehowe_test binary): a
-// system loaded from its runtime file has the digest, report, realized
-// program, circuit ids and plan export of the fresh compile that wrote it,
-// and proofs cross between the two, under the test profile and under
-// measured rates with a Ligero target, with a batched predicate whose
-// operand map the file stores; the file is a GHC container any
+// system declared in a witness pass (core.h's WitnessPass) and loaded from
+// its runtime file has the digest, report, plan and circuit ids of the
+// fresh compile that wrote it, refuses the exports, the realized program
+// and the range realizations, which the file does not hold, and a further
+// compile, and proofs cross between the two, under the test profile and
+// under measured rates with a Ligero target, with a batched predicate
+// whose operand map the file stores; the file is a GHC container any
 // reader walks; a corrupted, truncated, extended or other-format file is
 // refused on parse; a file whose header names another compiler build,
-// system, profile, domain profile, relation or node set is refused on
-// load, and so is a file whose realized program does not build the
-// domains; compile options travel with the file; the process's runtime
-// directory writes and then loads each system. The compiler features that
+// system, profile, domain profile, count of the relation's own nodes or
+// skeleton of them is refused on load, and so is a file whose system,
+// recipes or domain state does not read; compile options travel with the
+// file; the process's runtime directory writes and then loads each
+// system; a verifier's system declares the domains only (load_verifier)
+// and reads the statement by name. The compiler features that
 // the stored decisions carry (the tableau rate search, the leaves' salt
 // length, the evaluation test) are checked fresh and loaded.
 
@@ -22,11 +26,14 @@
 #include <cstdio>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
+#include <fcntl.h>
 #include <unistd.h>
+#include <zstd.h>
 
 #include "gordiehowe/compiler/ghc.h"
 #include "gordiehowe/compiler/plan_export.h"
@@ -34,8 +41,13 @@
 #include "gordiehowe/compiler/plan_proofs.h"
 #include "gordiehowe/compiler/realized_program_io.h"
 #include "gordiehowe/compiler/runtime_file.h"
+#include "gordiehowe/lib/arith.h"
 #include "gordiehowe/tests/gordiehowe_test.h"
 #include "gordiehowe/membership.h"
+#include "sumcheck/circuit.h"
+#include "sumcheck/equad.h"
+#include "sumcheck/quad.h"
+#include "sumcheck/quad_builder.h"
 #include "util/diagnostics.h"
 
 namespace proofs::gordiehowe {
@@ -88,11 +100,13 @@ struct FileSystem {
   Sys cs{"gh-runtime-file"};
   Ref<AF> rows, x, y, z;
   // BATCH: the square, as one of z - 5, in a batch (its operand map in
-  // the file's kernels section), else of x in the circuit.
-  explicit FileSystem(const Profile &p, uint64_t c = 3, bool batch = false) {
+  // the file's kernels section), else of x in the circuit. X_NAME: the
+  // name of x; EXTRA: one more input, w, declared last.
+  explicit FileSystem(const Profile &p, uint64_t c = 3, bool batch = false,
+                      const std::string &x_name = "x", bool extra = false) {
     auto &A = cs.domain(p, "A");
     const auto r = A.pub(Subfield{}, "rows", 8);
-    const auto xs = A.priv(Subfield{}, "x", 4);
+    const auto xs = A.priv(Subfield{}, x_name, 4);
     const auto ys = A.priv(Field{}, "y", 4);
     const auto zs = A.priv(Field{}, "z", 4);
     assert_in(xs, in_table(cs, "t", r), "m");
@@ -103,6 +117,7 @@ struct FileSystem {
     else
       assert_zero(xs * xs + c - ys, "square").pin(Placement::kCircuit);
     assert_zero(xs + 5 - zs, "shift");
+    if (extra) A.priv(Field{}, "w", 1);
     rows = r;
     x = xs;
     y = ys;
@@ -171,9 +186,9 @@ struct TempDir {
 };
 
 // Whether parsing BYTES as a runtime file is refused.
-bool parse_refused(std::vector<uint8_t> bytes) {
+bool parse_refused(const std::vector<uint8_t> &bytes) {
   try {
-    RuntimeFile::parse(std::move(bytes));
+    RuntimeFile::parse(bytes);
   } catch (const RuntimeFileError &) {
     return true;
   }
@@ -214,25 +229,43 @@ std::vector<uint8_t> header_with_compiler(const RuntimeFile &f,
 }
 
 // Under PROFILE: a fresh compile and the system loaded from its runtime
-// file, with one digest, report, realized program, Lean module and
-// circuit ids; the plan export, which reads the compile's certificates,
-// is the fresh system's alone (the loaded one's is refused); proofs cross
-// between them; a witness off the table fails under the loaded system.
+// file, with one digest, report, domain plans and circuit ids; the
+// realized program, the Lean module and the plan export, which read the
+// compile's program and certificates, are the fresh system's alone (the
+// loaded one refuses them); proofs cross between them; a witness off the
+// table fails under the loaded system.
 void loaded_matches_fresh(const Profile &profile, bool batch = false) {
   FileSystem s0(profile, 3, batch);
   const auto fresh = s0.compile();
   EXPECT_FALSE(fresh->loaded());
   const RuntimeFile f = RuntimeFile::parse(runtime_file(*fresh).bytes());
-  FileSystem s1(profile, 3, batch);
+  // The prover's and verifier's system: the relation declared in a
+  // witness pass, which records no constraint.
+  std::optional<FileSystem> s1_;
+  {
+    const WitnessPass wp;
+    s1_.emplace(profile, 3, batch);
+  }
+  FileSystem &s1 = *s1_;
+  ASSERT_TRUE(s1.cs.witness());
   const auto loaded = s1.load(f);
   ASSERT_TRUE(loaded->loaded());
+  // It holds the relation's own nodes only: no compile lowers or builds
+  // it, and no range realization is held.
+  EXPECT_THROW(s1.compile(), CompileError);
+  EXPECT_THROW(loaded->realization("r"), CompileError);
+  EXPECT_NO_THROW(s0.cs.realization("r"));
   EXPECT_EQ(loaded->digest(), fresh->digest());
   EXPECT_EQ(loaded->report(), fresh->report());
-  EXPECT_EQ(ir::write_program(loaded->program()),
-            ir::write_program(fresh->program()));
+  for (size_t i = 0; i < loaded->num_domains(); ++i) {
+    std::vector<uint8_t> a, b;
+    compiler::save_state(a, loaded->compiled_domain(i).plan());
+    compiler::save_state(b, fresh->compiled_domain(i).plan());
+    EXPECT_EQ(a, b) << "domain " << i << "'s plan";
+  }
+  EXPECT_THROW(loaded->program(), std::runtime_error);
   const compiler::ExportMeta meta{"runtime-file", "test", "", "", 0, 0, ""};
-  EXPECT_EQ(compiler::export_lean_program(*loaded, meta),
-            compiler::export_lean_program(*fresh, meta));
+  EXPECT_NO_THROW(compiler::export_lean_program(*fresh, meta));
   EXPECT_EQ(plan_export(*fresh).rfind("failed", 0), std::string::npos)
       << plan_export(*fresh);
   EXPECT_EQ(plan_export(*loaded),
@@ -285,16 +318,15 @@ TEST(GordieHoweRuntimeFile, LoadedMatchesFreshMeasured) {
   loaded_matches_fresh(measured_profile());
 }
 
-// A batched predicate: the load reads its operand map (a field map) from
-// the file's kernels section, under the test profile and under measured
-// rates.
+// A batched predicate: the load reads its kernel (a field map) from the
+// domain's state, under the test profile and under measured rates.
 TEST(GordieHoweRuntimeFile, LoadedMatchesFreshBatched) {
   loaded_matches_fresh(env().profile(), true);
   loaded_matches_fresh(measured_profile(), true);
   FileSystem s(env().profile(), 3, true);
   const auto c = s.compile();
   const RuntimeFile f = runtime_file(*c);
-  EXPECT_GT(f.at("domain0.kernels").size, 0u);
+  EXPECT_GT(f.at("domain0.state").size, 0u);
 }
 
 // The polynomial opening test (DomainProfile::polynomial_test): the load
@@ -303,6 +335,213 @@ TEST(GordieHoweRuntimeFile, LoadedMatchesFreshPolynomial) {
   Profile p = measured_profile();
   p.polynomial_test = true;
   loaded_matches_fresh(p);
+}
+
+// internal::assertion with several constraints: a compile runs the body, a
+// witness pass skips it, and both declare the same values, so the file loads
+// and a false witness fails under the loaded system. A body that declares a
+// value is a CompileError when it runs. A relation whose values differ from
+// the file's is refused, whatever its constraint bodies say.
+TEST(GordieHoweRuntimeFile, WitnessPassSkipsConstraintBodies) {
+  struct S {
+    Sys cs{"gh-constraint-bodies"};
+    Ref<AF> x, y;
+    size_t runs = 0;
+    explicit S(size_t extra = 0) {
+      auto &A = cs.domain(env().profile(), "A");
+      const auto xs = A.priv(Field{}, "x", 4);
+      const auto ys = A.priv(Field{}, "y", 4, depends_on(xs),
+                             [](const Vec &v) {
+                               const AF &af = env().af;
+                               Vec o;
+                               for (const auto &e : v)
+                                 o.push_back(af.mulf(e, e));
+                               return o;
+                             });
+      internal::assertion(
+          A,
+          [](size_t *runs, const auto &xs, const auto &ys) {
+            ++*runs;
+            assert_zero(xs * xs - ys, "square");
+          },
+          &runs, xs, ys);
+      const Predicate p = internal::assertion(
+          A,
+          [](size_t *runs, const auto &xs) {
+            ++*runs;
+            return assert_zero(as_expr(xs).slice(0, 1) - 3, "first");
+          },
+          &runs, xs);
+      p.pin(Placement::kAffine);
+      if (extra != 0) A.priv(Field{}, "w", extra);
+      x = xs;
+      y = ys;
+    }
+    Assignment witness(uint64_t first) const {
+      const AF &af = env().af;
+      Assignment w;
+      w.set(x, Vec{af.of_scalar(first), af.of_scalar(4), af.of_scalar(5),
+                   af.of_scalar(6)});
+      return w;
+    }
+  };
+  S s0;
+  EXPECT_EQ(s0.runs, 2u);
+  const auto fresh =
+      gordiehowe::compile(s0.cs, CompileProfile{}, CompileOptions{});
+  CompileOptions o;
+  o.runtime = std::make_shared<const RuntimeFile>(
+      RuntimeFile::parse(runtime_file(*fresh).bytes()));
+  std::optional<S> s1, s2;
+  {
+    const WitnessPass wp;
+    s1.emplace();
+    s2.emplace(1);
+  }
+  EXPECT_EQ(s1->runs, 0u);
+  const auto loaded = gordiehowe::compile(s1->cs, CompileProfile{}, o);
+  ASSERT_TRUE(loaded->loaded());
+  EXPECT_EQ(loaded->digest(), fresh->digest());
+  SecureRandomEngine rng;
+  const auto good = loaded->prepare(Assignment{}).prove(s1->witness(3), rng);
+  EXPECT_TRUE(fresh->prepare(Assignment{}).verify(good));
+  bool rejected = true;
+  try {
+    const auto bad = loaded->prepare(Assignment{}).prove(s1->witness(7), rng);
+    rejected = !fresh->prepare(Assignment{}).verify(bad);
+  } catch (const std::exception &) {
+  }
+  EXPECT_TRUE(rejected);
+  EXPECT_NE(refusal([&] {
+              gordiehowe::compile(s2->cs, CompileProfile{}, o);
+            }),
+            "");
+  // A body that declares a value.
+  Sys v{"gh-constraint-declares"};
+  auto &A = v.domain(env().profile(), "A");
+  const auto z = A.priv(Field{}, "z", 1);
+  EXPECT_THROW(internal::assertion(
+                   A,
+                   [](Domain<AF> *A, const auto &z) {
+                     assert_zero(z - A->priv(Field{}, "hidden", 1), "copy");
+                   },
+                   &A, z),
+               CompileError);
+  // A view of a handle is a value too (an expression's is not).
+  const auto t = A.priv(Field{}, "t", 2);
+  EXPECT_THROW(
+      internal::assertion(
+          A, [](const auto &t) { assert_zero(t.slice(0, 1), "view"); }, t),
+      CompileError);
+}
+
+// An assertion gadget (internal::assertion) returns before its body in a
+// witness pass, with a predicate whose pin nothing reads, as assert_zero's
+// is; a compile runs the body, raises its shape errors, and refuses a body
+// that declares a value.
+TEST(GordieHoweRuntimeFile, WitnessPassSkipsAssertionGadgets) {
+  using lib::arith::assert_add_majority;
+  size_t runs = 0;
+  auto state = [&](Sys &cs) {
+    auto &A = cs.domain(env().profile(), "A");
+    const auto s = A.priv(Bit{}, "s", 8);
+    const auto x = A.priv(Bit{}, "x", 8);
+    const auto y = A.priv(Bit{}, "y", 8);
+    assert_add_majority(as_expr(s), as_expr(x), as_expr(y))
+        .pin(Placement::kCircuit);
+    assert_zero(s * x - y).pin(Placement::kCircuit);
+    const Predicate p = internal::assertion(
+        A,
+        [](size_t *runs, const auto &s, const auto &x, const auto &y) {
+          ++*runs;
+          return assert_zero(x * y - s);
+        },
+        &runs, s, x, y);
+    p.pin(Placement::kCircuit);
+    return A.predicates().size();
+  };
+  Sys whole{"gh-assertion"};
+  EXPECT_EQ(state(whole), 3u);
+  EXPECT_EQ(runs, 1u);
+  {
+    const WitnessPass wp;
+    Sys pass{"gh-assertion"};
+    EXPECT_EQ(state(pass), 0u);
+    EXPECT_EQ(pass.graph().nodes.size(), whole.graph().nodes.size());
+  }
+  EXPECT_EQ(runs, 1u);
+  Sys v{"gh-assertion-errors"};
+  auto &A = v.domain(env().profile(), "A");
+  const auto z = A.priv(Bit{}, "z", 8);
+  const auto w = A.priv(Bit{}, "w", 4);
+  EXPECT_THROW(assert_add_majority(as_expr(z), as_expr(z), as_expr(w)),
+               CompileError);
+  EXPECT_THROW(internal::assertion(
+                   A,
+                   [](Domain<AF> *A, const auto &z) {
+                     return assert_zero(z - A->priv(Bit{}, "hidden", 8));
+                   },
+                   &A, z),
+               CompileError);
+}
+
+// A verifier's load (load_verifier): a system that declares the domains
+// only loads the file, takes the fresh compile's digest, reads the
+// statement by name (statement_bytes, read_statement) and accepts the
+// fresh prover's proof; a statement off the proof's is rejected. A system
+// that declares its relation is refused, and so is a file whose relation
+// has a public value computed by a closure with no recipe.
+TEST(GordieHoweRuntimeFile, VerifierLoadsWithoutRelation) {
+  const TempDir d;
+  FileSystem s0(env().profile());
+  const auto fresh = s0.compile();
+  const std::string path = d.dir + "/system.runtime.ghc";
+  write_runtime_file(*fresh, path);
+  Sys v{"gh-runtime-file"};
+  v.domain(env().profile(), "A");
+  const auto loaded = load_verifier(v, CompileProfile{}, path);
+  ASSERT_TRUE(loaded->loaded());
+  EXPECT_EQ(loaded->digest(), fresh->digest());
+  SecureRandomEngine rng;
+  const auto proof = fresh->prepare(s0.statement()).prove(s0.witness(), rng);
+  const auto bytes = statement_bytes(*fresh, s0.statement());
+  EXPECT_TRUE(loaded->prepare(read_statement(*loaded, bytes)).verify(proof));
+  // Another row in the table: rejected.
+  FileSystem other(env().profile());
+  Assignment st2;
+  const AF &af = env().af;
+  Vec r;
+  for (uint64_t x : {7, 11, 13, 17, 19, 23, 29, 37}) r.push_back(af.of_scalar(x));
+  st2.set(other.rows, r);
+  bool rejected = true;
+  try {
+    rejected = !loaded->prepare(read_statement(*loaded, statement_bytes(*fresh, st2)))
+                    .verify(proof);
+  } catch (const std::exception &) {
+  }
+  EXPECT_TRUE(rejected);
+  // A system that declares its relation.
+  FileSystem s1(env().profile());
+  EXPECT_NE(refusal([&] { load_verifier(s1.cs, CompileProfile{}, path); }),
+            "");
+  // A public value the relation computes by a closure (no recipe).
+  Sys c{"gh-runtime-closure"};
+  {
+    auto &A = c.domain(env().profile(), "A");
+    const auto x = A.pub(Field{}, "x", 2);
+    const auto y = A.pub(Field{}, "y", 2, depends_on(x), computes("double"),
+                         [](const Vec &v) { return Vec{v[0], v[1]}; });
+    const auto w = A.priv(Field{}, "w", 2);
+    assert_zero(w - y, "w = y");
+  }
+  const auto cc = gordiehowe::compile(c, CompileProfile{}, CompileOptions{});
+  const std::string cpath = d.dir + "/closure.runtime.ghc";
+  write_runtime_file(*cc, cpath);
+  Sys cv{"gh-runtime-closure"};
+  cv.domain(env().profile(), "A");
+  const std::string e =
+      refusal([&] { load_verifier(cv, CompileProfile{}, cpath); });
+  EXPECT_NE(e.find("'y'"), std::string::npos) << e;
 }
 
 // write_runtime_file and load(S, P, PATH): the file on disk is the bytes
@@ -314,15 +553,18 @@ TEST(GordieHoweRuntimeFile, WriteAndLoadByPath) {
   const auto fresh = s0.compile();
   const std::string path = d.dir + "/sub/system.runtime.ghc";
   const size_t n = write_runtime_file(*fresh, path);
-  const auto bytes = compiler::read_file(path);
-  ASSERT_TRUE(bytes);
-  EXPECT_EQ(bytes->size(), n);
-  EXPECT_EQ(*bytes, runtime_file(*fresh).bytes());
-  const auto secs = ghc::read(*bytes, ghc::Schema{});
-  ASSERT_GE(secs.size(), 3u);
+  const auto file = compiler::read_file(path);
+  ASSERT_TRUE(file);
+  const std::vector<uint8_t> bytes = file->copy();
+  EXPECT_EQ(bytes.size(), n);
+  EXPECT_EQ(bytes, runtime_file(*fresh).bytes());
+  const auto secs = ghc::read(bytes, ghc::Schema{});
+  ASSERT_GE(secs.size(), 5u);
   EXPECT_EQ(secs.at(0).name, "directory");
   EXPECT_EQ(secs.at(1).name, "header");
-  EXPECT_EQ(secs.at(2).name, "program");
+  EXPECT_EQ(secs.at(2).name, "system");
+  EXPECT_EQ(secs.at(3).name, "recipes");
+  EXPECT_EQ(secs.at(4).name, "domain0.state");
   FileSystem s1(env().profile());
   const auto loaded = load(s1.cs, CompileProfile{}, path);
   EXPECT_TRUE(loaded->loaded());
@@ -332,6 +574,87 @@ TEST(GordieHoweRuntimeFile, WriteAndLoadByPath) {
   FileSystem s2(env().profile());
   EXPECT_NE(refusal([&] { load(s2.cs, CompileProfile{}, d.dir + "/none"); }),
             "");
+}
+
+// The file on disk cut short at any of several lengths (its last byte, half,
+// its first bytes, all of it) is refused by a load from its path,
+// and so is a directory; a read of more bytes than a file has left fails,
+// however many of them it could read.
+TEST(GordieHoweRuntimeFile, TruncatedFileRefused) {
+  const TempDir d;
+  FileSystem s0(env().profile());
+  const std::string path = d.dir + "/system.runtime.ghc";
+  const size_t n = write_runtime_file(*s0.compile(), path);
+  const auto load_refusal = [&](const std::string &at) {
+    FileSystem s(env().profile());
+    return refusal([&] { load(s.cs, CompileProfile{}, at); });
+  };
+  EXPECT_EQ(load_refusal(path), "");
+  EXPECT_NE(load_refusal(d.dir), "");
+  size_t size = n;
+  for (size_t cut : {n - 1, n / 2, size_t(100), size_t(3), size_t(0)}) {
+    SCOPED_TRACE(cut);
+    ASSERT_LT(cut, size);
+    std::filesystem::resize_file(path, size = cut);
+    EXPECT_NE(load_refusal(path), "");
+  }
+  std::filesystem::resize_file(path, 100);
+  const int fd = ::open(path.c_str(), O_RDONLY);
+  ASSERT_GE(fd, 0);
+  std::vector<uint8_t> b(100);
+  EXPECT_TRUE(compiler::read_exact(fd, b.data(), 60));
+  EXPECT_FALSE(compiler::read_exact(fd, b.data(), 41));
+  EXPECT_EQ(::lseek(fd, 0, SEEK_SET), 0);
+  EXPECT_TRUE(compiler::read_exact(fd, b.data(), 100));
+  EXPECT_FALSE(compiler::read_exact(fd, b.data(), 1));
+  ::close(fd);
+}
+
+// A section whose zstd frame states another length than it holds (more, by
+// one byte or by 1 MiB, or less), or whose frame is cut short, does not
+// decompress, and a file holding it with its integrity intact is refused on
+// load: no byte of the block it would have filled is read.
+TEST(GordieHoweRuntimeFile, WrongDecompressedSizeRefused) {
+  Profile p = measured_profile();
+  p.single_hand = true;
+  p.product_free = true;
+  FileSystem s0(p);
+  const RuntimeFile f = runtime_file(*s0.compile());
+  size_t sections = 0;
+  for (const char *name : {"system", "recipes", "domain0.state", "domain0.gkr",
+                           "domain0.gkr.prover"}) {
+    SCOPED_TRACE(name);
+    const std::vector<uint8_t> z = f.at(name).copy();
+    const auto b = compiler::zstd_unpack(z.data(), z.size());
+    ASSERT_TRUE(b);
+    // The frame header (RFC 8878, 3.1.1.1): four bytes of magic, the
+    // descriptor, a window byte unless the frame is a single segment, no
+    // dictionary id, then the content's length in 1, 2, 4 or 8 bytes, the
+    // two-byte form less 256.
+    ASSERT_GT(z.size(), 16u);
+    const uint8_t desc = z[4];
+    ASSERT_EQ(desc & 3, 0);
+    const size_t at = 5 + ((desc >> 5 & 1) ? 0 : 1);
+    const size_t width = size_t(1) << (desc >> 6);
+    const uint64_t less = width == 2 ? 256 : 0;
+    const uint64_t n = b->size();
+    for (const uint64_t m : {n + 1, n + (1 << 20), n - 1, n / 2}) {
+      SCOPED_TRACE(m);
+      if (m < less || (width < 8 && (m - less) >> (8 * width) != 0)) continue;
+      std::vector<uint8_t> w = z;
+      for (size_t i = 0; i < width; ++i) w[at + i] = uint8_t((m - less) >> (8 * i));
+      ASSERT_EQ(ZSTD_getFrameContentSize(w.data(), w.size()), m);
+      EXPECT_FALSE(compiler::zstd_unpack(w.data(), w.size()));
+      FileSystem s1(p);
+      EXPECT_NE(refusal([&] { s1.load(with_section(f, name, w)); }), "");
+      ++sections;
+    }
+    const std::vector<uint8_t> cut(z.begin(), z.end() - 1);
+    EXPECT_FALSE(compiler::zstd_unpack(cut.data(), cut.size()));
+    FileSystem s2(p);
+    EXPECT_NE(refusal([&] { s2.load(with_section(f, name, cut)); }), "");
+  }
+  EXPECT_GE(sections, 10u);
 }
 
 // A flipped bit anywhere in the file (the container's framing, the
@@ -350,7 +673,7 @@ TEST(GordieHoweRuntimeFile, CorruptedRefused) {
     for (uint8_t bit : {uint8_t(1), uint8_t(0x80)}) {
       std::vector<uint8_t> c = b;
       c[i] ^= bit;
-      if (parse_refused(std::move(c))) {
+      if (parse_refused(c)) {
         ++refused;
       } else {
         ADD_FAILURE() << "a flip of bit " << int(bit) << " at byte " << i
@@ -374,6 +697,34 @@ TEST(GordieHoweRuntimeFile, TruncatedOrExtendedRefused) {
   std::vector<uint8_t> longer = b;
   longer.push_back(0);
   EXPECT_TRUE(parse_refused(longer));
+}
+
+// A type is written as its bytes only without padding (raw_bytes.h): one
+// with padding, and a float type that is not on the list, is refused at
+// compile time.
+struct Padded {
+  bool b;
+  uint64_t x;
+};
+struct Unpadded {
+  uint32_t a, b;
+  uint64_t x;
+};
+static_assert(!compiler::RawBytes<Padded> && compiler::RawBytes<Unpadded> &&
+              compiler::RawBytes<double> && !compiler::RawBytes<long double> &&
+              compiler::RawBytes<AF::Elt>);
+
+// A stored bool is 0 or 1: another value fails the read.
+TEST(GordieHoweRuntimeFile, BoolRefusesOtherValues) {
+  for (uint8_t v = 0; v < 4; ++v) {
+    const std::vector<uint8_t> b{v};
+    compiler::ByteReader in(b);
+    compiler::StateIo<> a(in);
+    bool x = false;
+    a(x);
+    EXPECT_EQ(a.ok(), v < 2) << int(v);
+    if (a.ok()) EXPECT_EQ(x, v == 1);
+  }
 }
 
 // A file of another runtime format (the directory's format number after
@@ -448,14 +799,17 @@ TEST(GordieHoweRuntimeFile, ProfileChangeRefused) {
   refused(env().profile(), cp, "compile profile");
 }
 
-// Another constant in the circuit's predicate (the nodes unchanged, a
-// declaration's expression different), or another system, is refused.
+// A relation with one more node of its own, or with its own nodes' count
+// but another skeleton (a node renamed), or another system, is refused.
 TEST(GordieHoweRuntimeFile, RelationChangeRefused) {
   FileSystem s0(env().profile(), 3);
   const RuntimeFile f = runtime_file(*s0.compile());
-  FileSystem s1(env().profile(), 4);
+  FileSystem s1(env().profile(), 3, false, "x", true);
   std::string e = refusal([&] { s1.load(f); });
-  EXPECT_NE(e.find("another system"), std::string::npos) << e;
+  EXPECT_NE(e.find("own nodes"), std::string::npos) << e;
+  FileSystem s2(env().profile(), 3, false, "x2");
+  e = refusal([&] { s2.load(f); });
+  EXPECT_NE(e.find("another relation"), std::string::npos) << e;
   TestSystem t;
   CompileOptions o;
   o.runtime = std::make_shared<const RuntimeFile>(f);
@@ -463,82 +817,334 @@ TEST(GordieHoweRuntimeFile, RelationChangeRefused) {
   EXPECT_NE(e, "");
 }
 
-// A file whose integrity holds but whose realized program does not build
-// its domains (a truncated realization record, a delta index past its
-// table, a declaration with no element, an element with no declaration),
-// or does not decompress or read, is refused on load.
-TEST(GordieHoweRuntimeFile, MalformedProgramRefused) {
-  FileSystem s0(measured_profile());
-  const auto fresh = s0.compile();
-  const RuntimeFile f = runtime_file(*fresh);
-  for (const char *what :
-       {"decisions", "circuit", "no element", "no entry", "zstd", "read"}) {
-    SCOPED_TRACE(what);
-    auto prog = ir::read_program(ir::write_program(fresh->program()));
-    ASSERT_TRUE(prog);
-    ir::DomainRealization &rec = prog->realizations.at(0);
-    const std::string w = what;
-    std::vector<uint8_t> section;
-    if (w == "decisions") {
-      rec.decisions.resize(rec.decisions.size() / 2);
-    } else if (w == "circuit") {
-      ASSERT_GE(rec.circuit.size(), 4u);
-      for (size_t i = rec.circuit.size() - 4; i < rec.circuit.size(); ++i)
-        rec.circuit[i] = 0xff;
-    } else if (w == "no element") {
-      bool moved = false;
-      for (auto &q : prog->predicates)
-        if (!moved && q.origin.kind == ir::Origin::kDecl &&
-            q.origin.domain == 0) {
-          q.origin.index = 1u << 30;
-          moved = true;
-        }
-      ASSERT_TRUE(moved);
-    } else if (w == "no entry") {
-      ASSERT_FALSE(prog->circuits.empty());
-      ASSERT_FALSE(prog->circuits[0].entries.empty());
-      prog->circuits[0].entries.pop_back();
-    } else if (w == "zstd") {
-      section = {1, 2, 3, 4, 5};
-    } else {
-      section = compiler::zstd_pack({0xff, 0xff, 0xff});
-    }
-    if (section.empty())
-      section = compiler::zstd_pack(ir::write_program(*prog));
-    const RuntimeFile g = with_section(f, "program", section);
-    FileSystem s1(measured_profile());
-    EXPECT_NE(refusal([&] { s1.load(g); }), "");
+// A layer of N terms over 2^LOGW wires for the circuit records below:
+// every term but one in 50 (an assertion) its own coefficient, so the delta
+// table has at least 0.98 N entries.
+std::unique_ptr<const Quad<AF>> record_quad(const AF &f, size_t n,
+                                            size_t logw) {
+  using QC = EQuad<AF>::quad_corner_t;
+  auto e = std::make_unique<EQuad<AF>>(n);
+  const size_t mask = (size_t(1) << logw) - 1;
+  for (size_t i = 0; i < n; ++i)
+    e->ec_[i] = EQuad<AF>::ecorner{
+        .g = QC((7 * i + 1) & mask),
+        .h = {QC((13 * i + 4) & mask), QC((23 * i + 3) & mask)},
+        .v = i % 50 == 0 ? f.zero() : f.of_scalar(uint64_t(i + 2))};
+  e->canonicalize(f);
+  return QuadBuilder<AF>::compress(e.get(), f);
+}
+
+// A circuit record reads back in place to the same circuit, with 16-bit
+// term indices in a layer of at most 2^16 deltas and 32-bit ones past it;
+// a record cut short, or with a term's delta index or a delta's constant
+// index out of range, is refused.
+TEST(GordieHoweRuntimeFile, CircuitRecordInPlace) {
+  AF f;
+  Circuit<AF> c;
+  c.nv = 1 << 10;
+  c.logv = 10;
+  c.nc = 1;
+  c.logc = 0;
+  c.nl = 2;
+  c.ninputs = 1 << 17;
+  c.npub_in = 1;
+  c.subfield_boundary = 0;
+  c.id[0] = 7;
+  for (size_t logw : {10u, 17u}) {
+    Layer<AF> layer;
+    layer.nw = 1 << logw;
+    layer.logw = logw;
+    layer.quad = record_quad(f, logw == 10 ? 3000 : 70000, logw);
+    c.l.push_back(std::move(layer));
+  }
+  ASSERT_TRUE(c.l[0].quad->narrow());
+  ASSERT_FALSE(c.l[1].quad->narrow());
+  const std::vector<uint8_t> rec = compiler::final_circuit_record(f, c);
+  ASSERT_FALSE(rec.empty());
+  const auto read = [&](const std::vector<uint8_t> &r) {
+    return compiler::circuit_of_final_record(f, r.data(), r.size());
+  };
+  const auto back = read(rec);
+  ASSERT_NE(back, nullptr);
+  EXPECT_EQ(compiler::final_circuit_record(f, *back), rec);
+  for (size_t ly = 0; ly < 2; ++ly)
+    EXPECT_EQ(back->l[ly].quad->narrow(), c.l[ly].quad->narrow());
+  // Cut short anywhere (a sample of the lengths, all of the last layer's
+  // last term and the additions after it).
+  for (size_t n = 0; n < rec.size(); n += n + 40 < rec.size() ? 977 : 1) {
+    std::vector<uint8_t> cut(rec.begin(), rec.begin() + long(n));
+    EXPECT_EQ(read(cut), nullptr) << n;
+  }
+  // The last term's delta index sits before the additions (three u64 of an
+  // empty alias list, no extension packing and no input products).
+  {
+    std::vector<uint8_t> bad = rec;
+    const size_t at = rec.size() - 24 - 4;
+    for (size_t j = 0; j < 4; ++j) bad[at + j] = 0xff;
+    EXPECT_EQ(read(bad), nullptr);
+  }
+  // The first delta's constant index: past the header (eight u64, the id,
+  // the packed count, the layer count) and layer 0's wires, log, term count,
+  // constants and delta count.
+  {
+    std::vector<uint8_t> bad = rec;
+    const size_t nk = c.l[0].quad->constants().size();
+    const size_t at = 8 * 8 + sizeof(c.id) + 8 + 8 + 4 * 8 + nk * AF::kBytes +
+                      8 + 12;
+    const uint32_t vi = uint32_t(nk);
+    for (size_t j = 0; j < 4; ++j) bad[at + j] = uint8_t(vi >> (8 * j));
+    EXPECT_EQ(read(bad), nullptr);
   }
 }
 
-// A kernels section with its integrity intact whose operand maps do not
-// read (not zstd, a map cut short, another batch's, bytes after the maps)
-// is refused.
-TEST(GordieHoweRuntimeFile, MalformedKernelsRefused) {
-  FileSystem s0(env().profile(), 3, true);
+// A system section, recipes section or domain state with its integrity
+// intact that does not read (not zstd, cut short, with bytes after it,
+// empty) is refused on load, with and without a batch.
+TEST(GordieHoweRuntimeFile, MalformedStateRefused) {
+  for (bool batch : {false, true}) {
+    SCOPED_TRACE(batch ? "batch" : "no batch");
+    FileSystem s0(measured_profile(), 3, batch);
+    const auto fresh = s0.compile();
+    const RuntimeFile f = runtime_file(*fresh);
+    for (const char *name : {"system", "recipes", "domain0.state"}) {
+      SCOPED_TRACE(name);
+      const auto state =
+          compiler::zstd_unpack(f.at(name).ptr(), f.at(name).size);
+      ASSERT_TRUE(state);
+      ASSERT_GT(state->size(), 16u);
+      for (const char *what : {"zstd", "cut", "trailing", "empty"}) {
+        SCOPED_TRACE(what);
+        const std::string w = what;
+        std::vector<uint8_t> section;
+        if (w == "zstd") {
+          section = {1, 2, 3, 4, 5};
+        } else {
+          std::vector<uint8_t> m = state->copy();
+          if (w == "cut") m.resize(m.size() / 2);
+          if (w == "trailing") m.push_back(0);
+          if (w == "empty") m.clear();
+          section = compiler::zstd_pack(m);
+        }
+        const RuntimeFile g = with_section(f, name, section);
+        FileSystem s1(measured_profile(), 3, batch);
+        EXPECT_NE(refusal([&] { s1.load(g); }), "");
+      }
+    }
+  }
+}
+
+// A batch over the operands' columns: its map is two sizes in the file, a
+// loaded system proves and verifies with a fresh one, and sizes other than
+// the relation's operands and the table's words are refused.
+TEST(GordieHoweRuntimeFile, ColumnMapSizes) {
+  using Map = compiler::ColumnMap<AF>;
+  const AF &af = env().af;
+  static constexpr size_t n = 4;
+  struct ColumnSystem {
+    Sys cs{"gh-runtime-columns"};
+    Ref<AF> T;
+    ColumnSystem() {
+      const AF &af = env().af;
+      auto &A = cs.domain(env().profile(), "A");
+      auto t = A.priv(Subfield{}, "T", 3 * n);
+      compiler::FieldRelation<AF> abc{
+          "ab-c", 3, {{af.one(), {0, 1}}, {af.mone(), {2}}}};
+      cs.batch("abc", std::vector<Ref<AF, Subfield<>, Committed>>{t}, abc,
+               std::make_shared<const Map>(af, "columns", 3, n), 4);
+      // A circuit on the first instance (each domain has a GKR kernel).
+      assert_equal(t[0] * t[n], t[2 * n], "first instance")
+          .pin(Placement::kCircuit);
+      T = t;
+    }
+    std::unique_ptr<Sys::Compiled> load(const RuntimeFile &f) {
+      CompileOptions o;
+      o.runtime = std::make_shared<const RuntimeFile>(f);
+      return gordiehowe::compile(cs, CompileProfile{}, o);
+    }
+  };
+  ColumnSystem s0;
+  const auto fresh = gordiehowe::compile(s0.cs);
+  const RuntimeFile f = runtime_file(*fresh);
+  ColumnSystem s1;
+  const auto loaded = s1.load(f);
+  EXPECT_TRUE(loaded->loaded());
+  Vec t(3 * n);
+  for (size_t i = 0; i < n; ++i) {
+    t[i] = af.of_scalar(3 + i);
+    t[n + i] = af.of_scalar(10 + i);
+    t[2 * n + i] = af.of_scalar((3 + i) * (10 + i));
+  }
+  const auto proves = [&](const ColumnSystem &s, const Sys::Compiled &a,
+                          const Sys::Compiled &b) {
+    SecureRandomEngine rng;
+    Assignment w;
+    w.set(s.T, t);
+    const auto proof = a.prepare(Assignment{}).prove(w, rng);
+    return b.prepare(Assignment{}).verify(proof);
+  };
+  EXPECT_TRUE(proves(s1, *loaded, *fresh));
+  EXPECT_TRUE(proves(s0, *fresh, *loaded));
+
+  const auto state = compiler::zstd_unpack(f.at("domain0.state").ptr(),
+                                           f.at("domain0.state").size);
+  ASSERT_TRUE(state);
+  const auto stored = [&](size_t operands, size_t instances) {
+    std::vector<uint8_t> out;
+    Map(af, "columns", operands, instances).save(out);
+    return out;
+  };
+  const std::vector<uint8_t> was = stored(3, n);
+  const auto with_map = [&](const std::vector<uint8_t> &now) {
+    std::vector<uint8_t> m = state->copy();
+    const auto at = std::search(m.begin(), m.end(), was.begin(), was.end());
+    EXPECT_NE(at, m.end());
+    EXPECT_EQ(now.size(), was.size());
+    std::copy(now.begin(), now.end(), at);
+    const RuntimeFile g =
+        with_section(f, "domain0.state", compiler::zstd_pack(m));
+    ColumnSystem s;
+    return refusal([&] { s.load(g); });
+  };
+  EXPECT_EQ(with_map(was), "");
+  // As many words, by other operands than the relation's.
+  EXPECT_NE(with_map(stored(4, 3)), "");
+  // The relation's operands, on more and on fewer words than the table's.
+  for (size_t m : {n - 1, n + 1}) {
+    const std::string e = with_map(stored(3, m));
+    EXPECT_NE(e.find("its tables hold 12"), std::string::npos) << e;
+  }
+  // No instance.
+  std::vector<uint8_t> none = was;
+  none.back() = 0;
+  EXPECT_NE(with_map(none), "");
+  // Sizes whose product overflows.
+  std::vector<uint8_t> big;
+  {
+    std::string name = "columns";
+    size_t k = size_t(1) << 40, m = size_t(1) << 40;
+    compiler::StateIo<AF::Elt> a(big);
+    a(name, k, m);
+  }
+  compiler::ByteReader in(big);
+  EXPECT_EQ(Map::load_state(af, in), nullptr);
+}
+
+// A wiring view's recipe holds its sources by run and reads back; a source
+// past its value, or a value past the system, is refused when the load
+// builds its generator.
+TEST(GordieHoweRuntimeFile, WiringSources) {
+  using Recipe = compiler::WiringRecipe<AF>;
+  const AF &af = env().af;
+  NodeList nodes;
+  nodes.grow(2);
+  nodes[0].n = 100;
+  nodes[1].n = 10;
+  auto stored = [&](const std::vector<std::pair<size_t, size_t>> &src) {
+    auto r = std::make_shared<Recipe>();
+    r->f = &af;
+    r->src = ViewSource(src).map();
+    compiler::RecipeTables t;
+    std::vector<uint8_t> b;
+    compiler::save_recipe(b, *r, t);
+    return b;
+  };
+  auto load = [&](const std::vector<uint8_t> &b) {
+    compiler::RecipeTables t;
+    compiler::ByteReader in(b);
+    const auto r = compiler::load_recipe<AF>(af, in, t);
+    (void)r->gen(compiler::RecipeEnv{nullptr, 2, &nodes});
+    return std::dynamic_pointer_cast<const Recipe>(r);
+  };
+  std::vector<std::pair<size_t, size_t>> src;
+  for (size_t i = 0; i < 90; ++i) src.push_back({0, i + 10});
+  for (size_t i = 0; i < 5; ++i) src.push_back({kZeroCoordinate, 0});
+  for (size_t i = 0; i < 5; ++i) src.push_back({1, 9 - 2 * i});
+  const auto r = load(stored(src));
+  ASSERT_EQ(r->src.size(), src.size());
+  EXPECT_EQ(r->src.runs().size(), 3u);
+  for (size_t i = 0; i < src.size(); ++i) {
+    const compiler::Source s = r->src[i];
+    if (src[i].first == kZeroCoordinate)
+      EXPECT_TRUE(s.zero());
+    else
+      EXPECT_EQ(std::make_pair(size_t(s.value), size_t(s.at)), src[i]);
+  }
+  src.push_back({1, 10});
+  EXPECT_NE(refusal([&] { load(stored(src)); }), "");
+  src.back() = {2, 0};
+  EXPECT_NE(refusal([&] { load(stored(src)); }), "");
+}
+
+// With the single-hand sumcheck the domain's GKR index is stored: its
+// shared block read by both parties ("domain0.gkr") and its prover block
+// ("domain0.gkr.prover", prover only). A verifier's load reads no prover
+// section, so a file without it verifies; a prover's load of that file is
+// refused, and so is any malformed or truncated index section.
+TEST(GordieHoweRuntimeFile, StoredGkrIndex) {
+  Profile p = measured_profile();
+  p.single_hand = true;
+  p.product_free = true;
+  FileSystem s0(p);
   const auto fresh = s0.compile();
   const RuntimeFile f = runtime_file(*fresh);
-  const auto maps = compiler::zstd_unpack(f.at("domain0.kernels").ptr(),
-                                          f.at("domain0.kernels").size);
-  ASSERT_TRUE(maps);
-  ASSERT_GT(maps->size(), 16u);
-  for (const char *what : {"zstd", "cut", "name", "trailing"}) {
-    SCOPED_TRACE(what);
-    const std::string w = what;
-    std::vector<uint8_t> section;
-    if (w == "zstd") {
-      section = {1, 2, 3, 4, 5};
-    } else {
-      std::vector<uint8_t> m = *maps;
-      if (w == "cut") m.resize(m.size() / 2);
-      // The first map's name, after its length: another batch's.
-      if (w == "name") m[8] ^= 0x01;
-      if (w == "trailing") m.push_back(0);
-      section = compiler::zstd_pack(m);
+  ASSERT_NE(f.find("domain0.gkr"), nullptr);
+  ASSERT_NE(f.find("domain0.gkr.prover"), nullptr);
+  EXPECT_EQ(f.at("domain0.gkr").role, compiler::RuntimeRole::kBoth);
+  EXPECT_EQ(f.at("domain0.gkr.prover").role, compiler::RuntimeRole::kProver);
+  {
+    FileSystem s1(p);
+    const auto loaded = s1.load(f);
+    ASSERT_TRUE(loaded->loaded());
+    EXPECT_TRUE(proves_across(*loaded, *fresh, s1));
+    EXPECT_TRUE(proves_across(*fresh, *loaded, s1));
+  }
+  // The file without the prover block.
+  RuntimeFile v;
+  for (const auto &e : f.entries())
+    if (e.name != "domain0.gkr.prover") v.add(e.name, e.role, e.copy());
+  const RuntimeFile vf = RuntimeFile::parse(v.bytes());
+  {
+    const TempDir d;
+    const std::string path = d.dir + "/verifier.runtime.ghc";
+    RuntimeFile w = RuntimeFile::parse(vf.bytes());
+    w.write(path);
+    Sys sv{"gh-runtime-file"};
+    sv.domain(p, "A");
+    const auto loaded = load_verifier(sv, CompileProfile{}, path);
+    ASSERT_TRUE(loaded->loaded());
+    SecureRandomEngine rng;
+    const auto proof = fresh->prepare(s0.statement()).prove(s0.witness(), rng);
+    const auto bytes = statement_bytes(*fresh, s0.statement());
+    EXPECT_TRUE(loaded->prepare(read_statement(*loaded, bytes)).verify(proof));
+  }
+  {
+    FileSystem s2(p);
+    EXPECT_NE(refusal([&] { s2.load(vf); }), "");
+  }
+  for (const char *name : {"domain0.gkr", "domain0.gkr.prover"}) {
+    SCOPED_TRACE(name);
+    const auto block =
+        compiler::zstd_unpack(f.at(name).ptr(), f.at(name).size);
+    ASSERT_TRUE(block);
+    ASSERT_GT(block->size(), 64u);
+    ASSERT_EQ(block->size() % 64, 0u);
+    for (const char *what : {"zstd", "cut", "line", "trailing", "empty"}) {
+      SCOPED_TRACE(what);
+      const std::string w = what;
+      std::vector<uint8_t> section;
+      if (w == "zstd") {
+        section = {1, 2, 3, 4, 5};
+      } else {
+        std::vector<uint8_t> m = block->copy();
+        if (w == "cut") m.resize(m.size() / 2);
+        if (w == "line") m.resize(m.size() - 64);
+        if (w == "trailing") m.resize(m.size() + 64);
+        if (w == "empty") m.clear();
+        section = compiler::zstd_pack(m);
+      }
+      FileSystem s3(p);
+      EXPECT_NE(refusal([&] { s3.load(with_section(f, name, section)); }), "");
     }
-    const RuntimeFile g = with_section(f, "domain0.kernels", section);
-    FileSystem s1(env().profile(), 3, true);
-    EXPECT_NE(refusal([&] { s1.load(g); }), "");
   }
 }
 
@@ -584,9 +1190,9 @@ TEST(GordieHoweRuntimeFile, RuntimeDirectory) {
   EXPECT_EQ(loaded->digest(), written->digest());
   // Another relation under the same name: its file is refused; no file:
   // refused.
-  FileSystem s3(env().profile(), 4);
+  FileSystem s3(env().profile(), 3, false, "x2");
   const std::string e = refusal([&] { s3.compile(); });
-  EXPECT_NE(e.find("another system"), std::string::npos) << e;
+  EXPECT_NE(e.find("another relation"), std::string::npos) << e;
   std::filesystem::remove(path);
   FileSystem s4(env().profile());
   EXPECT_NE(refusal([&] { s4.compile(); }).find("cannot read"),

@@ -20,9 +20,8 @@
 //                bytes by component
 //   AssertionOrder  the assertion terms a record lists, in order, are the
 //                layer's terms of coefficient zero in the order of the
-//                layer's Quad, each named in the certificate's layer, and
-//                are numbered as the prover's and verifier's index of the
-//                circuit numbers them (SingleHand::index)
+//                layer's Quad (the order in which the single-hand passes
+//                number them), each named in the certificate's layer
 //   Export       V2StageA, V2StageASeal and V2QStageA export (plan,
 //                program, derivations, certificates, GKR), the plan's text
 //                holding the record's fields, each batch with the
@@ -43,6 +42,7 @@
 // profile, named by its id), or a temporary one, recording the commit and
 // run GH_V2_EXPORT_COMMIT and GH_V2_EXPORT_RUN name.
 
+#include "gordiehowe/compiler/test_switches.h"
 #include "gordiehowe/examples/mldsa/mldsa_emulated_fixture.h"
 
 #include <cmath>
@@ -59,6 +59,7 @@
 #include "gordiehowe/compiler/compiled_domain.h"
 #include "gordiehowe/compiler/v2_export.h"
 #include "gordiehowe/examples/shared/v2_stage_profiles.h"
+#include "gordiehowe/tests/scratch_dir.h"
 
 namespace proofs::gordiehowe::examples::mldsa::emulated {
 namespace {
@@ -435,6 +436,8 @@ void check_record(const V2DomainRecord &r, const DomainPlan &p,
 
 template <class P>
 void record_matches() {
+  // It reads the V2 record: compiled, not loaded.
+  const compiler::RuntimeRoundtripOff compiled;
   using Sys = typename Env<P>::Sys;
   Fixture<P, MLDSA44> f;
   ASSERT_TRUE(f.old.ok);
@@ -489,7 +492,6 @@ void assertion_order(const C &c, size_t d, const F &f) {
   ASSERT_NE(cert, nullptr);
   ASSERT_TRUE(r.single.on);
   ASSERT_EQ(r.single.layers.size(), circ.nl);
-  const auto index = SingleHand<F>::index(circ, f);
   size_t total = 0;
   for (size_t ly = 0; ly < circ.nl; ++ly) {
     const auto &l = r.single.layers[ly];
@@ -517,21 +519,6 @@ void assertion_order(const C &c, size_t d, const F &f) {
       EXPECT_EQ(std::min(x, y), zero[i].h0);
       EXPECT_EQ(std::max(x, y), zero[i].h1);
     }
-    // The prover's and the verifier's numbering (the weight rho[n] of the
-    // term whose payload is n), on the pass both compute (its OUT the hand
-    // h[0] the rounds do not bind).
-    size_t seen = 0;
-    for (const auto &t : index->l[ly].by_r.terms) {
-      if ((t.k >> SingleHand<F>::kKindShift) != SingleHand<F>::kAssert)
-        continue;
-      const size_t n = t.k & SingleHand<F>::kPayload;
-      ASSERT_LT(n, zero.size());
-      EXPECT_EQ(t.g, zero[n].g);
-      EXPECT_EQ(t.out, zero[n].h0);
-      EXPECT_EQ(t.in, zero[n].h1);
-      ++seen;
-    }
-    EXPECT_EQ(seen, zero.size());
     total += zero.size();
   }
   std::printf("GH_V2_ASSERTIONS domain=%s layers=%zu assertion_terms=%zu\n",
@@ -540,6 +527,8 @@ void assertion_order(const C &c, size_t d, const F &f) {
 
 template <class P>
 void assertion_order_matches() {
+  // It reads the V2 record: compiled, not loaded.
+  const compiler::RuntimeRoundtripOff compiled;
   using E = Env<P>;
   using Sys = typename E::Sys;
   Fixture<P, MLDSA44> f;
@@ -588,7 +577,7 @@ std::string export_stage(const std::string &root,
   const std::string run = env_or("GH_V2_EXPORT_RUN", "test");
   const mldsa::support::StagedNativeExport source =
       mldsa::support::export_native_staged<P>(
-          ::testing::TempDir() + "gh_v2_native_staging_" + P::kId + "_" +
+          scratch_dir() + "gh_v2_native_staging_" + P::kId + "_" +
               std::to_string(::getpid()),
           commit, run);
   const ir::Program &native = source.program;
@@ -608,7 +597,7 @@ std::string export_stage(const std::string &root,
 template <class P>
 void exports() {
   const std::string root =
-      env_or("GH_V2_EXPORT_DIR", ::testing::TempDir() + "gh_v2_export");
+      env_or("GH_V2_EXPORT_DIR", scratch_dir() + "gh_v2_export");
   std::filesystem::remove_all(root + "/" + P::kId);
   compiler::ExportMeta meta;
   compiler::SystemPlan sp;
@@ -801,7 +790,7 @@ TEST(V2StageCombos, PublishedPlanUnchanged) {
 // written.
 template <class P>
 void export_refused(const std::string &expect) {
-  const std::string root = ::testing::TempDir() + "gh_v2_refused";
+  const std::string root = scratch_dir() + "gh_v2_refused";
   std::filesystem::remove_all(root);
   std::string why;
   try {
@@ -835,7 +824,7 @@ void export_refused(const std::string &expect) {
 template <class P>
 void exports_modular() {
   static_assert(P::kFormat.mac_modular_tail);
-  const std::string root = ::testing::TempDir() + "gh_v2_modular";
+  const std::string root = scratch_dir() + "gh_v2_modular";
   std::filesystem::remove_all(root);
   const std::string path = export_stage<P>(root);
   // The plan's text with each run of white space as one space (its records

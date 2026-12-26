@@ -15,7 +15,6 @@ GordieHowe.Falcon512.Emulated.QROMParams.gpow_chain	GordieHoweCerts.Applications
 GordieHowe.Falcon512.Native.QROMParams.gpow_chain	GordieHoweCerts.Applications.Falcon512.Native.QROMParams.Frontend.Facts	0.02	22.60	0.00
 GordieHowe.Falcon512.Emulated.V2QParams.gpow_chain	GordieHoweCerts.Applications.Falcon512.Emulated.V2QParams.Frontend.Facts	0.02	22.30	0.00
 <instance : MldsaHConsts program RealizedProgram.gf256 where theta := >	GordieHoweCerts.Applications.MLDSA44.Native.V2QParams.Frontend.Shape	0.02	19.60	0.00
-<instance : MldsaHConsts program RealizedProgram.gf256 where theta := >	GordieHoweCerts.Applications.MLDSA44.Ring.Native.V2QParams.NativeSource.Frontend.Shape	0.02	19.60	0.00
 <instance : MldsaHConsts program RealizedProgram.gf256 where theta := >	GordieHoweCerts.Applications.MLDSA44.Native.QROMParams.Frontend.Shape	0.02	19.50	0.00
 <instance : MldsaHConsts program RealizedProgram.gf256 where theta := >	GordieHoweCerts.Applications.MLDSA44.Ring.Carrier.V2QParams.NativeSource.Frontend.Shape	0.02	19.50	0.00
 GordieHowe.MLDSA.Regularity.envelope_seven_mldsa87	GordieHowe.Applications.MLDSA.Regularity.EnvelopeSeven	19.22	0.31	16.86
@@ -37,7 +36,6 @@ GordieHowe.RealizedProgram.holdsWith_mod_of_grouped	GordieHowe.Language.Realizat
 GordieHowe.RealizedProgram.holdsWith_mod_of_grouped_named	GordieHowe.Language.Realizations.RealizeGrouped	11.84	0.20	9.30
 <instance : MldsaHHashData program where keccakMaps := keccakMaps_v2 c>	GordieHoweCerts.Applications.MLDSA44.Ring.Carrier.V2Params.NativeSource.Frontend.Shape	0.94	11.63	0.07
 <instance : MldsaHHashData program where keccakMaps := keccakMaps_v2 c>	GordieHoweCerts.Applications.MLDSA44.Native.V2Params.Frontend.Shape	0.88	11.33	0.07
-<instance : MldsaHHashData program where keccakMaps := keccakMaps_v2q >	GordieHoweCerts.Applications.MLDSA44.Ring.Native.V2QParams.NativeSource.Frontend.Shape	0.91	11.05	0.07
 <instance : MldsaHHashData program where keccakMaps := keccakMaps_v2q >	GordieHoweCerts.Applications.MLDSA44.Native.V2QParams.Frontend.Shape	0.91	10.91	0.08
 <instance : MldsaHHashData program where keccakMaps := keccakMaps_v2q >	GordieHoweCerts.Applications.MLDSA44.Ring.Carrier.V2QParams.NativeSource.Frontend.Shape	0.91	10.84	0.07
 <instance : MldsaHHashData program where keccakMaps := keccakMaps_qrom>	GordieHoweCerts.Applications.MLDSA44.Native.QROMParams.Frontend.Shape	0.89	10.79	0.07
@@ -114,7 +112,6 @@ GordieHowe.MLDSA44.inputBytes_mu	GordieHoweCerts.Applications.MLDSA44.Frontend.H
 GordieHowe.Ring.MLDSAW1.w1KFChainAvg_le_cases	GordieHowe.Applications.Ring.MLDSAW1H3Assembly	4.15	0.21	0.23
 GordieHowe.MLDSA.Regularity.sub_le_binomialCdf_line_zero_mldsa44	GordieHowe.Applications.MLDSA.Regularity.WeightLines44	4.14	0.74	1.02
 <instance : MldsaHShuffle program where phases_pos := by shape_decide >	GordieHoweCerts.Applications.MLDSA44.Native.QROMParams.Frontend.Shape	0.24	4.14	0.01
-<instance : MldsaHShuffle program where phases_pos := by shape_decide >	GordieHoweCerts.Applications.MLDSA44.Ring.Native.V2QParams.NativeSource.Frontend.Shape	0.24	4.14	0.01
 GordieHowe.MLDSA44.Ring.Native.V2Params.hPredCorr	GordieHoweCerts.Applications.MLDSA44.Ring.Native.V2Params.Frontend.Embed	0.03	4.13	0.01
 GordieHowe.MLDSA44.Ring.Native.V2QParams.hPredCorr	GordieHoweCerts.Applications.MLDSA44.Ring.Native.V2QParams.Frontend.Embed	0.03	4.13	0.01
 GordieHowe.sum_nodeHat_mul	GordieHowe.Foundations.ToMathlib.ChordInterpolation	4.12	0.03	2.65
@@ -235,7 +232,7 @@ GordieHowe.Quantum.AdaptiveIAlg.innerGin_init	GordieHowe.Model.Quantum.Interacti
 <instance : MldsaRingEmbed program where nat := nat natNames := Genera>	GordieHoweCerts.Applications.MLDSA44.Ring.Native.V2QParams.Frontend.Embed	0.04	2.70	0.01
 <instance : Emulated.MldsaEmbed program where nat := nat natNames := G>	GordieHoweCerts.Applications.MLDSA44.Emulated.V2Params.Frontend.Basic	0.02	2.69	0.01
 <instance : MldsaRingEmbed program where nat := nat natNames := Genera>	GordieHoweCerts.Applications.MLDSA44.Ring.Native.QROMParams.Frontend.Embed	0.05	2.69	0.01
-GordieHowe.MLDSA44.Native.V2QRingSource.row_class	GordieHoweCerts.Applications.MLDSA44.Ring.Native.V2QParams.NativeSource.Facts	0.02	2.69	0.00
+GordieHowe.MLDSA44.Native.V2QParams.row_class	GordieHoweCerts.Applications.MLDSA44.Native.V2QParams.Facts	0.02	2.69	0.00
 GordieHowe.MLDSA44.Native.V2QCarrierSource.row_class	GordieHoweCerts.Applications.MLDSA44.Ring.Carrier.V2QParams.NativeSource.Facts	0.02	2.68	0.00
 GordieHowe.SPBCS.outLaw_oracleTest_withTest	GordieHowe.SPBCS.OracleTest	2.68	0.08	0.07
 GordieHowe.Quantum.OracleProg.pureRun_withTest_keptTest_toAdaptive	GordieHowe.Model.Quantum.Interactive.KeptTestAdaptive	2.67	0.12	0.11
@@ -471,7 +468,6 @@ Real.majorant_self	GordieHowe.Foundations.ToMathlib.RademacherAbs	1.44	0.06	0.53
 GordieHowe.QROM.block_bound_bot_notMem	GordieHowe.Model.QROM.QueryStep	1.44	0.03	0.29
 GordieHowe.Quantum.AdaptiveIAlg.liveGood_row	GordieHowe.Model.Quantum.Interactive.RelayBlockInner	1.44	0.21	0.06
 GordieHowe.RealizedProgram.forkJoinHonestDataFree	GordieHowe.ProofSystem.Program.FieldForkFree	1.44	0.27	0.01
-<instance : MldsaHHash program where predsMu := MldsaHBaseMu.predsMu t>	GordieHoweCerts.Applications.MLDSA44.Ring.Native.V2QParams.NativeSource.Frontend.Shape	0.37	1.44	0.02
 GordieHowe.MLDSA44.Ring.Native.honest_cell_mem	GordieHoweCerts.Applications.MLDSA44.Ring.Native.HonestFull	1.44	0.01	0.02
 <instance : MldsaHHash program where predsMu := MldsaHBaseMu.predsMu t>	GordieHoweCerts.Applications.MLDSA44.Frontend.Hash	0.36	1.43	0.02
 ReedSolomon.finite_powerBatchedChart_badChallenges_card_le	ArkLib.Data.CodingTheory.ReedSolomon.MutualCorrelatedAgreement.PowerBatchedExceptionalChallenges	1.43	0.08	0.33
@@ -820,7 +816,6 @@ GordieHowe.Configuration.ZKBits.zkError_le_bits	GordieHowe.Applications.Configur
 <instance : MldsaAAlgebra program where keyAHat_kind := Generated.MLDS>	GordieHoweCerts.Applications.MLDSA44.Native.V2Params.Frontend.Basic	0.19	0.86	0.01
 GordieHowe.SPBCS.winsWith_oracleTestVStar_iff	GordieHowe.SPBCS.OracleTest	0.86	0.04	0.03
 GordieHowe.Ring.MLDSAW1.w1SlotLaw_h2	GordieHowe.Applications.Ring.MLDSAW1SlotLaws	0.86	0.09	0.07
-<instance : MldsaAAlgebra program where keyAHat_kind := Generated.MLDS>	GordieHoweCerts.Applications.MLDSA44.Ring.Native.V2QParams.NativeSource.Frontend.Basic	0.20	0.86	0.01
 ps_degree_x_swap_ge	ArkLib.Data.CodingTheory.PolishchukSpielman.Degrees	0.86	0.02	0.04
 ReedSolomon.exists_frobeniusPowerGraph_of_symbolic_prime_sample	ArkLib.Data.CodingTheory.ReedSolomon.MutualCorrelatedAgreement.PowerBatchedComponentRecognition	0.86	0.02	0.03
 GordieHowe.MLDSA.cosh_le_coshUB	GordieHowe.Applications.MLDSA.Signing.Floor	0.86	0.03	0.46
@@ -863,7 +858,6 @@ GordieHowe.Quantum.bridgeDropData_perm	GordieHowe.Model.Quantum.Interactive.Base
 GordieHowe.Quantum.Distinguisher.relay_step_eq_withSide_zero	GordieHowe.Model.Quantum.Pure.MultiRelaySideFactor	0.83	0.04	0.02
 GordieHowe.RingSignature.gameAdvantage_runLawIn_revealed_le_avg	GordieHowe.Model.RingSignature.RevealedReprogramAvg	0.83	0.03	0.19
 GordieHowe.RealizedProgram.fillSpec	GordieHowe.ProofSystem.Program.FieldHonestTree	0.83	0.05	0.34
-GordieHowe.MLDSA44.Native.V2QRingSource.round_rows_9	GordieHoweCerts.Applications.MLDSA44.Ring.Native.V2QParams.NativeSource.Frontend.Shape	0.06	0.83	0.01
 GordieHowe.RingSignature.Insider.zkForgerTerm_le_muEufProb	GordieHowe.Applications.Ring.RingForgerZK	0.83	0.10	0.03
 ps_swap_coeff	ArkLib.Data.CodingTheory.PolishchukSpielman.Degrees	0.82	0.02	0.01
 ReedSolomon.localizedChartCoefficient_eq_jet_of_exponent	ArkLib.Data.CodingTheory.ReedSolomon.MutualCorrelatedAgreement.ComponentDimension	0.82	0.04	0.01
@@ -1086,7 +1080,6 @@ GordieHowe.MLDSA44.Native.QROMParams.round_rows_8	GordieHoweCerts.Applications.M
 RecursivePolygero.Local.PolynomialClosure.core_union_mds	Polygero.Algebra.PolynomialChallenges.CoreOverlap	0.67	0.08	0.01
 GordieHowe.MLDSA44.round_rows_8	GordieHoweCerts.Applications.MLDSA44.Frontend.HashData	0.06	0.67	0.01
 GordieHowe.MLDSA44.Emulated.cross_coords	GordieHoweCerts.Applications.MLDSA44.Emulated.HonestSource	0.67	0.17	0.04
-GordieHowe.MLDSA44.Native.V2QRingSource.round_rows_8	GordieHoweCerts.Applications.MLDSA44.Ring.Native.V2QParams.NativeSource.Frontend.Shape	0.06	0.67	0.01
 GordieHowe.MLDSA44.rowsPrevIdx_toList	GordieHoweCerts.Applications.MLDSA44.Frontend.Select	0.01	0.66	0.00
 GordieHowe.RingSignature.KeyFree.kfCanonSide_le_muEufNmaProb	GordieHowe.Applications.Ring.KeyFreeCanonSide	0.66	0.12	0.03
 ReedSolomon.HiddenDerivative.weightedJohnsonFinMatrix_kernel_iff	ArkLib.Data.CodingTheory.HiddenDerivative.Interpolation.Symbolic.WeightedJohnsonCertificate	0.66	0.01	0.01
@@ -1182,7 +1175,6 @@ GordieHowe.RingSignature.KeyFree.seAlgKF_absorbAssign_toShape_eq	GordieHowe.Appl
 GordieHowe.Ring.MLDSAW1.transcriptLawIn_w1C2_eq	GordieHowe.Applications.Ring.MLDSAW1KeyFreeBridge	0.61	0.02	0.03
 GordieHowe.MLDSA44.round_rows_7	GordieHoweCerts.Applications.MLDSA44.Frontend.HashData	0.06	0.61	0.01
 GordieHowe.NARG.QROM.simExtractionExpansionFor_insertTabM_next_congr	GordieHowe.Applications.Ring.RingForgerZK	0.61	0.01	0.01
-GordieHowe.MLDSA44.Native.V2QRingSource.round_rows_7	GordieHoweCerts.Applications.MLDSA44.Ring.Native.V2QParams.NativeSource.Frontend.Shape	0.06	0.61	0.01
 PolynomialDifferential.frobeniusExpansion_satisfies_jointTaylorCuts	ArkLib.Data.Polynomial.Differential.FrobeniusTaylorWitness	0.61	0.01	0.02
 GordieHowe.MLDSA.Regularity.hybridSlotWeight_le_sum	GordieHowe.Applications.MLDSA.Regularity.HybridAnnihilator	0.61	0.03	0.05
 GordieHowe.MLDSA.Regularity.expect_signerRegGap_le_mldsa65_seven	GordieHowe.Applications.MLDSA.Regularity.InstancesSeven	0.61	0.02	0.12
@@ -1394,7 +1386,6 @@ GordieHowe.BatchedZerocheck.Linear.outHolds_honestLin	GordieHowe.ProofSystem.Zer
 GordieHowe.SPBCS.MTerm.Site.before_of_before_mem	GordieHowe.SPBCS.Term	0.54	0.04	0.02
 GordieHowe.Falcon512.Emulated.honest_cell_mem	GordieHoweCerts.Applications.Falcon512.Emulated.HonestFull	0.54	0.02	0.18
 GordieHowe.ROM.expect_weighted_label_le	GordieHowe.Applications.Ring.PublicW1.CheckSearch	0.54	0.02	0.09
-GordieHowe.MLDSA44.Native.V2QRingSource.round_rows_6	GordieHoweCerts.Applications.MLDSA44.Ring.Native.V2QParams.NativeSource.Frontend.Shape	0.05	0.54	0.01
 GordieHowe.ROM.expect_label_le	GordieHowe.Applications.Ring.PublicW1.CheckSearch	0.54	0.02	0.09
 GordieHowe.MLDSA44.Ring.Native.hValCore_mem_gf16	GordieHoweCerts.Applications.MLDSA44.Ring.Native.HonestFull	0.54	0.01	0.30
 GordieHowe.RingSignature.runsWith_forgerProg	GordieHowe.Applications.Ring.RingForgerMU	0.54	0.04	0.03

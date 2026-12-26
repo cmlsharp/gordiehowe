@@ -96,9 +96,9 @@ struct BoolSystem {
   BoolSystem(size_t n, bool zero_witness, Side side, Placement pin,
              const CompileProfile &cp, size_t ext = 0)
       : len(n), extend(ext), zero(zero_witness) {
-    auto &H = cs.domain(examples::domain_profile<P>(env.hf, env.rsh), "H");
+    auto &H = cs.domain(examples::published_profile<P>(env.hf, env.rsh), "H");
     auto &A =
-        cs.domain(examples::domain_profile<P>(env.af, env.rsa.factory()), "A");
+        cs.domain(examples::published_profile<P>(env.af, env.rsa.factory()), "A");
     A.pin_bit_checks(pin);
     xh = H.priv(Bit{}, "xh", n + ext);
     const AF *pa = &env.af;

@@ -64,10 +64,12 @@ void with_system(const bench::Flags &f, Fn fn) {
   with_arm(f, P{}, [&](auto arm, auto) {
     using Arm = decltype(arm);
     using S = typename Arm::S;
-    typename Arm::E env;
     const auto &ex = support::benchmark_example<S>();
     const RingCase<S> rc(ex, R, R - 1);
+    const auto start = hook::Clock::now();
+    typename Arm::E env;
     hook::Setup su{Arm::kConfig.c_str(), P::kId, R};
+    su.load_start = start;
     // The ring split: mu_j reads the message (mldsa_ring.h's ring_rows).
     su.ring_split = hook::RingSplit{{"ring.mu"}, {}};
     auto t0 = hook::Clock::now();
@@ -81,6 +83,31 @@ void with_system(const bench::Flags &f, Fn fn) {
 }
 auto systems(const bench::Flags &f) {
   return [&f](auto p, auto fn) { with_system<decltype(p)>(f, fn); };
+}
+// The arm's verifier system (its domains only, as the relation declares
+// them), handed to FN with its compile profile and setup record.
+template <class P, class Fn>
+void with_verifier(const bench::Flags &f, Fn fn) {
+  const size_t R = f.num("ring-size");
+  with_arm(f, P{}, [&](auto arm, auto) {
+    using Arm = decltype(arm);
+    using S = typename Arm::S;
+    typename Arm::E env;
+    hook::Setup su{Arm::kConfig.c_str(), P::kId, R};
+    su.ring_split = hook::RingSplit{{"ring.mu"}, {}};
+    if constexpr (std::is_same_v<Arm, NativeArm<P, S>>) {
+      typename Arm::E::Sys s(mldsa_ring_native_name<S>());
+      mldsa_ring_native_domains<P, S>(s, env);
+      fn(s, compile_profile<P, S>(), su);
+    } else {
+      typename Arm::E::Sys s(mldsa_ring_carrier_name<S>());
+      mldsa_ring_carrier_domains<P, S>(s, env);
+      fn(s, emulated::compile_profile<P, S>(), su);
+    }
+  });
+}
+auto verifiers(const bench::Flags &f) {
+  return [&f](auto p, auto fn) { with_verifier<decltype(p)>(f, fn); };
 }
 
 int export_plans(const bench::Flags &f) {
@@ -165,7 +192,8 @@ int main(int argc, char **argv) {
   // split stages; benchmarks/peak_mem.py).
   for (auto &c : hook::split_commands(
            [](Flags &f) { app::add_ring_flags(f, true); },
-           [](const Flags &f) { return app::systems(f); }))
+           [](const Flags &f) { return app::systems(f); },
+           [](const Flags &f) { return app::verifiers(f); }))
     commands.push_back(std::move(c));
   return proofs::bench::run_commands(
       argc, argv, "The ML-DSA private ring's benches.", commands);

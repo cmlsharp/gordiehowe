@@ -24,7 +24,8 @@ void expect_sound(Preset preset, Mode mode, bool no_skip = false,
   // H at its field's default profile: the applications' rate, list radius
   // at the profile's target.
   EXPECT_EQ(c->compiled_domain(0).plan().rate,
-            domain_profile<P>(env.hf, env.rsh).rate);
+            domain_profile<P>(env.hf, env.rsh, P::kFormat.hash_comparison)
+                .rate);
   expect_ligero_target<P>(*c);
   if (no_skip) {
     // Every batch runs at width 1: no skip values, one round per variable.
@@ -139,6 +140,9 @@ TEST(KeccakCompare, Sha3Blocks) {
 // (threads_testing.h): Keccak-f's rotations and column parities, in the
 // perms and sha3 presets.
 TYPED_TEST(GordieHoweKeccakCompare, AdjointPaths) {
+  // It sets each adjoint path, which a loaded map (one form per template)
+  // refuses: compiled, not loaded.
+  const compiler::RuntimeRoundtripOff compiled;
   using T = KeccakSystem<TypeParam>;
   Env<TypeParam> env;
   for (const Preset preset : {Preset::kPerms, Preset::kSha3}) {
@@ -162,6 +166,9 @@ TYPED_TEST(GordieHoweKeccakCompare, PermsBatchedNoSkip) {
 // steps, folded products and chosen way (Keccak's templates run on their
 // steps), single- and multi-threaded.
 TYPED_TEST(GordieHoweKeccakCompare, Sha3BatchedBitPhase) {
+  // It sets each adjoint path, which a loaded map (one form per template)
+  // refuses: compiled, not loaded.
+  const compiler::RuntimeRoundtripOff compiled;
   using P = TypeParam;
   using T = KeccakSystem<P>;
   expect_sound<P>(Preset::kSha3, Mode::kBatched);

@@ -83,13 +83,12 @@ Ref<AF, Subfield<>, Committed> signature_relation(
 // the message and the signature, z as the carrier's signed coefficients),
 // declared into CS. Domain A is declared before domain H because H commits
 // a copy of A's w1 (H.copy_of). PACKING is the packing ablation (setup.h).
-template <class P, class S>
-void mldsa_emulated_relation(
-    typename Env<P>::Sys &cs, const Env<P> &env,
-    typename MLDSAInputs<S>::template Statement<In> st,
-    typename MLDSAInputs<S>::template Witness<In> w, size_t max_bytes,
-    PackingAblation packing = PackingAblation::kNone) {
-  using HF = typename Env<P>::HF;
+// The system's domains, A then H, under the packing ablation PACKING: the
+// relation declares them, and so does a verifier that loads the system
+// without it (load_verifier).
+template <class P>
+auto mldsa_emulated_domains(typename Env<P>::Sys &cs, const Env<P> &env,
+                            PackingAblation packing) {
   auto ap = domain_profile<P>(env.af, env.rsa.factory(),
                               P::kFormat.lattice_emulated.odd);
   auto hp =
@@ -98,6 +97,22 @@ void mldsa_emulated_relation(
   apply_packing_ablation(hp, packing);
   auto &A = cs.domain(ap, "A");
   auto &H = cs.domain(hp, "H");
+  return std::tie(A, H);
+}
+// The system's name.
+template <class S>
+std::string mldsa_emulated_name() {
+  return std::string(S::kName) + "-possession-emulated";
+}
+
+template <class P, class S>
+void mldsa_emulated_relation(
+    typename Env<P>::Sys &cs, const Env<P> &env,
+    typename MLDSAInputs<S>::template Statement<In> st,
+    typename MLDSAInputs<S>::template Witness<In> w, size_t max_bytes,
+    PackingAblation packing = PackingAblation::kNone) {
+  using HF = typename Env<P>::HF;
+  auto [A, H] = mldsa_emulated_domains<P>(cs, env, packing);
   const auto pk = st.pk;
   const auto key = mldsa_key_of<S, HF>(cs, A, pk, ops::Form::kCoefficients);
   // The key's statement bounds: A's coefficients below q, t1's below
@@ -120,7 +135,7 @@ void mldsa_emulated_relation(
   if constexpr (std::is_same_v<S, MLDSA44>) {
     auto shapes = mldsa_emulated_shape_inputs(cs);
     shapes.phase_count = true;
-    shapes.naming = mldsa_emulated_names();
+    shapes.naming = mldsa_emulated_names;
     shapes.embeddings.push_back(mldsa_emulated_native_embedding());
     mldsa_source_roles<S>(cs, shapes, SourceFamily::kPossession,
       mu_layout(st.ctx.dims().at(0), max_bytes).buffer() / 136, st.ctx.dims().at(0),
@@ -145,7 +160,7 @@ mldsa_emulated(const Env<P> &env, size_t max_bytes, size_t ctx_bytes,
                                  typename I::template Witness<In> w) {
         mldsa_emulated_relation<P, S>(cs, env, st, w, max_bytes, packing);
       },
-      std::string(S::kName) + "-possession-emulated",
+      mldsa_emulated_name<S>(),
       I::statement_shape(ctx_bytes), I::witness_shape(max_bytes, ctx_bytes),
       build.compile);
 }

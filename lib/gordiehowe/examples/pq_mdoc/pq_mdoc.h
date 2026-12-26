@@ -25,6 +25,7 @@
 #include <cstdint>
 #include <cstring>
 #include <memory>
+#include <tuple>
 #include <optional>
 #include <string>
 #include <type_traits>
@@ -361,6 +362,16 @@ class FipsNttOperator final : public LinearOperator<F> {
 // matrix), batched over leading axes; its rows' absolute values sum to at
 // most s (interval propagation).
 template <class F>
+Op<F> FipsNtt(const F &f);
+// Its kind (linear.h's op_kind): the parameters are constants.
+struct FipsNttKind {
+  static std::string kind() { return "fips204_ntt_centered"; }
+  template <class F>
+  static std::shared_ptr<const OpSpec<F>> rebuild(const OpRebuild<F> &a) {
+    return FipsNtt(*a.f).spec;
+  }
+};
+template <class F>
 Op<F> FipsNtt(const F &f) {
   std::vector<uint8_t> params;
   put_u64(params, kN);
@@ -374,6 +385,7 @@ Op<F> FipsNtt(const F &f) {
       .make = [](const F &) { return std::make_shared<FipsNttOperator<F>>(); },
       .abs_row_sum = host::fips_ntt_matrix().abs_row_sum,
       .field = &f,
+      .kind = op_kind<F, FipsNttKind>(),
   });
 }
 
@@ -730,6 +742,16 @@ struct PqMdocWitness {
   SignatureWitness<F> device;
 };
 
+// The system's domains, H at H_PROFILE then A at A_PROFILE: the relation
+// declares them, and so does a verifier that loads the system without it
+// (load_verifier).
+template <class Sys, class HP, class AP>
+auto pq_mdoc_domains(Sys &cs, const HP &h_profile, const AP &a_profile) {
+  auto &H = cs.domain(h_profile, "H");
+  auto &A = cs.domain(a_profile, "A");
+  return std::tie(H, A);
+}
+
 // Post-quantum mdoc in system CS over the statement ST and the witness W:
 // H at H_PROFILE (declared first), A at A_PROFILE in ARM (FqArm, the
 // default, or GoldilocksArm), every SHAKE call in one Keccak batch and the
@@ -741,8 +763,7 @@ template <class Arm = FqArm, class Sys, class HP, class AP>
 void pq_mdoc_relation(Sys &cs, const PqMdocStatement<In> &st,
                       const PqMdocWitness<In> &w, const HP &h_profile,
                       const AP &a_profile, bool device_signature = true) {
-  auto &H = cs.domain(h_profile, "H");
-  auto &A = cs.domain(a_profile, "A");
+  auto [H, A] = pq_mdoc_domains(cs, h_profile, a_profile);
   using HF = std::decay_t<decltype(H.field())>;
 
   // The statement.

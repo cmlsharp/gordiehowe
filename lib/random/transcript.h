@@ -176,6 +176,24 @@ class FSXOF {
 // (1 - 2^-w)^(2^(8 nb)) per ground point (grind_failure_log2).
 constexpr unsigned kMaxGrindBits = 16;
 
+// Tests only: a prover whose ground point takes a nonce that FAILS the test
+// and carries on honestly, so that a test can show a verifier rejects such
+// a proof on the grind alone. hook() is declared weak and defined nowhere
+// in the library: a binary that does not define it (every normal build)
+// links it as null and the search is the honest one. A test that defines
+// it (gordiehowe_round_target_test.cc) counts the searches in CALLS and
+// makes search number FAIL_CALL (counted from 0; -1: none) take the least
+// failing counter, and that transcript's ground_searched() (the prover's
+// call) then reports a pass. The verifier's ground() reads neither the
+// hook nor that flag.
+namespace grind_testing {
+struct Hook {
+  std::atomic<long> calls{0};
+  std::atomic<long> fail_call{-1};
+};
+Hook *hook() __attribute__((weak));
+}  // namespace grind_testing
+
 // The stream bytes the test reads: ceil(W / 8).
 constexpr size_t grind_test_bytes(unsigned w) { return (size_t(w) + 7) / 8; }
 
@@ -408,6 +426,18 @@ public:
     return grind_ok(g, w);
   }
 
+  // The prover's ground(): the nonce its search (grind) returned, at the
+  // same point. Whether the test passes, or the search was a test's failing
+  // one (grind_testing), which only grind() sets and only this reads; the
+  // verifier calls ground() and never reads it.
+  bool ground_searched(const uint8_t nonce[/*grind_nonce_bytes(w, k)*/],
+                       unsigned w) {
+    const bool ok = ground(nonce, w);
+    const bool failed_on_request = test_failed_search_;
+    test_failed_search_ = false;
+    return ok || failed_on_request;
+  }
+
   // The honest search for the ground point of W bits on this transcript:
   // the least counter j in [0, 2^(8 nb)), nb = grind_nonce_bytes(W, k),
   // whose nonce (j in nb bytes, little-endian) passes ground(), as those nb
@@ -455,6 +485,19 @@ public:
     };
     const uint64_t count = nb >= 8 ? UINT64_MAX : (uint64_t{1} << (8 * nb));
     std::optional<uint64_t> found;
+    // A test's failing search (grind_testing::hook, null in every normal
+    // build): the least counter that fails.
+    if (grind_testing::hook != nullptr) {
+      grind_testing::Hook *h = grind_testing::hook();
+      if (h != nullptr && h->calls.fetch_add(1) == h->fail_call.load()) {
+        uint64_t j = 0;
+        while (attempt(j)) ++j;
+        std::vector<uint8_t> out(nb);
+        nonce_of(j, out.data());
+        test_failed_search_ = true;
+        return out;
+      }
+    }
     if (parallel::current == nullptr) {
       for (uint64_t j = 0; j < count; ++j)
         if (attempt(j)) {
@@ -661,6 +704,8 @@ private:
   Seed seed_;
   size_t budget_;
   size_t point_extra_ = 0;  // extend_point_budget's grant to the point
+  // A test's failing search took this transcript's nonce (grind_testing).
+  bool test_failed_search_ = false;
   bool exhausted_;
   const size_t version_; // version 4+ fixes the TAG_ARRAY typo.
   TranscriptStats stats_;

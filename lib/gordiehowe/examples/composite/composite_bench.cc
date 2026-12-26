@@ -125,6 +125,9 @@ int bench_systems(const bench::Flags &f) {
     t0 = Clock::now();
     const support::MldsaSystem<P> ms(env, x);
     const double m_compile = ms_since(t0);
+    bench_hook::require_set(cs.typed().compiled(), P::kId);
+    bench_hook::require_set(es.typed().compiled(), P::kId);
+    bench_hook::require_set(ms.typed().compiled(), P::kId);
     const char *names[3] = {"composite", "ecdsa", "mldsa"};
     const Prepared<support::CompositeSystem<P>> c(cs);
     const Prepared<support::EcdsaSystem<P>> e(es);

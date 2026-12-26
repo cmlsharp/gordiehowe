@@ -270,7 +270,7 @@ void tamper_rejected() {
   if constexpr (std::string_view(Arm::kName) == "carrier") {
     using AV = std::vector<typename Arm::AF::Elt>;
     const auto &af = f.env.af;
-    const bool digits = f.c->realization("signature.relation.q").k > 0;
+    const bool digits = f.t.cs.realization("signature.relation.q").k > 0;
     const size_t d = f.id(digits ? "range.signature.relation.q.d0"
                                  : "signature.relation.q");
     EXPECT_TRUE(f.rejects([&af, d](size_t at, Value &x) {
@@ -307,7 +307,7 @@ void native_matches_host_witness(size_t R = 64) {
   EXPECT_EQ(av("hint.offset"), hint.offset);
   EXPECT_EQ(av("hint.slack"), hint.slack);
   // The z digits in the planner's table.
-  const auto &rz = f.c->realization("norm.z");
+  const auto &rz = f.t.cs.realization("norm.z");
   EXPECT_EQ(support::realized_digits(av, "norm.z", "d", rz.k),
             old.z_limbs(false, uint64_t(rz.table), rz.k));
   EXPECT_EQ(support::realized_digits(av, "norm.z", "h", rz.k),
@@ -365,7 +365,7 @@ void carrier_matches_host_witness(size_t R = 64) {
   };
   auto planned = [&](const std::string &req, const std::string &stem,
                      const std::vector<uint64_t> &x) {
-    const RangeRealization &r = f.c->realization(req);
+    const RangeRealization &r = f.t.cs.realization(req);
     EXPECT_EQ(digits(stem, r.k), limbs(x, uint64_t(r.table), r.k)) << req;
   };
   planned("signature.w", "range.signature.w.d", adv.wp);

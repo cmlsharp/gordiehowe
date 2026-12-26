@@ -32,10 +32,14 @@
 #include "gordiehowe/heldout/congruence_chain.h"
 #include "gordiehowe/heldout/date_age.h"
 #include "gordiehowe/heldout/degenerate.h"
+#include "gordiehowe/tests/compiled_test.h"
 #include "gtest/gtest.h"
 
 namespace proofs::gordiehowe::heldout {
 namespace {
+
+// The suite's tests export or read the realized program.
+using HeldoutDerivations = CompiledTest;
 
 // The program and certificates of REL's system SYS.
 template <class Sys, class R>
@@ -62,7 +66,7 @@ size_t pred_named(const ir::Program &p, const std::string &name) {
   return 0;
 }
 
-TEST(HeldoutDerivations, EveryPredicateDerived) {
+TEST_F(HeldoutDerivations, EveryPredicateDerived) {
   {
     const auto [p, c] = built<SmallSys>(congruence_chain::relation());
     expect_all_derived(p, c, "congruence-chain");
@@ -81,7 +85,7 @@ TEST(HeldoutDerivations, EveryPredicateDerived) {
   }
 }
 
-TEST(HeldoutDerivations, TamperedRefused) {
+TEST_F(HeldoutDerivations, TamperedRefused) {
   auto [p, c0] = built<SmallSys>(congruence_chain::relation());
   const size_t step = pred_named(p, "step");
   const size_t states = pred_named(p, "states");
@@ -206,7 +210,7 @@ void mutants_for(const R &rel, const std::string &config, const std::string &lea
   std::ofstream(path) << t;
 }
 
-TEST(HeldoutDerivations, MutantsForLean) {
+TEST_F(HeldoutDerivations, MutantsForLean) {
   mutants_for<SmallSys>(congruence_chain::relation(), "congruence-chain", "CongruenceChain");
   mutants_for<GoldSys>(date_age::relation(), "date-age", "DateAge");
   mutants_for<GoldSys>(degenerate::minimal_tables(), "minimal-tables", "MinimalTables");

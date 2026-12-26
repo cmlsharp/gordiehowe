@@ -25,6 +25,7 @@ class Listener : public ::testing::EmptyTestEventListener {
         std::strstr(t.name(), "DISABLED_") != nullptr;
     test_switches().subfield_check = !disabled;
     test_switches().adjoint_check = !disabled;
+    test_switches().stored_forms_check = !disabled;
     const char *rt = std::getenv("GH_TEST_RUNTIME_ROUNDTRIP");
     // The runtime-file tests compare fresh and loaded systems themselves.
     test_switches().runtime_roundtrip =

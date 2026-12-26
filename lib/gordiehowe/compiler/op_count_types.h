@@ -36,6 +36,12 @@ struct OpCounts {
            map_mac == o.map_mac && region == o.region;
   }
 };
+// Its fields for a runtime file (state_io.h).
+template <class A>
+void state_fields(A &a, OpCounts &x) {
+  a(x.mul, x.add, x.mac, x.reduce, x.inv, x.lane_lookup, x.lane_mul,
+    x.lane_term, x.lin, x.map_mul, x.map_add, x.map_mac, x.region);
+}
 
 }  // namespace proofs::gordiehowe::compiler
 

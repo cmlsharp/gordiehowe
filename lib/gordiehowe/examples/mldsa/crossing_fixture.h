@@ -46,8 +46,8 @@ struct CrossingSystem {
 
   CrossingSystem(const E &e, size_t count, Placement bit_checks)
       : env(e), n(count) {
-    auto &H = cs.domain(domain_profile<P>(env.hf, env.rsh), "H");
-    auto ap = domain_profile<P>(env.af, env.rsa);
+    auto &H = cs.domain(published_profile<P>(env.hf, env.rsh), "H");
+    auto ap = published_profile<P>(env.af, env.rsa);
     auto &A = cs.domain(ap, "A");
     A.pin_bit_checks(bit_checks);
     x = H.priv(Bit{}, "x", Shape({n, kW}));

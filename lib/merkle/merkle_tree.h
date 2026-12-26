@@ -189,8 +189,9 @@ class BasicMerkleTreeVerifier {
                                const Digest leaves[/*np*/],
                                const size_t pos[/*np*/], size_t np) const {
     // Reconstructed layers_, where only the DEFINED subset is
-    // defined.
-    std::vector<Digest> layers(2 * n_, Digest{});
+    // defined. A parallel::Buffer: a verification's workspace holds it
+    // (util/parallel.h).
+    parallel::Buffer<Digest> layers(2 * n_, Digest{});
     std::vector<bool> defined(2 * n_, false);
 
     /*scope for TREE */ {

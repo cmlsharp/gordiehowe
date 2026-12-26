@@ -26,6 +26,7 @@
 #include "algebra/fp24_6.h"
 #include "algebra/fp_goldilocks4.h"
 #include "algebra/reed_solomon_fp.h"
+#include "gordiehowe/compiler/test_switches.h"
 #include "gordiehowe/lib/ring_core.h"
 #include "gf2k/gf2_256.h"
 #include "gf2k/lch14_reed_solomon.h"
@@ -518,6 +519,8 @@ std::string sampler_of(const compiler::ProgramData &p, const std::string &name) 
 // here) the identity holds for any records, one of the at most n + R - 1
 // roots that alpha's charge counts.
 TEST(GordieHoweTable, PublicTableClearedAtPackedRow) {
+  // It reads the realized program: compiled, not loaded.
+  const compiler::RuntimeRoundtripOff compiled;
   const size_t R = 10, W = 2, m = 5;
   Sys cs("gh-table-alpha-row");
   auto &A = cs.domain(env().a_profile(), "A");
@@ -527,7 +530,8 @@ TEST(GordieHoweTable, PublicTableClearedAtPackedRow) {
       cs, A, "t", rows, lib::table::RowMap<AF>::identity(W));
   lib::table::lookup_rows(cs, table, "attrs", recs);
   auto c = compile(cs);
-  EXPECT_EQ(cs.graph().nodes.at(id_of(cs, "alpha:A")).sampler, "field");
+  EXPECT_EQ(cs.graph().nodes.at(id_of(cs, "alpha:A")).extras().sampler,
+            "field");
   // No weights: the circuit reads the rows.
   for (const auto &n : cs.graph().nodes) EXPECT_NE(n.name, "t.weights");
   EXPECT_EQ(c->report().find("packed rows"), std::string::npos)
@@ -570,6 +574,8 @@ TEST(GordieHoweTable, PublicTableClearedAtPackedRow) {
 // Under the challenge packing the same holds: with gamma forced, alpha
 // drawn at a row packed by gamma is kept, and the proof verifies.
 TEST(GordieHoweTable, PublicTableClearedAtGammaPackedRow) {
+  // It reads the realized program: compiled, not loaded.
+  const compiler::RuntimeRoundtripOff compiled;
   const size_t R = 6, W = 5;
   Sys cs("gh-table-alpha-row-gamma");
   auto &A = cs.domain(env().a_profile(), "A");
@@ -581,7 +587,8 @@ TEST(GordieHoweTable, PublicTableClearedAtGammaPackedRow) {
   auto c = compile(cs);
   EXPECT_LE(c->phase(id_of(cs, "in.gamma:A")),
             c->phase(id_of(cs, "alpha:A")));
-  EXPECT_EQ(cs.graph().nodes.at(id_of(cs, "alpha:A")).sampler, "field");
+  EXPECT_EQ(cs.graph().nodes.at(id_of(cs, "alpha:A")).extras().sampler,
+            "field");
   const AV rv = lift(af(), random_mod(R * W, 1000, 11));
   Assignment st;
   st.set(rows, rv);
@@ -613,6 +620,8 @@ TEST(GordieHoweTable, PublicTableClearedAtGammaPackedRow) {
 // time, the proof verifies at the packed row, and a record off the table
 // or a value out of range is rejected.
 TEST(GordieHoweTable, RangeAndTableShareOneAlpha) {
+  // It reads the realized program: compiled, not loaded.
+  const compiler::RuntimeRoundtripOff compiled;
   const size_t R = 10, W = 2, m = 5, nx = 4;
   const Bound n = 200;
   // The charge, phase and program export of alpha:A in a system with the
@@ -687,7 +696,7 @@ TEST(GordieHoweTable, RangeAndTableShareOneAlpha) {
   EXPECT_EQ(joint.charge, range_only.charge + table_only.charge);
   EXPECT_EQ(joint.phase, std::max(range_only.phase, table_only.phase));
   EXPECT_EQ(joint.role, "realization");
-  EXPECT_EQ(cs.graph().nodes.at(id_of(cs, "alpha:A")).sampler,
+  EXPECT_EQ(cs.graph().nodes.at(id_of(cs, "alpha:A")).extras().sampler,
             "field-minus-tables");
   const std::string want =
       "(.fieldMinusTables (.range " + bound_str(tmax) + "))";

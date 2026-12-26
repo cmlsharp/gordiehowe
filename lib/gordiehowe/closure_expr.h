@@ -27,6 +27,7 @@
 #include <set>
 #include <string>
 #include <type_traits>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -144,7 +145,11 @@ template <class F>
 bool in_subfield_expr(const F &f, const ExprPtr<F> &e,
                       const std::function<Type(size_t)> &type_of,
                       std::string &why, bool digits = false) {
+  // The nodes seen: a shared one is read once, since the first that fails
+  // ends the walk.
+  std::unordered_set<const ExprNode<F> *> seen;
   std::function<bool(const ExprNode<F> &)> go = [&](const ExprNode<F> &x) {
+    if (!seen.insert(&x).second) return true;
     switch (x.op) {
       case ExprOp::kLin:
         for (const auto &t : x.lin.terms) {

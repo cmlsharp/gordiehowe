@@ -44,8 +44,9 @@ class Dense {
  public:
   corner_t n0_, n1_;
 
-  // Row-major indexing: v_[i1*n0+i0] stores the value at (i0, i1)
-  std::vector<Elt> v_;
+  // Row-major indexing: v_[i1*n0+i0] stores the value at (i0, i1). A
+  // large array lies on whole huge pages (parallel::Large).
+  std::vector<Elt, parallel::Large<Elt>> v_;
 
   explicit Dense(corner_t n0, corner_t n1) : n0_(n0), n1_(n1), v_(n0 * n1) {}
 
@@ -122,7 +123,7 @@ class Dense {
       run(v_.data());
     } else {
       // Kept per thread from bind to bind, its pages mapped already.
-      static thread_local parallel::Buffer<Elt> out;
+      static thread_local parallel::KeptBuffer<Elt> out;
       out.resize(total);
       run(out.data());
       // The chunks, which may run on other threads, read through a pointer.

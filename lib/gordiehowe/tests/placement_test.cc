@@ -669,7 +669,9 @@ TEST(Rule, PrivPins) {
 // 32 terms or a batch of 1 + 16 * 3.
 // The skip's operation counts (op_counts.h): the parts solved from small
 // sizes give the kernel's counts at any size exactly, field operands and
-// both bit-sliced kernels.
+// both bit-sliced kernels. The sizes past the fit's reach the eq weights'
+// two factors (sumcheck/eq_weights.h) at odd and even rounds, each with a
+// partial last block, and a full one.
 template <class F, class Hash>
 void expect_exact_skip_counts(const F &f, compiler::SkipKind kind,
                               unsigned width, std::vector<size_t> units) {
@@ -719,11 +721,13 @@ TEST(OpCounts, SkipCountsExtrapolateExactly) {
   const examples::mldsa::Env<P> env;
   using Hash = typename P::ProtocolHash;
   expect_exact_skip_counts<std::decay_t<decltype(env.af)>, Hash>(
-      env.af, compiler::SkipKind::kField, 4, {1000, 4097, 9001});
+      env.af, compiler::SkipKind::kField, 4,
+      {1000, 4097, 9001, 20001, 32768, 40003, 70001});
   expect_exact_skip_counts<std::decay_t<decltype(env.hf)>, Hash>(
-      env.hf, compiler::SkipKind::kBitChi, 16, {37, 300});
+      env.hf, compiler::SkipKind::kBitChi, 16, {37, 300, 1000, 2049, 4500});
   expect_exact_skip_counts<std::decay_t<decltype(env.hf)>, Hash>(
-      env.hf, compiler::SkipKind::kBitRuntime, 16, {37, 300});
+      env.hf, compiler::SkipKind::kBitRuntime, 16,
+      {37, 300, 1000, 2049, 4500});
 }
 
 TEST(Rule, UnitRates) {
@@ -1422,25 +1426,25 @@ TEST(Placement, DISABLED_Rates) {
     const std::string pid = P::kId;
     if (selected("ml-dsa")) {
       const examples::mldsa::Env<P> env;
-      auto p = examples::domain_profile<P>(env.af, env.rsa);
+      auto p = examples::published_profile<P>(env.af, env.rsa);
       rates<typename examples::mldsa::Env<P>::Sys>((pid + ".ml-dsa").c_str(),
                                                    env.af, p);
     }
     if (selected("hash")) {
       const examples::mldsa::Env<P> env;
-      auto p = examples::domain_profile<P>(env.hf, env.rsh);
+      auto p = examples::published_profile<P>(env.hf, env.rsh);
       rates<typename examples::mldsa::Env<P>::Sys>((pid + ".hash").c_str(),
                                                    env.hf, p);
     }
     if (selected("falcon")) {
       const examples::falcon::native::Env<P> env;
-      auto p = examples::domain_profile<P>(env.af, env.rsa);
+      auto p = examples::published_profile<P>(env.af, env.rsa);
       rates<typename examples::falcon::native::Env<P>::Sys>(
           (pid + ".falcon").c_str(), env.af, p);
     }
     if (selected("emulated")) {
       const examples::falcon::emulated::Env<P> env;
-      auto p = examples::domain_profile<P>(env.af, env.rsa.factory());
+      auto p = examples::published_profile<P>(env.af, env.rsa.factory());
       rates<typename examples::falcon::emulated::Env<P>::Sys>(
           (pid + ".emulated").c_str(), env.af, p);
     }

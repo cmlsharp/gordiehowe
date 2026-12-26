@@ -174,6 +174,358 @@ inline std::vector<std::vector<uint16_t>> per_chunk_mac_reduction(
   return m;
 }
 
+// The MAC lowerings' closures as data (recipes.h's RecipeFn): each kind's
+// make builds the closure its declaration wraps, at the compile and at a
+// runtime file's load alike.
+namespace mac_recipes {
+
+// x^i in the polynomial basis of FH, i < FH::kBits.
+template <class FH>
+std::vector<typename FH::Elt> poly_basis(const FH &fh) {
+  std::vector<typename FH::Elt> xp(FH::kBits);
+  xp[0] = fh.one();
+  for (size_t i = 1; i < FH::kBits; ++i)
+    xp[i] = fh.mulf(xp[i - 1], fh.of_scalar_field(0b10));
+  return xp;
+}
+
+// The chunk keys as drawn (independent keys).
+template <class FH>
+struct ChunkKeys {
+  struct Params {
+    template <class A>
+    void fields(A &) {}
+  };
+  static auto make(const Params &, const FH &, const RecipeEnv &) {
+    return [](const std::vector<typename FH::Elt> &bb) { return bb; };
+  }
+};
+
+// The powers r_c = beta^(c + 1), c < NCH.
+template <class FH>
+struct ChunkPowers {
+  struct Params {
+    size_t nch = 0;
+    template <class A>
+    void fields(A &a) {
+      a(nch);
+    }
+  };
+  static auto make(const Params &p, const FH &fh, const RecipeEnv &) {
+    const FH *ph = &fh;
+    const size_t nch = p.nch;
+    return [ph, nch](const std::vector<typename FH::Elt> &bb) {
+      std::vector<typename FH::Elt> r(nch);
+      typename FH::Elt a = bb[0];
+      for (auto &v : r) {
+        v = a;
+        a = ph->mulf(a, bb[0]);
+      }
+      return r;
+    };
+  }
+};
+
+// The binary MAC's value U = sum_c r_c chunk_c(X_H), chunk_c = sum_i x^i
+// X_H[c][i].
+template <class FH>
+struct Value {
+  using HE = typename FH::Elt;
+  struct Params {
+    template <class A>
+    void fields(A &) {}
+  };
+  static auto make(const Params &, const FH &fh, const RecipeEnv &) {
+    const FH *ph = &fh;
+    const std::vector<HE> xp = poly_basis(fh);
+    return [ph, xp](const Tensor<HE> &chunks, const Tensor<HE> &r) {
+      HE u = ph->zero();
+      for (size_t c = 0; c < r.size(); ++c) {
+        const auto bits = chunks.row(c);
+        HE chunk = ph->zero();
+        for (size_t i = 0; i < bits.size(); ++i)
+          ph->add(chunk, ct::select(ct::mask(ct::bit_of(*ph, bits[i])), xp[i],
+                                    ph->zero()));
+        ph->add(u, ph->mulf(chunk, r[c]));
+      }
+      return std::vector<HE>{u};
+    };
+  }
+};
+
+// The per-chunk ablation's tags V_c = (beta + a_c) chunk_c(X_H).
+template <class FH>
+struct Tag {
+  using HE = typename FH::Elt;
+  struct Params {
+    template <class A>
+    void fields(A &) {}
+  };
+  static auto make(const Params &, const FH &fh, const RecipeEnv &) {
+    const FH *ph = &fh;
+    const std::vector<HE> xp = poly_basis(fh);
+    return [ph, xp](const Tensor<HE> &chunks, const Tensor<HE> &k,
+                    const Tensor<HE> &bb) {
+      std::vector<HE> out(k.size());
+      for (size_t c = 0; c < k.size(); ++c) {
+        const auto bits = chunks.row(c);
+        HE chunk = ph->zero();
+        for (size_t i = 0; i < bits.size(); ++i)
+          ph->add(chunk, ct::select(ct::mask(ct::bit_of(*ph, bits[i])), xp[i],
+                                    ph->zero()));
+        out[c] = ph->mulf(ph->addf(bb[0], k[c]), chunk);
+      }
+      return out;
+    };
+  }
+};
+
+// The polynomial coefficients of each element of FH, W per element, as 0/1
+// elements of FA (CoefficientBits).
+template <class FA, class FH>
+struct CoefficientBits {
+  struct Params {
+    size_t w = 0;
+    template <class A>
+    void fields(A &a) {
+      a(w);
+    }
+  };
+  static auto make(const Params &p, const FA &fa, const RecipeEnv &) {
+    const FA *pa = &fa;
+    const size_t w = p.w;
+    return [pa, w](const std::vector<typename FH::Elt> &t) {
+      std::vector<typename FA::Elt> out(t.size() * w);
+      for (size_t c = 0; c < t.size(); ++c)
+        for (size_t i = 0; i < w; ++i)
+          out[c * w + i] = t[c][i] ? pa->one() : pa->zero();
+      return out;
+    };
+  }
+};
+
+// The odd MAC's value U = sum_c r_c chunk_c(X_A) in the MAC field MF, X_A
+// of LEN bits of FA (node XA).
+template <class MF, class FA>
+struct OddValue {
+  using ME = typename MF::Elt;
+  using AE = typename FA::Elt;
+  struct Params {
+    size_t len = 0, xa = 0;
+    template <class A>
+    void fields(A &a) {
+      a(len, xa);
+    }
+  };
+  static auto make(const Params &p, const MF &mf, const RecipeEnv &env) {
+    const MF *pm = &mf;
+    const FA *pa = &env.field<FA>(p.xa);
+    const std::vector<ME> xp = poly_basis(mf);
+    const size_t len = p.len, w = MF::kBits;
+    return [pm, pa, xp, len, w](const std::vector<AE> &x,
+                                const std::vector<ME> &r) {
+      ME u = pm->zero();
+      for (size_t c = 0; c < r.size(); ++c) {
+        ME chunk = pm->zero();
+        for (size_t i = 0; i < w && c * w + i < len; ++i)
+          pm->add(chunk, ct::select(ct::mask(ct::bit_of(*pa, x[c * w + i])),
+                                    xp[i], pm->zero()));
+        pm->add(u, pm->mulf(chunk, r[c]));
+      }
+      return std::vector<ME>{u};
+    };
+  }
+};
+
+// The modular tail's s_i = u_i - T_i + c_i per tag bit (mac_tail.h), with
+// no branch on a witness value: a cell that is no integer below 2 Qbar (a
+// test's changed cell) reads as 0, and a negative s as 0. LEN bits of
+// X_A over NCH chunks; R the powers' node (its field FH).
+template <class FA, class FH>
+struct TailSums {
+  struct Params {
+    size_t len = 0, nch = 0, r = 0;
+    uint64_t qbar = 0;
+    template <class A>
+    void fields(A &a) {
+      a(len, nch, r, qbar);
+    }
+  };
+  static auto sums(const Params &q, const FA &fa, const RecipeEnv &env) {
+    const FA *pa = &fa;
+    const Bound p = field_characteristic(fa);
+    const size_t len = q.len, nch = q.nch, w = FH::kBits;
+    const uint64_t qbar = q.qbar;
+    const auto taps = ops::mac_taps(env.field<FH>(q.r));
+    return [pa, p, len, nch, w, taps, qbar](
+               const std::vector<typename FA::Elt> &x,
+               const std::vector<typename FH::Elt> &r,
+               const std::vector<typename FA::Elt> &c,
+               const std::vector<typename FA::Elt> &t) {
+      std::vector<uint8_t> xx(nch * w, 0);
+      for (size_t i = 0; i < len; ++i) xx[i] = uint8_t(ct::bit_of(*pa, x[i]));
+      const auto u = ops::mac_integer_accumulators<FH>(xx, r, taps, p);
+      std::vector<uint64_t> out(w);
+      for (size_t i = 0; i < w; ++i) {
+        uint64_t ok = 1;
+        const NatInt cn = nat_of_ct(*pa, c[i], ok);
+        const uint64_t small = ct::lt128(cn, NatInt(2 * qbar));
+        const uint64_t ci = uint64_t(cn) & ct::mask(small);
+        const uint64_t v = u[i] + ci;
+        out[i] = v - (ct::bit_of(*pa, t[i]) & ct::nonzero(v));
+      }
+      return out;
+    };
+  }
+};
+// The tail's quotients m_i = (s_i / 2) mod Qbar.
+template <class FA, class FH>
+struct TailQuotient {
+  using Params = typename TailSums<FA, FH>::Params;
+  static auto make(const Params &q, const FA &fa, const RecipeEnv &env) {
+    const FA *pa = &fa;
+    const uint64_t qbar = q.qbar;
+    auto sums = TailSums<FA, FH>::sums(q, fa, env);
+    return [pa, sums, qbar](const std::vector<typename FA::Elt> &x,
+                            const std::vector<typename FH::Elt> &r,
+                            const std::vector<typename FA::Elt> &c,
+                            const std::vector<typename FA::Elt> &t) {
+      std::vector<typename FA::Elt> out;
+      for (uint64_t v : sums(x, r, c, t))
+        out.push_back(pa->of_scalar(mac_tail_split(v, qbar).m));
+      return out;
+    };
+  }
+};
+// The tail's carries floor((s_i / 2) / Qbar).
+template <class FA, class FH>
+struct TailCarry {
+  using Params = typename TailSums<FA, FH>::Params;
+  static auto make(const Params &q, const FA &fa, const RecipeEnv &env) {
+    const FA *pa = &fa;
+    const uint64_t qbar = q.qbar;
+    auto sums = TailSums<FA, FH>::sums(q, fa, env);
+    return [pa, sums, qbar](const std::vector<typename FA::Elt> &x,
+                            const std::vector<typename FH::Elt> &r,
+                            const std::vector<typename FA::Elt> &c,
+                            const std::vector<typename FA::Elt> &t) {
+      std::vector<typename FA::Elt> out;
+      for (uint64_t v : sums(x, r, c, t))
+        out.push_back(ct::bit_elt(*pa, mac_tail_split(v, qbar).carry));
+      return out;
+    };
+  }
+};
+
+// The published tail's accumulators over every unit: the blind plus the
+// popcount accumulators of LEN bits of X_A over NCH chunks (R the powers'
+// node).
+template <class FA, class FH>
+struct TailAccumulators {
+  struct Params {
+    size_t len = 0, nch = 0, r = 0;
+    template <class A>
+    void fields(A &a) {
+      a(len, nch, r);
+    }
+  };
+  static auto make(const Params &q, const FA &fa, const RecipeEnv &env) {
+    const FA *pa = &fa;
+    const Bound p = field_characteristic(fa);
+    const size_t len = q.len, nch = q.nch, w = FH::kBits;
+    const auto taps = ops::mac_taps(env.field<FH>(q.r));
+    return [pa, p, len, nch, w, taps](const std::vector<typename FA::Elt> &x,
+                                      const std::vector<typename FH::Elt> &r,
+                                      const std::vector<typename FA::Elt> &bl) {
+      std::vector<uint8_t> xx(nch * w, 0);
+      for (size_t i = 0; i < len; ++i) xx[i] = uint8_t(ct::bit_of(*pa, x[i]));
+      const auto sum = ops::mac_integer_accumulators<FH>(xx, r, taps, p);
+      return mac_accumulator_elements(*pa, p, sum, bl);
+    };
+  }
+};
+// The same over the chunk ranges CHUNKS, without the blind.
+template <class FA, class FH>
+struct TailGroupAccumulators {
+  struct Params {
+    size_t len = 0, nch = 0, r = 0;
+    std::vector<std::pair<size_t, size_t>> chunks;
+    template <class A>
+    void fields(A &a) {
+      a(len, nch, r, chunks);
+    }
+  };
+  static auto make(const Params &q, const FA &fa, const RecipeEnv &env) {
+    const FA *pa = &fa;
+    const Bound p = field_characteristic(fa);
+    const size_t len = q.len, nch = q.nch, w = FH::kBits;
+    const auto taps = ops::mac_taps(env.field<FH>(q.r));
+    const auto chunks = q.chunks;
+    return [pa, p, len, nch, w, taps, chunks](
+               const std::vector<typename FA::Elt> &x,
+               const std::vector<typename FH::Elt> &r) {
+      std::vector<uint8_t> xx(nch * w, 0);
+      for (size_t i = 0; i < len; ++i) xx[i] = uint8_t(ct::bit_of(*pa, x[i]));
+      return mac_grouped_accumulator_elements<FH>(*pa, p, xx, r, taps, chunks);
+    };
+  }
+};
+
+// The link in the exponent's spec (LinkSpec) in its domain of field FA,
+// to the binary domain of field FH in a system of field set S: NAME, the
+// shape SH over F_P, the shared values INPUTS, the mask MASK (a key pad of
+// FA) and the one-time pad OTP (a key pad of FH, whose field the spec's
+// publication reads).
+template <class S, class FA, class FH>
+struct Link final
+    : RecipeKind<FA, Link<S, FA, FH>, LinkRecipeBase<FA>> {
+  using AE = typename FA::Elt;
+  using HE = typename FH::Elt;
+  std::string name;
+  link::Shape sh;
+  Bound p = 0;
+  std::vector<size_t> inputs;
+  size_t mask = 0, otp = 0;
+  template <class A>
+  void io(A &a) {
+    a(name, sh, p, inputs, mask, otp);
+  }
+  std::shared_ptr<const LinkSpec<FA>> spec(
+      const RecipeEnv &env) const override {
+    auto spec = std::make_shared<LinkSpec<FA>>();
+    spec->name = name;
+    spec->shape = sh;
+    spec->p = p;
+    spec->inputs = inputs;
+    spec->mask = mask;
+    const FH *ph = &env.field<FH>(otp);
+    const FA *pa = this->f;
+    const auto powers = std::make_shared<link::Powers<FH>>(*ph, p);
+    const size_t otp_id = otp;
+    const link::Shape shape = sh;
+    spec->pad_bits = [ph, otp_id](const ValueReader &v) {
+      const auto &o = v.template get<FH>(otp_id);
+      std::vector<uint64_t> out(o.size());
+      for (size_t i = 0; i < o.size(); ++i) out[i] = ct::bit_of(*ph, o[i]);
+      return out;
+    };
+    spec->publish = [ph, pa, powers, shape](
+                        void *run, void *ts, const AE *alpha,
+                        const std::vector<AE> &wt, const AE &mu,
+                        const std::vector<uint8_t> &advice) {
+      auto *lr = static_cast<LinkRun<S> *>(run);
+      const std::vector<HE> pub =
+          link::encode(*pa, *ph, *powers, shape, alpha, wt, mu, advice);
+      return lr->tree(*static_cast<typename LinkRun<S>::Transcript *>(ts),
+                      &pub);
+    };
+    spec->recipe = this->shared_from_this();
+    return spec;
+  }
+};
+
+}  // namespace mac_recipes
+
 template <class S>
 class EqualityLoweringImpl : Lowering {
  public:
@@ -270,7 +622,7 @@ class EqualityLoweringImpl : Lowering {
   // circuit reads, directly or through the domain's derived and bound
   // views.
   template <class F>
-  static bool affine_readable(const Domain<F> &d, const std::vector<Node> &N,
+  static bool affine_readable(const Domain<F> &d, const NodeList &N,
                               size_t id) {
     if (d.circuit_only(id)) return false;
     const Node &n = N.at(id);
@@ -302,8 +654,7 @@ class EqualityLoweringImpl : Lowering {
   static Ref<F> joined(const std::vector<Ref<F>> &xs, const std::string &nm) {
     if (xs.size() == 1) return xs[0];
     ViewSource src;
-    for (const auto &x : xs)
-      for (size_t i = 0; i < x.n; ++i) src.push_back({x.id, i});
+    for (const auto &x : xs) src.push(x.id, 0, x.n, 1);
     return xs[0].view_of(src, {src.size()}).named(nm);
   }
 
@@ -313,7 +664,7 @@ class EqualityLoweringImpl : Lowering {
   // (Domain::link_obstacle).
   template <class FA>
   static std::string link_refusal(const Domain<FA> &A,
-                                  const std::vector<Node> &N,
+                                  const NodeList &N,
                                   const std::vector<size_t> &phase, size_t id,
                                   const std::vector<size_t> &taken) {
     const Node &na = N.at(id);
@@ -566,18 +917,10 @@ class EqualityLoweringImpl : Lowering {
     auto r = independent
                  ? s[H].pub(Field{}, pre + ".powers", nch, depends_on(beta),
                             computes("chunk_keys", {nch}),
-                            [](const std::vector<HE> &bb) { return bb; })
+                            recipe_fn<mac_recipes::ChunkKeys<FH>>({}))
                  : s[H].pub(Field{}, pre + ".powers", nch, depends_on(beta),
                             computes("chunk_powers", {nch}),
-                            [ph, nch](const std::vector<HE> &bb) {
-                              std::vector<HE> r(nch);
-                              HE a = bb[0];
-                              for (auto &v : r) {
-                                v = a;
-                                a = ph->mulf(a, bb[0]);
-                              }
-                              return r;
-                            });
+                            recipe_fn<mac_recipes::ChunkPowers<FH>>({nch}));
     if (independent) {
       b.summary().report.push_back(
           "MAC " + pre + ": " + std::to_string(nch) +
@@ -594,33 +937,14 @@ class EqualityLoweringImpl : Lowering {
     const Ref<FH> X =
         (len == nch * w ? xh : xh.zero_extend(nch * w)).reshape({nch, w});
     auto U = priv(H, Field{}, pre + ".value", 1, depends_on(X, r),
-                      [ph, xp](const Tensor<HE> &chunks,
-                               const Tensor<HE> &r) {
-                        HE u = ph->zero();
-                        for (size_t c = 0; c < r.size(); ++c) {
-                          const auto bits = chunks.row(c);
-                          HE chunk = ph->zero();
-                          for (size_t i = 0; i < bits.size(); ++i)
-                            ph->add(chunk,
-                                    ct::select(ct::mask(ct::bit_of(*ph, bits[i])),
-                                               xp[i], ph->zero()));
-                          ph->add(u, ph->mulf(chunk, r[c]));
-                        }
-                        return std::vector<HE>{u};
-                      },
-                      masked_by(B));
+                  recipe_fn<mac_recipes::Value<FH>>({}), masked_by(B));
     auto T = public_message(s, U);
     Computes cb{"CoefficientBits", {}};
     put_u64(cb.params, basis->w);
     put_u64(cb.params, basis->taps.size());
     for (unsigned t : basis->taps) put_u64(cb.params, t);
-    auto bitsT = s[A].pub(Bit{}, pre + ".target_bits", w, depends_on(T),
-                                  cb, [pa, w](const std::vector<HE> &t) {
-                                    std::vector<AE> out(w);
-                                    for (size_t i = 0; i < w; ++i)
-                                      out[i] = t[0][i] ? pa->one() : pa->zero();
-                                    return out;
-                                  });
+    auto bitsT = s[A].pub(Bit{}, pre + ".target_bits", w, depends_on(T), cb,
+                          recipe_fn<mac_recipes::CoefficientBits<FA, FH>>({w}));
     // U = sum_c r_c chunk_c(X_H), chunk_c = sum_i x^i X_H[c][i]: affine in
     // the bits, the coefficients r_c x^i public after beta, so placement
     // puts it on the linear test. When X_H reads a value only a circuit
@@ -828,8 +1152,6 @@ class EqualityLoweringImpl : Lowering {
                    const std::vector<Ref<FA>> &xas,
                    const std::vector<std::string> &whats,
                    const std::string &what, size_t index) {
-    using HE = typename FH::Elt;
-    using AE = typename FA::Elt;
     auto &s = b.system();
     const auto &N = s.graph().nodes;
     const FH &fh = H.field();
@@ -838,9 +1160,10 @@ class EqualityLoweringImpl : Lowering {
         index == 0 ? "link" : "link" + std::to_string(index);
     if (!b.records().links.empty())
       fail(what + ": a system has one link in the exponent");
-    auto spec = std::make_shared<LinkSpec<FA>>();
+    auto lr = std::make_shared<mac_recipes::Link<S, FA, FH>>();
+    lr->f = &fa;
     auto tree = std::make_shared<LinkTree<FH>>();
-    spec->name = pre;
+    lr->name = pre;
     tree->name = pre + ".H";
     size_t shared = 0;
     for (size_t k = 0; k < xas.size(); ++k) {
@@ -848,7 +1171,7 @@ class EqualityLoweringImpl : Lowering {
       if (nh.type.base != Base::kBit || nh.n != na.n)
         fail(whats[k] + ": '" + nh.name + "' of domain " + H.name +
              " is no Bit value of '" + na.name + "''s length");
-      spec->inputs.push_back(xas[k].id);
+      lr->inputs.push_back(xas[k].id);
       tree->x.push_back(xhs[k].id);
       shared += na.n;
     }
@@ -857,45 +1180,28 @@ class EqualityLoweringImpl : Lowering {
     if (const std::string err = link::shape_error(sh); !err.empty())
       fail(what + ": the link in the exponent '" + pre + "' between " +
            H.name + " and " + A.name + ": " + err);
-    spec->shape = sh;
-    spec->p = p;
+    lr->sh = sh;
+    lr->p = p;
     auto R = key_pad(s, A, pre + ".mask", Type{Base::kField}, 1);
     auto R_H = pad_copy(H, pre + ".mask_bits", R,
                         PadMap<FA, FH>::canonical_bits(fa, fh, sh.mask_bits,
                                                        sh.coords, sh.stride));
     auto O = key_pad(s, H, pre + ".otp", Type{Base::kBit}, sh.pad_bits());
-    spec->mask = R.id;
-    const FH *ph = &fh;
-    const FA *pa = &fa;
-    const auto powers = std::make_shared<link::Powers<FH>>(fh, p);
+    lr->mask = R.id;
+    lr->otp = O.id;
+    const link::Powers<FH> powers(fh, p);
     tree->shape = sh;
     tree->mask = R_H.id;
     tree->otp = O.id;
-    tree->qc = link::quotient_coefficients(fh, *powers, sh.qbits);
-    const size_t otp_id = O.id;
-    spec->pad_bits = [ph, otp_id](const ValueReader &v) {
-      const auto &o = v.template get<FH>(otp_id);
-      std::vector<uint64_t> out(o.size());
-      for (size_t i = 0; i < o.size(); ++i) out[i] = ct::bit_of(*ph, o[i]);
-      return out;
-    };
-    spec->publish = [ph, pa, powers, sh](void *run, void *ts, const AE *alpha,
-                                         const std::vector<AE> &wt,
-                                         const AE &mu,
-                                         const std::vector<uint8_t> &advice) {
-      auto *lr = static_cast<LinkRun<S> *>(run);
-      const std::vector<HE> pub =
-          link::encode(*pa, *ph, *powers, sh, alpha, wt, mu, advice);
-      return lr->tree(*static_cast<typename LinkRun<S>::Transcript *>(ts),
-                      &pub);
-    };
+    tree->qc = link::quotient_coefficients(fh, powers, sh.qbits);
+    const auto spec = lr->spec(RecipeEnv{&s.graph(), SIZE_MAX});
     // The cross equal's derivation: the link lemma.
     {
       Deriv dv(pre + ".equal", H.name);
       dv.link();
       dv.commit(b.records());
     }
-    link_spec(A, std::shared_ptr<const LinkSpec<FA>>(spec));
+    link_spec(A, spec);
     link_tree(H, std::shared_ptr<const LinkTree<FH>>(tree));
     PlanRecords::Link rec;
     rec.name = pre;
@@ -918,7 +1224,7 @@ class EqualityLoweringImpl : Lowering {
     rec.stride = sh.stride;
     {
       uint8_t gb[FH::kBytes];
-      fh.to_bytes_field(gb, powers->generator());
+      fh.to_bytes_field(gb, powers.generator());
       WideUint g;
       for (size_t i = 0; i < FH::kBytes; ++i)
         g.set_limb(i / 8, g.limb(i / 8) | (uint64_t(gb[i]) << (8 * (i % 8))));
@@ -1032,12 +1338,7 @@ class EqualityLoweringImpl : Lowering {
     put_u64(cb.params, basis.taps.size());
     for (unsigned t : basis.taps) put_u64(cb.params, t);
     auto kbits = s[A].pub(Bit{}, pre + ".beta_bits", w, depends_on(beta), cb,
-                          [pa, w](const std::vector<HE> &k) {
-                            std::vector<AE> out(w);
-                            for (size_t i = 0; i < w; ++i)
-                              out[i] = k[0][i] ? pa->one() : pa->zero();
-                            return out;
-                          });
+                          recipe_fn<mac_recipes::CoefficientBits<FA, FH>>({w}));
     // x^i in the polynomial basis.
     std::vector<HE> xp(w);
     xp[0] = fh.one();
@@ -1046,32 +1347,11 @@ class EqualityLoweringImpl : Lowering {
     // The tags, sent in the clear (a zero pad).
     auto Z = zero_pad(s, H, Field{}, nch);
     auto V = priv(H, Field{}, pre + ".tag", nch, depends_on(X, a, beta),
-                  [ph, xp](const Tensor<HE> &chunks, const Tensor<HE> &k,
-                           const Tensor<HE> &bb) {
-                    std::vector<HE> out(k.size());
-                    for (size_t c = 0; c < k.size(); ++c) {
-                      const auto bits = chunks.row(c);
-                      HE chunk = ph->zero();
-                      for (size_t i = 0; i < bits.size(); ++i)
-                        ph->add(chunk, ct::select(
-                                           ct::mask(ct::bit_of(*ph, bits[i])),
-                                           xp[i], ph->zero()));
-                      out[c] = ph->mulf(ph->addf(bb[0], k[c]), chunk);
-                    }
-                    return out;
-                  },
-                  masked_by(Z));
+                  recipe_fn<mac_recipes::Tag<FH>>({}), masked_by(Z));
     auto T = public_message(s, V);
     auto tbits = s[A].pub(Bit{}, pre + ".target_bits", Shape{nch, w},
                           depends_on(T), cb,
-                          [pa, w](const std::vector<HE> &t) {
-                            std::vector<AE> out(t.size() * w);
-                            for (size_t c = 0; c < t.size(); ++c)
-                              for (size_t i = 0; i < w; ++i)
-                                out[c * w + i] =
-                                    t[c][i] ? pa->one() : pa->zero();
-                            return out;
-                          });
+                          recipe_fn<mac_recipes::CoefficientBits<FA, FH>>({w}));
 
     // H: V_c = (beta + a_c) chunk_c(X_H).
     gkr(s, pre + ".H", depends_on(X, a, beta, V),
@@ -1136,13 +1416,10 @@ class EqualityLoweringImpl : Lowering {
         {s.graph().nodes.at(beta.id).name, Bound(nch)});
   }
 
-  // The MAC field object of type MF, one per process: the odd MAC's key,
-  // tag and pad are values of MF, which no domain hosts.
+  // The MAC field object of type MF, the process's (process_field): the
+  // odd MAC's key, tag and pad are values of MF, which no domain hosts.
   template <class MF>
-  static const MF &mac_field() {
-    static const MF *f = new MF;
-    return *f;
-  }
+  static const MF &mac_field() { return *process_field<MF>(); }
 
   // The MAC equality between two odd domains A and B, the sides XAS in A
   // and XBS in B, one pair per member equality (WHATS names them). The MAC
@@ -1270,15 +1547,7 @@ class EqualityLoweringImpl : Lowering {
     const MF *pm = &mf;
     auto r = pub(s, mf, Field{}, pre + ".powers", nch, depends_on(beta),
                  computes("chunk_powers", {nch}),
-                 [pm, nch](const std::vector<ME> &bb) {
-                   std::vector<ME> r(nch);
-                   ME a = bb[0];
-                   for (auto &v : r) {
-                     v = a;
-                     a = pm->mulf(a, bb[0]);
-                   }
-                   return r;
-                 });
+                 recipe_fn<mac_recipes::ChunkPowers<MF>>({nch}));
     // x^i in the polynomial basis.
     std::vector<ME> xp(w);
     xp[0] = mf.one();
@@ -1287,19 +1556,7 @@ class EqualityLoweringImpl : Lowering {
     const FA *pa = &fa;
     const FB *pb = &fb;
     auto U = priv(M, Field{}, pre + ".value", 1, depends_on(xa, r),
-                  [pm, pa, xp, len, w](const std::vector<AE> &x,
-                                       const std::vector<ME> &r) {
-                    ME u = pm->zero();
-                    for (size_t c = 0; c < r.size(); ++c) {
-                      ME chunk = pm->zero();
-                      for (size_t i = 0; i < w && c * w + i < len; ++i)
-                        pm->add(chunk,
-                                ct::select(ct::mask(ct::bit_of(*pa, x[c * w + i])),
-                                           xp[i], pm->zero()));
-                      pm->add(u, pm->mulf(chunk, r[c]));
-                    }
-                    return std::vector<ME>{u};
-                  },
+                  recipe_fn<mac_recipes::OddValue<MF, FA>>({len, xa.id}),
                   masked_by(P));
     auto T = public_message(s, U);
     Computes cb{"CoefficientBits", {}};
@@ -1308,20 +1565,10 @@ class EqualityLoweringImpl : Lowering {
     for (unsigned t : basis.taps) put_u64(cb.params, t);
     auto bits_a = s[A].pub(Bit{}, pre + ".target_bits:" + A.name, w,
                            depends_on(T), cb,
-                           [pa, w](const std::vector<ME> &t) {
-                             std::vector<AE> out(w);
-                             for (size_t i = 0; i < w; ++i)
-                               out[i] = t[0][i] ? pa->one() : pa->zero();
-                             return out;
-                           });
+                           recipe_fn<mac_recipes::CoefficientBits<FA, MF>>({w}));
     auto bits_b = s[B].pub(Bit{}, pre + ".target_bits:" + B.name, w,
                            depends_on(T), cb,
-                           [pb, w](const std::vector<ME> &t) {
-                             std::vector<BE> out(w);
-                             for (size_t i = 0; i < w; ++i)
-                               out[i] = t[0][i] ? pb->one() : pb->zero();
-                             return out;
-                           });
+                           recipe_fn<mac_recipes::CoefficientBits<FB, MF>>({w}));
     const std::string pre_a = pre + "." + A.name, pre_b = pre + "." + B.name;
     const auto groups_a = tail(b, A, pre_a, xa, Ref<MF>(r), Ref<FA>(P_A),
                                bits_a, nch, conv_max);
@@ -1449,45 +1696,10 @@ class EqualityLoweringImpl : Lowering {
     const uint64_t qbar = mac_tail_modulus(acc_max);
     check(mac_tail_fits(p, acc_max), "mac: the modular tail's condition");
     const auto taps = ops::mac_taps(*r.f);
-    // s_i = u_i - T_i + c_i per tag bit, with no branch on a witness
-    // value. A cell that is no integer below 2 Qbar (a test's changed
-    // cell) reads as 0, and a negative s as 0.
-    auto sums = [pa, p, len, nch, w, taps, qbar](
-                    const std::vector<AE> &x, const std::vector<HE> &r,
-                    const std::vector<AE> &c, const std::vector<AE> &t) {
-      std::vector<uint8_t> xx(nch * w, 0);
-      for (size_t i = 0; i < len; ++i)
-        xx[i] = uint8_t(ct::bit_of(*pa, x[i]));
-      const auto u = ops::mac_integer_accumulators<FH>(xx, r, taps, p);
-      std::vector<uint64_t> out(w);
-      for (size_t i = 0; i < w; ++i) {
-        uint64_t ok = 1;
-        const NatInt cn = nat_of_ct(*pa, c[i], ok);
-        const uint64_t small = ct::lt128(cn, NatInt(2 * qbar));
-        const uint64_t ci = uint64_t(cn) & ct::mask(small);
-        const uint64_t v = u[i] + ci;
-        out[i] = v - (ct::bit_of(*pa, t[i]) & ct::nonzero(v));
-      }
-      return out;
-    };
-    auto quotient = [pa, sums, qbar](const std::vector<AE> &x,
-                                     const std::vector<HE> &r,
-                                     const std::vector<AE> &c,
-                                     const std::vector<AE> &t) {
-      std::vector<AE> out;
-      for (uint64_t v : sums(x, r, c, t))
-        out.push_back(pa->of_scalar(mac_tail_split(v, qbar).m));
-      return out;
-    };
-    auto carries = [pa, sums, qbar](const std::vector<AE> &x,
-                                    const std::vector<HE> &r,
-                                    const std::vector<AE> &c,
-                                    const std::vector<AE> &t) {
-      std::vector<AE> out;
-      for (uint64_t v : sums(x, r, c, t))
-        out.push_back(ct::bit_elt(*pa, mac_tail_split(v, qbar).carry));
-      return out;
-    };
+    // The quotients and carries from s_i = u_i - T_i + c_i per tag bit
+    // (mac_recipes::TailSums).
+    const typename mac_recipes::TailSums<FA, FH>::Params tq{len, nch, r.id,
+                                                            qbar};
     // The quotients, in the prime field: a Field value where the domain's
     // field is prime (it has no proper subfield), a Subfield value
     // otherwise.
@@ -1495,7 +1707,9 @@ class EqualityLoweringImpl : Lowering {
     auto message = [&](auto type) {
       auto Z = range_message_pad(s, A, type, w, uint32_t(qbar));
       auto m = priv(A, type, pre + ".quotient", w,
-                    depends_on(xa, r, cells, bitsT), quotient, masked_by(Z));
+                    depends_on(xa, r, cells, bitsT),
+                    recipe_fn<mac_recipes::TailQuotient<FA, FH>>(tq),
+                    masked_by(Z));
       const Ref<FA> M(public_message(s, m));
       parts.quotient = m.id;
       parts.quotient_message = M.id;
@@ -1504,7 +1718,8 @@ class EqualityLoweringImpl : Lowering {
     const Lin<FA> M =
         A.prime == Space::kField ? message(Field{}) : message(Subfield{});
     auto carry = priv(A, Bit{}, pre + ".carry", w,
-                      depends_on(xa, r, cells, bitsT), carries);
+                      depends_on(xa, r, cells, bitsT),
+                      recipe_fn<mac_recipes::TailCarry<FA, FH>>(tq));
     const Lin<FA> xin = len == nch * w ? Lin<FA>(xa)
                                        : ZeroExtend(fa, len, nch * w)(xa);
     // 2 Qbar carry - (u - T + c - 2 M) = 0, from the three parts the
@@ -1593,16 +1808,8 @@ class EqualityLoweringImpl : Lowering {
       if (ranges.size() == 1 && ranges[0].first == 0) {
         // The whole left side: the blind and every chunk.
         return priv(d, Subfield{}, nm, shape, depends_on(xa, r, B_A),
-                        [pa, p, len, nch, w, taps](
-                            const std::vector<AE> &x, const std::vector<HE> &r,
-                            const std::vector<AE> &bl) {
-                          std::vector<uint8_t> xx(nch * w, 0);
-                          for (size_t i = 0; i < len; ++i)
-                            xx[i] = uint8_t(ct::bit_of(*pa, x[i]));
-                          const auto sum =
-                              ops::mac_integer_accumulators<FH>(xx, r, taps, p);
-                          return mac_accumulator_elements(*pa, p, sum, bl);
-                        });
+                    recipe_fn<mac_recipes::TailAccumulators<FA, FH>>(
+                        {len, nch, r.id}));
       }
       std::vector<std::pair<size_t, size_t>> chunks;
       for (const auto &[a, e] : ranges) {
@@ -1612,14 +1819,8 @@ class EqualityLoweringImpl : Lowering {
         groups->push_back({a - 1, e - a, bound});
       }
       return priv(d, Subfield{}, nm, shape, depends_on(xa, r),
-                      [pa, p, len, nch, w, taps, chunks](
-                          const std::vector<AE> &x, const std::vector<HE> &r) {
-                        std::vector<uint8_t> xx(nch * w, 0);
-                        for (size_t i = 0; i < len; ++i)
-                          xx[i] = uint8_t(ct::bit_of(*pa, x[i]));
-                        return mac_grouped_accumulator_elements<FH>(
-                            *pa, p, xx, r, taps, chunks);
-                      });
+                  recipe_fn<mac_recipes::TailGroupAccumulators<FA, FH>>(
+                      {len, nch, r.id, chunks}));
     };
     lower_mod(A, b, std::move(sp));
     return *groups;

@@ -35,20 +35,20 @@ TYPED_TEST(FalconEmulated512, Realizations) {
   const Bound q = kQ;
   auto expect = [&](const char *name, RealizationKind k, unsigned digits,
                     Bound bound, bool bound_view) {
-    const auto &r = c->realization(name);
+    const auto &r = t.cs.realization(name);
     EXPECT_EQ(r.kind, k) << name << ": " << realization_name(r.kind);
     EXPECT_EQ(r.k, digits) << name;
     EXPECT_EQ(r.established, bound) << name;
     EXPECT_EQ(r.bound, bound_view) << name;
   };
-  EXPECT_THROW(c->realization("signature.s1"), std::runtime_error);
+  EXPECT_THROW(t.cs.realization("signature.s1"), std::runtime_error);
   expect("signature.equation.q", RealizationKind::kDigits, 3, Bound(1) << 33,
          true);
   expect("magnitudes.mag1", RealizationKind::kTwoSided, 2, q / 2 + 1, true);
   expect("magnitudes.mag2", RealizationKind::kDirect, 0, 2048, false);
   expect("encoding.high2.q", RealizationKind::kDirect, 0, 128, false);
   expect("encoding.low2", RealizationKind::kDirect, 0, 128, false);
-  EXPECT_THROW(c->realization("encoding.nope"), std::runtime_error);
+  EXPECT_THROW(t.cs.realization("encoding.nope"), std::runtime_error);
   expect("encoding.budget", RealizationKind::kTwoSided, 2,
          128 * S::kHighBudget + 1, false);
   expect("norm.bound", RealizationKind::kTwoSided, 3, S::kBetaSq + 1, true);

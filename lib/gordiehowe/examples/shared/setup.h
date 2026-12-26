@@ -95,6 +95,14 @@ CompileProfile mac_profile(const std::string &name,
   return c;
 }
 
+// A comparison's compile profile NAME: mac_profile at the V2 sets, the
+// default profile at the published ones.
+template <class P>
+CompileProfile comparison_profile(const std::string &name) {
+  if constexpr (P::kFormat.seal) return mac_profile<P>(name);
+  return CompileProfile{};
+}
+
 // Domain A's Reed-Solomon encoder for its field AF: a Goldilocks extension
 // encodes componentwise over F_p (pq_fp_rs.h); Fp128 over its own roots
 // (pq_p128_rs.h).

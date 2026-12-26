@@ -88,6 +88,8 @@ std::vector<typename E::Elt> elts(const E &env, const std::vector<uint8_t> &b) {
 // Two Keccak rounds as one expression, committed after the second round
 // and pinned to a batch.
 TYPED_TEST(GordieHoweBatchCuts, PlainTwoRoundsBatch) {
+  // It writes a runtime file of its own: compiled, not loaded.
+  const compiler::RuntimeRoundtripOff compiled;
   using E = ShaEnv<TypeParam>;
   using HF = typename E::HF;
   E env;

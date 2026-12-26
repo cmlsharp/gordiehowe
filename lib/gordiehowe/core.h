@@ -36,10 +36,13 @@
 
 #include "gf2k/gf2_128.h"
 #include "gf2k/gf2_256.h"
+#include "gordiehowe/compiler/chunked_list.h"
+#include "gordiehowe/compiler/index_map.h"
 #include "gordiehowe/mac_tail.h"
 #include "gordiehowe/subfield.h"
 #include "gordiehowe/source_metadata.h"
 #include "gordiehowe/wide_int.h"
+#include "gordiehowe/word_pack.h"
 #include "random/random.h"
 #include "random/transcript.h"
 #include "util/crypto.h"
@@ -861,42 +864,63 @@ const void *field_tag() {
 // without the system's field set: a node's elements by its field type, the
 // bytes of host inputs and Bytes statements, and the run's caches. A
 // ValueStore is one.
-// The prover's current witness run on this thread, 0 outside one
-// (BasicPrepared::prove numbers each phase-0 evaluation, WitnessRun). A
-// generator may memoize a host computation within one run under a key of
-// public data alone: the run, its argument's address and size, its own
-// parameters (lib/sha256.h's families, which share one trace).
-inline thread_local uint64_t witness_run = 0;
+// The prover's current witness run on this thread (BasicPrepared::prove
+// opens one for each phase-0 evaluation). A generator may memoize a host
+// computation within one run (memos) under a key of public data alone: its
+// argument's address and size, its own parameters (lib/sha2.h's families,
+// which share one trace). The memos end with the run.
 class WitnessRun {
  public:
-  WitnessRun() : previous_(witness_run) {
-    static std::atomic<uint64_t> next{0};
-    witness_run = ++next;
-  }
-  ~WitnessRun() { witness_run = previous_; }
+  WitnessRun() : outer_(current_) { current_ = this; }
+  ~WitnessRun() { current_ = outer_; }
   WitnessRun(const WitnessRun &) = delete;
   WitnessRun &operator=(const WitnessRun &) = delete;
+  // The current run's memos by their owner's key, null outside a run.
+  static std::map<const void *, std::shared_ptr<void>> *memos() {
+    return current_ != nullptr ? &current_->memos_ : nullptr;
+  }
 
  private:
-  uint64_t previous_;
+  WitnessRun *outer_;
+  std::map<const void *, std::shared_ptr<void>> memos_;
+  static inline thread_local WitnessRun *current_ = nullptr;
 };
 
 // Packed bits by node id (ValueReader::packed_bits): a slot per node, so a
 // lookup is an index. find() returns the node's bits or null; operator[]
 // makes the slot present. A slot's buffer stays where it is while others
-// are added.
+// are added. A sole slot (hold_sole) is the node's value itself: the node
+// has no elements. Its bits are PER to a coordinate: 1 for a Bit value (a
+// bit view's), 16 for words of the designated subfield stored as their
+// bits (word_bits_eval; word_packer's bit order).
 class PackedBitsMap {
  public:
   const std::vector<uint64_t> *find(size_t id) const {
     return id < has_.size() && has_[id] ? &v_[id] : nullptr;
   }
   std::vector<uint64_t> &operator[](size_t id) {
-    if (id >= has_.size()) {
-      has_.resize(id + 1, 0);
-      v_.resize(id + 1);
-    }
-    has_[id] = 1;
+    reserve(id + 1);
+    if (has_[id] == 0) has_[id] = 1;
     return v_[id];
+  }
+  // BITS, PER to each of N coordinates, as node ID's sole value: the node
+  // has no elements.
+  void hold_sole(size_t id, std::vector<uint64_t> bits, size_t n,
+                 size_t per) {
+    if ((per != 1 && per != 16) || bits.size() != (per * n + 63) / 64)
+      throw std::logic_error("PackedBitsMap::hold_sole: words for another "
+                             "length");
+    reserve(id + 1);
+    has_[id] = per == 1 ? 2 : 3;
+    v_[id] = std::move(bits);
+    n_[id] = per * n;
+  }
+  bool sole(size_t id) const { return id < has_.size() && has_[id] >= 2; }
+  // The number of bits of node ID's sole value (0 without one).
+  size_t sole_size(size_t id) const { return sole(id) ? n_[id] : 0; }
+  // Its bits to a coordinate (0 without one).
+  size_t sole_per(size_t id) const {
+    return !sole(id) ? 0 : has_[id] == 2 ? 1 : 16;
   }
   void erase(size_t id) {
     if (id >= has_.size()) return;
@@ -906,18 +930,23 @@ class PackedBitsMap {
   void clear() {
     has_.clear();
     v_.clear();
+    n_.clear();
   }
   // Slots for nodes 0 .. N - 1 up front.
   void reserve(size_t n) {
     if (n > has_.size()) {
       has_.resize(n, 0);
       v_.resize(n);
+      n_.resize(n, 0);
     }
   }
 
  private:
+  // 0: no bits; 1: kept beside the node's elements; 2 and 3: its sole
+  // value, 1 and 16 bits to a coordinate.
   std::vector<uint8_t> has_;
   std::vector<std::vector<uint64_t>> v_;
+  std::vector<size_t> n_;
 };
 
 class ValueReader {
@@ -939,7 +968,12 @@ class ValueReader {
   // with randomized()); null in a verifier's run.
   RandomEngine *rng = nullptr;
 
-  // The elements of node ID, which lies in field F.
+  // Node ID's packed bits when they are its sole value (a bit view's,
+  // PackedBitsMap::hold_sole), else null.
+  const std::vector<uint64_t> *sole_bits(size_t id) const {
+    return packed_bits.sole(id) ? packed_bits.find(id) : nullptr;
+  }
+  // The elements of node ID, which lies in field F and holds elements.
   template <class F>
   const std::vector<typename F::Elt> &get(size_t id) const {
     const auto [tag, p] = elements(id);
@@ -951,6 +985,122 @@ class ValueReader {
   // The elements of node ID: its field's tag (field_tag) and a pointer to
   // its std::vector<Elt>.
   virtual std::pair<const void *, const void *> elements(size_t id) const = 0;
+
+ protected:
+  // A read of node ID's elements, which a node whose sole value is packed
+  // bits has not: its readers read them with sole_bits.
+  void check_elements(size_t id) const {
+    if (packed_bits.sole(id))
+      throw std::logic_error("node " + std::to_string(id) +
+                             " is packed bits, not elements");
+  }
+};
+
+// The elements 0 and 1 of F of the first N packed bits B (bit i % 64 of
+// word i / 64), in chunks under a runner (util/parallel.h).
+template <class F>
+std::vector<typename F::Elt> unpack_bits(const F &f,
+                                         const std::vector<uint64_t> &b,
+                                         size_t n) {
+  using Elt = typename F::Elt;
+  if (b.size() < (n + 63) / 64)
+    throw std::logic_error("unpack_bits: fewer words than bits");
+  std::vector<Elt> out(n);
+  const Elt zero = f.zero(), one = f.one();
+  parallel::for_chunks(n, parallel::grain_for(n, parallel::kChunks),
+                       [&](size_t lo, size_t hi) {
+    for (size_t i = lo; i < hi; ++i)
+      out[i] = ct::select(ct::mask(b[i / 64] >> (i % 64)), one, zero);
+  });
+  return out;
+}
+
+// The packer of the designated subfield's words from their bits
+// (SubfieldWordPacker): word bit c the coefficient of beta_c. A word is the
+// sum of the basis elements beta_c of its set bits; in characteristic 2 a
+// sum is the XOR of the elements' units, so each word is a masked XOR of
+// the basis' units, branch-free in the bits.
+template <class F>
+SubfieldWordPacker<typename F::Elt> word_packer(const F &f) {
+  using Elt = typename F::Elt;
+  using U = ct::unit_of<Elt>;
+  constexpr size_t kUnits = ct::units_of<Elt>();
+  std::array<std::array<U, kUnits>, 16> basis{};
+  if constexpr (F::kCharacteristicTwo) {
+    for (size_t c = 0; c < 16; ++c) {
+      const Elt b = f.beta(c);
+      std::memcpy(basis[c].data(), &b, sizeof(Elt));
+    }
+    // The units' XOR is the field's sum.
+    std::array<U, kUnits> s{};
+    for (size_t i = 0; i < kUnits; ++i) s[i] = basis[1][i] ^ basis[2][i];
+    Elt x;
+    std::memcpy(&x, s.data(), sizeof(Elt));
+    check(x == f.addf(f.beta(1), f.beta(2)),
+          "word storage: the field's sum is not the XOR of its units");
+  }
+  return SubfieldWordPacker<Elt>(basis);
+}
+
+// Words 0 .. NW - 1 of the packed bits B (16 to a word, word_packer's PK)
+// into OUT, in chunks of at least kMinGrain groups of four words under a
+// runner (util/parallel.h); the boundaries depend on NW only.
+template <class Elt>
+void pack_words(const SubfieldWordPacker<Elt> &pk, const uint64_t *b,
+                size_t nw, Elt *out) {
+  constexpr size_t kMinGrain = 512;
+  const size_t ng = (nw + 3) / 4;
+  const size_t grain =
+      std::max(parallel::grain_for(ng, parallel::kChunks), kMinGrain);
+  parallel::for_chunks(ng, grain, [&](size_t g0, size_t g1) {
+    const size_t q1 = std::min(nw, 4 * g1);
+    pk.pack(b + g0, q1 - 4 * g0, out + 4 * g0);
+  });
+}
+
+// The elements of node ID in F (of object F) from its sole packed bits:
+// bits (unpack_bits) or words (pack_words).
+template <class F>
+std::vector<typename F::Elt> sole_elements(const F &f, const ValueReader &v,
+                                           size_t id) {
+  const std::vector<uint64_t> *b = v.sole_bits(id);
+  if (b == nullptr) throw std::logic_error("sole_elements: no sole bits");
+  const size_t per = v.packed_bits.sole_per(id);
+  const size_t n = v.packed_bits.sole_size(id) / per;
+  if (per == 1) return unpack_bits(f, *b, n);
+  std::vector<typename F::Elt> w(n);
+  if constexpr (F::kCharacteristicTwo) {
+    pack_words(word_packer(f), b->data(), n, w.data());
+  } else {
+    throw std::logic_error("sole_elements: words outside characteristic 2");
+  }
+  return w;
+}
+
+// Node ID's elements in F as a reader that takes elements reads them:
+// the stored ones in place, or a node's sole packed bits (a bit view's,
+// stored words') as elements in this reader's own vector (sole_elements
+// over F's object F).
+template <class F>
+class NodeElements {
+ public:
+  using Elt = typename F::Elt;
+  NodeElements(const ValueReader &v, const F &f, size_t id) {
+    if (v.sole_bits(id) != nullptr) {
+      own_ = sole_elements(f, v, id);
+      p_ = &own_;
+    } else {
+      p_ = &v.template get<F>(id);
+    }
+  }
+  NodeElements(const NodeElements &) = delete;
+  NodeElements &operator=(const NodeElements &) = delete;
+  const std::vector<Elt> &operator*() const { return *p_; }
+  const std::vector<Elt> *operator->() const { return p_; }
+
+ private:
+  std::vector<Elt> own_;
+  const std::vector<Elt> *p_;
 };
 
 // Host values of the nodes of one run, indexed by node id. MSG holds the
@@ -973,9 +1123,11 @@ struct ValueStore : ValueReader {
   // A Ref<F> names a node of field F, so the alternative is F's.
   template <class F>
   const std::vector<typename F::Elt> &get(size_t id) const {
+    this->check_elements(id);
     return S::template get<F>(value(id));
   }
   std::pair<const void *, const void *> elements(size_t id) const override {
+    this->check_elements(id);
     const Value &x = value(id);
     return S::dispatch(x.index(), [&](auto tag) {
       using G = typename decltype(tag)::type;
@@ -1059,42 +1211,11 @@ struct CoordDegrees {
   }
 };
 
-struct Node {
-  Kind kind;
-  std::string name;
-  int domain = -1;  // -1: belongs to the system (public values)
-  // The node's field: its index in the system's field set, and the field
-  // object (of that type).
-  size_t field = 0;
-  const void *fobj = nullptr;
-  size_t n = 0;
-  Type type{Base::kField};
-  std::vector<size_t> deps;   // dataflow dependencies
+// What few nodes have: a challenge's sampler, a public computation's degrees,
+// a statement bound, and the description bytes of a compile. A node holds
+// them behind one pointer (Node::extras), null when all are unset.
+struct NodeExtras {
   std::vector<size_t> tests;  // challenges only
-  long masked_by = -1;        // advice: the declared pad
-  Space pad_space = Space::kField;  // pads: declared masking space
-  // Pads of the subfield space: the subfield's stored degree (a type's
-  // degree; 0 is the designated subfield).
-  uint16_t pad_degree = 0;
-  bool auto_pad = false;              // pads allocated by compile()
-  // A pad of an unmasked message (Lowering::zero_pad; only the per-chunk
-  // MAC ablation, CompileProfile::unsound_per_chunk_mac, declares one): the
-  // core sets it to zero, so the message t = x + P is x itself.
-  bool zero_pad = false;
-  // A key pad (Lowering::key_pad; only the per-chunk MAC ablation declares
-  // one): uniform prover randomness that masks no message, which
-  // constraints and generators read directly (the MAC's key shares). The
-  // core draws it with the other pads, from the prover's random engine.
-  bool key_pad = false;
-  // A zero pad of an integer message (Lowering::range_message_pad; the
-  // MAC's modular tail declares one): when nonzero, the late value it
-  // masks is sent as an integer below MSG_RANGE in two bytes, and the
-  // verifier rejects a proof whose two bytes hold MSG_RANGE or more. At
-  // most 2^16.
-  uint32_t msg_range = 0;
-  // Pad copies: the map keeps the pad's masking space as the copy's type
-  // (compile() resolves it), and the map acts within one field.
-  bool copy_keeps_space = false, copy_same_field = false;
   // Challenges: "field", "subfield", or "field-minus-tables" (uniform in
   // the field minus a set U of public values, Domain::challenge_outside).
   std::string sampler;
@@ -1104,31 +1225,123 @@ struct Node {
   // Challenges: the lowering or library function that declared it
   // ("application" for the application's own).
   std::string origin;
-  // Extra description bytes (constants' values, derived expressions).
+  // Extra description bytes (constants' values, derived expressions), for
+  // the system digest of a compile: a witness pass writes none, and a
+  // runtime file keeps none.
   std::vector<uint8_t> descr;
-  // The value's shape (product n): how handles and closures index it. It
-  // does not enter the description; the relation is the same flat one.
-  std::vector<size_t> shape;
-  // A view a view operation made, not yet named (Ref::named).
-  bool auto_view = false;
-  // A public computation computed once per statement (Ref::cache).
-  bool cached = false;
   // A statement value's declared bound N (Ref::bounded): the statement is
   // well formed only when every coordinate's canonical integer lies in
   // [0, N - 1]. 0: no bound.
   Bound stmt_bound = 0;
-  // A public computation defined by an expression over public values,
-  // which both parties evaluate with the host emitter
-  // (compiler/public_expr.h), with no closure of its own.
-  bool expression = false;
   // A public expression's or public view's degree in each challenge it
   // reads, directly or through public expressions, coordinate by
   // coordinate (challenge_coord_degrees in expr.h): (challenge id,
   // degrees), in increasing id order.
   std::vector<std::pair<size_t, CoordDegrees>> challenge_degrees;
+  bool unset() const {
+    return tests.empty() && sampler.empty() && excludes.empty() &&
+           origin.empty() && descr.empty() && stmt_bound == 0 &&
+           challenge_degrees.empty();
+  }
+};
+
+// A node's extras, allocated when first set; a copy has its own.
+class OwnedExtras {
+ public:
+  OwnedExtras() = default;
+  OwnedExtras(const OwnedExtras &o)
+      : p_(o.p_ == nullptr ? nullptr : std::make_unique<NodeExtras>(*o.p_)) {}
+  OwnedExtras(OwnedExtras &&) noexcept = default;
+  OwnedExtras &operator=(OwnedExtras o) noexcept {
+    p_.swap(o.p_);
+    return *this;
+  }
+  const NodeExtras &get() const {
+    static const NodeExtras none;
+    return p_ == nullptr ? none : *p_;
+  }
+  NodeExtras &set() {
+    if (p_ == nullptr) p_ = std::make_unique<NodeExtras>();
+    return *p_;
+  }
+  // Drops the description bytes, and the block when nothing else is set.
+  void drop_descr() {
+    if (p_ == nullptr) return;
+    p_->descr = std::vector<uint8_t>();
+    if (p_->unset()) p_ = nullptr;
+  }
+
+ private:
+  std::unique_ptr<NodeExtras> p_;
+};
+
+// A system may hold hundreds of thousands of nodes, and a load holds the
+// relation's own twice (the declaration's and the file's), so a node keeps
+// inline only what most nodes set.
+struct Node {
+  Kind kind;
+  bool auto_pad = false;  // pads allocated by compile()
+  // A pad of an unmasked message (Lowering::zero_pad; only the per-chunk
+  // MAC ablation, CompileProfile::unsound_per_chunk_mac, declares one): the
+  // core sets it to zero, so the message t = x + P is x itself.
+  bool zero_pad = false;
+  // A key pad (Lowering::key_pad; only the per-chunk MAC ablation declares
+  // one): uniform prover randomness that masks no message, which
+  // constraints and generators read directly (the MAC's key shares). The
+  // core draws it with the other pads, from the prover's random engine.
+  bool key_pad = false;
+  // Pad copies: the map keeps the pad's masking space as the copy's type
+  // (compile() resolves it), and the map acts within one field.
+  bool copy_keeps_space = false, copy_same_field = false;
+  // A view a view operation made, not yet named (Ref::named).
+  bool auto_view = false;
+  // A public computation computed once per statement (Ref::cache).
+  bool cached = false;
+  // A public computation defined by an expression over public values,
+  // which both parties evaluate with the host emitter
+  // (compiler/public_expr.h), with no closure of its own.
+  bool expression = false;
   // A challenge a core realization draws (realization_challenge).
   bool realization = false;
+  Space pad_space = Space::kField;  // pads: declared masking space
+  // Pads of the subfield space: the subfield's stored degree (a type's
+  // degree; 0 is the designated subfield).
+  uint16_t pad_degree = 0;
+  Type type{Base::kField};
+  // A zero pad of an integer message (Lowering::range_message_pad; the
+  // MAC's modular tail declares one): when nonzero, the late value it
+  // masks is sent as an integer below MSG_RANGE in two bytes, and the
+  // verifier rejects a proof whose two bytes hold MSG_RANGE or more. At
+  // most 2^16.
+  uint32_t msg_range = 0;
+  int domain = -1;  // -1: belongs to the system (public values)
+  std::string name;
+  // The node's field: its index in the system's field set, and the field
+  // object (of that type).
+  size_t field = 0;
+  const void *fobj = nullptr;
+  size_t n = 0;
+  long masked_by = -1;       // advice: the declared pad
+  std::vector<size_t> deps;  // dataflow dependencies
+  // The value's shape (product n): how handles and closures index it. It
+  // does not enter the description; the relation is the same flat one.
+  std::vector<size_t> shape;
+  // Read and set through extras() and set_extras().
+  OwnedExtras owned_extras;
+
+  const NodeExtras &extras() const { return owned_extras.get(); }
+  // The extras to set, allocated by the first call.
+  NodeExtras &set_extras() { return owned_extras.set(); }
+  // Appends to the description the function NAME with its PARAMS.
+  void describe(const std::string &name, const std::vector<uint8_t> &params) {
+    std::vector<uint8_t> &d = set_extras().descr;
+    put_str(d, name);
+    put_u64(d, params.size());
+    d.insert(d.end(), params.begin(), params.end());
+  }
+  void drop_descr() { owned_extras.drop_descr(); }
 };
+using NodeList = compiler::ChunkedList<Node>;
 
 // Whether a challenge is drawn by a core realization: the cross-field MAC's
 // key, assert_in's alpha and its tuple-packing gamma, and the range lookups'
@@ -1144,12 +1357,12 @@ inline bool realization_challenge(const Node &n) {
 // Whether N is a public view (the system's wiring of public coordinates,
 // a reindex or slice of a public value): no closure of its own.
 inline bool public_view(const Node &n) {
-  return n.kind == Kind::kPublicCompute && n.origin == "view";
+  return n.kind == Kind::kPublicCompute && n.extras().origin == "view";
 }
 
 // The challenges the nodes IDS read, directly or through public
 // computations and derived views, in increasing order.
-inline std::vector<size_t> challenges_read(const std::vector<Node> &N,
+inline std::vector<size_t> challenges_read(const NodeList &N,
                                            const std::vector<size_t> &ids) {
   std::vector<bool> seen(N.size(), false);
   std::vector<size_t> stack(ids.begin(), ids.end()), out;
@@ -1176,20 +1389,109 @@ decltype(auto) with_field(const Node &n, Fn &&fn) {
   });
 }
 
-// The closures of a node: advice, derived, public compute and constants
-// evaluate; challenges decode from a label-separated stream.
+// The witness pass: a prover or verifier declares the relation's own
+// nodes and generators to load its runtime file (system.h's load), and the
+// file holds every constraint. A system built while a WitnessPass lives
+// records no constraint (SystemCore::witness), and holds a view's axes in
+// place of its entries (IndexArray).
+inline std::atomic<int> &witness_pass_depth() {
+  static std::atomic<int> d{0};
+  return d;
+}
+inline bool in_witness_pass() {
+  return witness_pass_depth().load(std::memory_order_relaxed) > 0;
+}
+class WitnessPass {
+ public:
+  WitnessPass() { ++witness_pass_depth(); }
+  ~WitnessPass() { --witness_pass_depth(); }
+  WitnessPass(const WitnessPass &) = delete;
+  WitnessPass &operator=(const WitnessPass &) = delete;
+};
+
+// The field object of type F a process holds for values of no domain
+// (the odd MAC's field), one per process; null for a field type without a
+// default object. A runtime file names it by its field type.
+template <class F>
+const F *process_field() {
+  if constexpr (std::is_default_constructible_v<F>) {
+    static const F *f = new F;
+    return f;
+  } else {
+    return nullptr;
+  }
+}
+
+namespace compiler {
+class RecipeTables;
+}  // namespace compiler
+// A node's generator as data (compiler/recipes.h): a registered kind that
+// writes its parameters to a runtime file and rebuilds the same closures
+// from them, so that a load builds the generator without the declaring
+// code.
+struct RecipeBase : std::enable_shared_from_this<RecipeBase> {
+  virtual ~RecipeBase() = default;
+  // The kind's registered tag.
+  virtual std::string tag() const = 0;
+  virtual void save(std::vector<uint8_t> &out,
+                    compiler::RecipeTables &t) const = 0;
+};
+
+// The closure of a node, one by its kind (advice, derived, public compute
+// and constants evaluate; a challenge samples; a public input accepts), and
+// the recipe that built it. Immutable, so copies share it: a loaded system
+// holds the relation's generators at a pointer each.
 template <class S>
-struct Generator {
-  std::function<typename S::Value(const ValueStore<S> &)> eval;
+class Generator {
+ public:
+  using Eval = std::function<typename S::Value(const ValueStore<S> &)>;
   // A challenge's sampler, on its stream and the values of earlier phases
   // (which a sampler outside a set U reads).
-  std::function<typename S::Value(RandomEngine &, const ValueStore<S> &)>
-      sample;
+  using Sample =
+      std::function<typename S::Value(RandomEngine &, const ValueStore<S> &)>;
   // A public input's statement codec: kAccepted, kRejected (the whole
   // value), or the index of the first row a per-row codec refuses; over the
-  // bytes of a Bytes statement.
-  std::function<long(const typename S::Value &)> accepts;
-  std::function<long(const std::vector<uint8_t> &)> accepts_bytes;
+  // bytes of a Bytes statement (AcceptsBytes).
+  using Accepts = std::function<long(const typename S::Value &)>;
+  using AcceptsBytes = std::function<long(const std::vector<uint8_t> &)>;
+  // A bit view's value as packed bits (NodeGen::bits).
+  using Bits = std::function<std::vector<uint64_t>(const ValueReader &)>;
+  using Closure =
+      std::variant<std::monostate, Eval, Sample, Accepts, AcceptsBytes, Bits>;
+
+  Generator() = default;
+  // RECIPE: null when no runtime file can hold the closure.
+  Generator(Closure fn, std::shared_ptr<const RecipeBase> recipe) {
+    if (fn.index() != 0 || recipe != nullptr)
+      body_ = std::make_shared<const Body>(
+          Body{std::move(fn), std::move(recipe)});
+  }
+
+  // Each closure, empty when the node has another or none.
+  const Eval &eval() const { return get<Eval>(); }
+  const Sample &sample() const { return get<Sample>(); }
+  const Accepts &accepts() const { return get<Accepts>(); }
+  const AcceptsBytes &accepts_bytes() const { return get<AcceptsBytes>(); }
+  const Bits &bits() const { return get<Bits>(); }
+  bool has_closure() const {
+    return body_ != nullptr && body_->fn.index() != 0;
+  }
+  const RecipeBase *recipe() const {
+    return body_ == nullptr ? nullptr : body_->recipe.get();
+  }
+
+ private:
+  struct Body {
+    Closure fn;
+    std::shared_ptr<const RecipeBase> recipe;
+  };
+  template <class Fn>
+  const Fn &get() const {
+    static const Fn none;
+    const Fn *f = body_ == nullptr ? nullptr : std::get_if<Fn>(&body_->fn);
+    return f == nullptr ? none : *f;
+  }
+  std::shared_ptr<const Body> body_;
 };
 constexpr long kAccepted = -1, kRejected = -2;
 
@@ -1202,7 +1504,80 @@ using ExcludedSet = std::function<std::function<bool(const typename F::Elt &)>(
 // The nodes, which handles reach.
 // A view coordinate: (node, coordinate), or kZeroCoordinate for a zero.
 constexpr size_t kZeroCoordinate = SIZE_MAX;
-using ViewSource = std::vector<std::pair<size_t, size_t>>;
+// The coordinates a view reads, in order, held as runs of one node.
+class ViewSource {
+ public:
+  using Coordinate = std::pair<size_t, size_t>;
+  ViewSource() = default;
+  ViewSource(const std::vector<Coordinate> &v) {  // NOLINT
+    for (const Coordinate &c : v) push_back(c);
+  }
+  void push_back(const Coordinate &c) { push(c.first, c.second, 1, 0); }
+  // Appends the N coordinates AT, AT + STEP, ... of node ID, or N zeros.
+  void push(size_t id, size_t at, size_t n, ptrdiff_t step) {
+    if (id == kZeroCoordinate) {
+      map_.append(compiler::SourceMap::kNone, n, 0);
+      return;
+    }
+    if (n == 0) return;
+    const size_t last = at + (n - 1) * size_t(step);
+    if (id >= compiler::kNoIndex || std::max(at, last) >= compiler::kNoIndex ||
+        step != int32_t(step))
+      fail("a view reads past 2^32 - 1 values or coordinates");
+    map_.append({uint32_t(id), uint32_t(at)}, n, int32_t(step));
+  }
+  // Appends the coordinates that the N coordinates AT, AT + STEP, ... of a
+  // view of SRC read.
+  void push_through(const ViewSource &src, size_t at, size_t n,
+                    ptrdiff_t step) {
+    src.map_.each_step(at, n, int32_t(step),
+                       [&](compiler::Source s, size_t m, int32_t t) {
+                         map_.append(s, m, t);
+                       });
+  }
+  size_t size() const { return map_.size(); }
+  bool empty() const { return map_.empty(); }
+  Coordinate operator[](size_t i) const { return coordinate(map_[i]); }
+  // FN(i, id, at, n, step) for the runs in order: coordinates i .. i + n - 1
+  // read at, at + step, ... of node id, or are zeros for kZeroCoordinate.
+  template <class Fn>
+  void each(Fn &&fn) const {
+    map_.each([&](size_t i, compiler::Source s, size_t n, int32_t step) {
+      const Coordinate c = coordinate(s);
+      fn(i, c.first, c.second, n, ptrdiff_t(step));
+    });
+  }
+  std::vector<Coordinate> list() const {
+    std::vector<Coordinate> out;
+    out.reserve(size());
+    each([&](size_t, size_t id, size_t at, size_t n, ptrdiff_t step) {
+      for (size_t k = 0; k < n; ++k)
+        out.push_back({id, at + k * size_t(step)});
+    });
+    return out;
+  }
+  // The nodes read, in order of first appearance.
+  std::vector<size_t> nodes() const {
+    std::vector<size_t> out;
+    size_t last = kZeroCoordinate;
+    each([&](size_t, size_t id, size_t, size_t, ptrdiff_t) {
+      if (id == kZeroCoordinate || id == last) return;
+      last = id;
+      if (std::find(out.begin(), out.end(), id) == out.end())
+        out.push_back(id);
+    });
+    return out;
+  }
+  // As a recipe holds them.
+  compiler::SourceMap map() const { return map_.compact(); }
+
+ private:
+  static Coordinate coordinate(compiler::Source s) {
+    if (s.zero()) return {kZeroCoordinate, 0};
+    return {s.value, s.at};
+  }
+  compiler::SourceMap map_;
+};
 
 // The choices of the lowerings and library gadgets, as plain data for the
 // plan export (plan_export.h). They restate what the system description
@@ -1678,7 +2053,7 @@ struct PlanRecords {
 
 class SystemCore;
 struct Graph {
-  std::vector<Node> nodes;
+  NodeList nodes;
   // The system the nodes belong to (system_core.h), which a predicate
   // finds through the handles it reads.
   SystemCore *system = nullptr;
@@ -1693,8 +2068,11 @@ struct Graph {
 // The nodes and their closures, which only the system and its domains add.
 template <class S>
 struct BasicGraph : Graph {
-  std::vector<Generator<S>> gens;
+  compiler::ChunkedList<Generator<S>> gens;
+  // Adds node N with closure G. A witness pass keeps no node description
+  // (NodeExtras::descr): only a compile's digest reads it.
   size_t add(Node n, Generator<S> g = {}) {
+    if (in_witness_pass()) n.drop_descr();
     nodes.push_back(std::move(n));
     gens.push_back(std::move(g));
     return nodes.size() - 1;
@@ -1723,14 +2101,207 @@ inline std::vector<size_t> strides_of(const std::vector<size_t> &dims) {
   return st;
 }
 
+// One axis of an index map: entry i of its COUNT entries adds I STEP, or
+// AT[i] when AT is not empty.
+struct AxisMap {
+  size_t count = 0, step = 0;
+  std::vector<size_t> at;
+  bool operator==(const AxisMap &) const = default;
+};
+// The index map over the axes AXES (row-major): the coordinate at (i_0, i_1,
+// ...) is FIRST plus each axis's term.
+inline std::vector<size_t> axes_map(const std::vector<AxisMap> &axes,
+                                    size_t first) {
+  size_t total = 1;
+  for (const AxisMap &x : axes) total *= x.count;
+  std::vector<size_t> out(total);
+  if (total == 0) return out;
+  // The last axis's run at FIRST, then each axis before it as copies of the
+  // block after it, shifted by that axis's terms.
+  auto term = [](const AxisMap &x, size_t i) {
+    return x.at.empty() ? i * x.step : x.at[i];
+  };
+  out[0] = first;
+  size_t block = 1;
+  for (size_t a = axes.size(); a-- > 0;) {
+    const AxisMap &x = axes[a];
+    for (size_t i = x.count; i-- > 0;) {
+      const size_t t = term(x, i);
+      size_t *to = out.data() + i * block;
+      for (size_t k = 0; k < block; ++k) to[k] = out[k] + t;
+    }
+    block *= x.count;
+  }
+  return out;
+}
+
+// The coordinates a view reads: its axes (AxisMap) and first index; or, for a
+// concatenation along an inner axis, its strips; else its entries. An empty
+// view is an empty list or has an axis of no entry.
+struct ViewIndex {
+  // A part of a concatenation: LEN of its coordinates, which follow FIRST,
+  // for each index of the axes before the concatenated one.
+  struct Strip {
+    size_t len = 0, first = 0;
+    bool operator==(const Strip &) const = default;
+  };
+  std::vector<AxisMap> axes;
+  size_t first = 0;
+  // When AXES and STRIPS are empty.
+  std::vector<size_t> list;
+  // When AXES is empty: for each o < OUTER, each strip's LEN coordinates
+  // from FIRST + o LEN. At least two strips, none empty, and OUTER > 1.
+  std::vector<Strip> strips;
+  size_t outer = 0;
+  bool operator==(const ViewIndex &) const = default;
+  // The entries FIRST, FIRST + 1, ..., N of them.
+  static ViewIndex run(size_t first, size_t n) {
+    ViewIndex m;
+    m.axes.push_back(AxisMap{n, 1, {}});
+    m.first = first;
+    return m;
+  }
+  bool regular() const { return !axes.empty() || !strips.empty(); }
+  size_t size() const {
+    if (!regular()) return list.size();
+    if (!strips.empty()) {
+      size_t n = 0;
+      for (const Strip &s : strips) n += outer * s.len;
+      return n;
+    }
+    size_t n = 1;
+    for (const AxisMap &x : axes) n *= x.count;
+    return n;
+  }
+  // Entry 0 of a nonempty map.
+  size_t front() const {
+    if (!regular()) return list[0];
+    if (!strips.empty()) return strips[0].first;
+    size_t j = first;
+    for (const AxisMap &x : axes) j += x.at.empty() ? 0 : x.at[0];
+    return j;
+  }
+  // The largest entry of a nonempty map.
+  size_t max() const {
+    if (!regular()) return *std::max_element(list.begin(), list.end());
+    size_t j = first;
+    for (const Strip &s : strips) j = std::max(j, s.first + outer * s.len - 1);
+    for (const AxisMap &x : axes)
+      j += x.at.empty() ? (x.count - 1) * x.step
+                        : *std::max_element(x.at.begin(), x.at.end());
+    return j;
+  }
+  // Whether entry i is entry 0 plus i for every i.
+  bool consecutive() const {
+    if (size() == 0) return true;
+    if (!regular()) {
+      for (size_t i = 1; i < list.size(); ++i)
+        if (list[i] != list[0] + i) return false;
+      return true;
+    }
+    if (!strips.empty()) return false;
+    size_t block = 1;
+    for (size_t a = axes.size(); a-- > 0;) {
+      const AxisMap &x = axes[a];
+      if (x.at.empty()) {
+        if (x.count > 1 && x.step != block) return false;
+      } else {
+        for (size_t i = 1; i < x.count; ++i)
+          if (x.at[i] != x.at[0] + i * block) return false;
+      }
+      block *= x.count;
+    }
+    return true;
+  }
+  std::vector<size_t> entries() const {
+    if (strips.empty()) return regular() ? axes_map(axes, first) : list;
+    std::vector<size_t> out(size());
+    size_t *to = out.data();
+    for (size_t o = 0; o < outer; ++o)
+      for (const Strip &s : strips)
+        for (size_t k = 0; k < s.len; ++k) *to++ = s.first + o * s.len + k;
+    return out;
+  }
+  // The entries as runs, in order: FN(start, count, step) for the entries
+  // start, start + step, ..., each run extended while the next entry
+  // continues it. STEP may be negative, and is 0 for a run of one entry. It
+  // makes no list of the entries.
+  template <class Fn>
+  void for_runs(Fn &&fn) const {
+    size_t start = 0, count = 0;
+    ptrdiff_t step = 0;
+    // The next entries are A, A + T, ..., M of them.
+    auto add = [&](size_t a, size_t m, ptrdiff_t t) {
+      while (m != 0) {
+        if (count == 0) {
+          start = a, count = m, step = m == 1 ? 0 : t;
+          return;
+        }
+        if (count == 1) step = ptrdiff_t(a - start);
+        if (a != start + count * size_t(step)) {
+          fn(start, count, step);
+          count = 0;
+          continue;
+        }
+        if (m == 1 || t == step) {
+          count += m;
+          return;
+        }
+        ++count;
+        a += size_t(t);
+        --m;
+      }
+    };
+    if (!regular()) {
+      for (size_t j : list) add(j, 1, 0);
+    } else if (!strips.empty()) {
+      for (size_t o = 0; o < outer; ++o)
+        for (const Strip &s : strips) add(s.first + o * s.len, s.len, 1);
+    } else if (size() != 0) {
+      // Adjacent axes that continue one another as one, and no axis of one
+      // entry.
+      std::vector<AxisMap> x;
+      size_t base = first;
+      for (const AxisMap &y : axes) {
+        if (y.count == 1) {
+          base += y.at.empty() ? 0 : y.at[0];
+        } else if (!x.empty() && x.back().at.empty() && y.at.empty() &&
+                   x.back().step == y.count * y.step) {
+          x.back().count *= y.count;
+          x.back().step = y.step;
+        } else {
+          x.push_back(y);
+        }
+      }
+      if (x.empty()) x.push_back({1, 0, {}});
+      const AxisMap &in = x.back();
+      std::vector<size_t> i(x.size() - 1, 0);
+      auto term = [&](size_t a) {
+        return x[a].at.empty() ? i[a] * x[a].step : x[a].at[i[a]];
+      };
+      for (;;) {
+        size_t j = base;
+        for (size_t a = 0; a < i.size(); ++a) j += term(a);
+        if (in.at.empty())
+          add(j, in.count, ptrdiff_t(in.step));
+        else
+          for (size_t k : in.at) add(j + k, 1, 0);
+        size_t a = i.size();
+        while (a > 0 && ++i[a - 1] == x[a - 1].count) i[--a] = 0;
+        if (a == 0) break;
+      }
+    }
+    if (count != 0) fn(start, count, step);
+  }
+};
+
 // Broadcasting (the rules of NumPy): FROM, aligned on the trailing axes,
 // has each axis equal to TO's or 1, and no more axes. The flat coordinate
 // of FROM that coordinate i of TO reads; empty when FROM equals TO (the
 // identity). A shape that does not broadcast is a CompileError naming WHAT.
-inline std::vector<size_t> broadcast_map(const std::vector<size_t> &to,
-                                         const std::vector<size_t> &from,
-                                         const std::string &what) {
-  if (from == to) return {};
+inline ViewIndex broadcast_axes(const std::vector<size_t> &to,
+                               const std::vector<size_t> &from,
+                               const std::string &what) {
   auto str = [](const std::vector<size_t> &d) {
     std::string s = "[";
     for (size_t a = 0; a < d.size(); ++a)
@@ -1745,21 +2316,17 @@ inline std::vector<size_t> broadcast_map(const std::vector<size_t> &to,
       fail(what + ": shape " + str(from) + " does not broadcast to " +
            str(to));
   const auto fst = strides_of(from);
-  size_t total = 1;
-  for (size_t x : to) total *= x;
-  std::vector<size_t> map(total);
-  std::vector<size_t> ix(to.size(), 0);
-  for (size_t i = 0; i < total; ++i) {
-    size_t at = 0;
-    for (size_t a = 0; a < from.size(); ++a)
-      if (from[a] != 1) at += ix[off + a] * fst[a];
-    map[i] = at;
-    for (size_t a = to.size(); a-- > 0;) {
-      if (++ix[a] < to[a]) break;
-      ix[a] = 0;
-    }
-  }
-  return map;
+  ViewIndex m;
+  m.axes.resize(to.size());
+  for (size_t a = 0; a < to.size(); ++a)
+    m.axes[a] = {to[a], a < off || from[a - off] == 1 ? 0 : fst[a - off], {}};
+  return m;
+}
+inline std::vector<size_t> broadcast_map(const std::vector<size_t> &to,
+                                         const std::vector<size_t> &from,
+                                         const std::string &what) {
+  if (from == to) return {};
+  return broadcast_axes(to, from, what).entries();
 }
 
 // The index maps of the views that handles, affine expressions and
@@ -1768,7 +2335,7 @@ inline std::vector<size_t> broadcast_map(const std::vector<size_t> &to,
 // CompileError naming WHAT.
 struct ViewMap {
   std::vector<size_t> dims;
-  std::vector<size_t> idx;
+  ViewIndex idx;
 };
 namespace view_maps {
 inline void check_axis(const std::vector<size_t> &d, size_t axis,
@@ -1777,28 +2344,18 @@ inline void check_axis(const std::vector<size_t> &d, size_t axis,
     throw CompileError(std::string(what) + ": no axis " + std::to_string(axis) +
                        " in a value of rank " + std::to_string(d.size()));
 }
-// The view of dims OUT whose coordinate at index ix reads D at SRC(ix), an
-// index of D.
-template <class Src>
-ViewMap select(const std::vector<size_t> &d, std::vector<size_t> out,
-               Src src) {
+// The axes of a value of dims D, read in place.
+inline std::vector<AxisMap> axes_of(const std::vector<size_t> &d) {
   const auto st = strides_of(d);
-  size_t total = 1;
-  for (size_t x : out) total *= x;
+  std::vector<AxisMap> x(d.size());
+  for (size_t a = 0; a < d.size(); ++a) x[a] = {d[a], st[a], {}};
+  return x;
+}
+inline ViewMap view_of(std::vector<AxisMap> axes, size_t first = 0) {
   ViewMap v;
-  v.idx.reserve(total);
-  std::vector<size_t> ix(out.size(), 0);
-  for (size_t k = 0; k < total; ++k) {
-    const std::vector<size_t> jx = src(ix);
-    size_t at = 0;
-    for (size_t a = 0; a < d.size(); ++a) at += jx[a] * st[a];
-    v.idx.push_back(at);
-    for (size_t a = out.size(); a-- > 0;) {
-      if (++ix[a] < out[a]) break;
-      ix[a] = 0;
-    }
-  }
-  v.dims = std::move(out);
+  for (const AxisMap &x : axes) v.dims.push_back(x.count);
+  v.idx.axes = std::move(axes);
+  v.idx.first = first;
   return v;
 }
 // out[i] = x[i - k] along AXIS, cyclically (K may be negative).
@@ -1808,26 +2365,26 @@ inline ViewMap rotate(const std::vector<size_t> &d, long k, size_t axis) {
   if (m == 0) throw CompileError("rotate: an empty axis");
   const long lm = static_cast<long>(m);
   const size_t s = static_cast<size_t>(((k % lm) + lm) % lm);
-  return select(d, d, [&](std::vector<size_t> ix) {
-    ix[axis] = (ix[axis] + m - s) % m;
-    return ix;
-  });
+  auto x = axes_of(d);
+  for (size_t i = 0; i < m; ++i)
+    x[axis].at.push_back((i + m - s) % m * x[axis].step);
+  return view_of(x);
 }
 // The indices IDX of AXIS, in order.
 inline ViewMap reindex(const std::vector<size_t> &d,
-                    const std::vector<size_t> &idx, size_t axis) {
+                       const std::vector<size_t> &idx, size_t axis) {
   check_axis(d, axis, "reindex");
-  for (size_t j : idx)
+  auto x = axes_of(d);
+  x[axis].count = idx.size();
+  x[axis].at.reserve(idx.size());
+  for (size_t j : idx) {
     if (j >= d[axis])
       throw CompileError("reindex: index " + std::to_string(j) + " past the " +
                          std::to_string(d[axis]) + " entries of axis " +
                          std::to_string(axis));
-  auto out = d;
-  out[axis] = idx.size();
-  return select(d, out, [&](std::vector<size_t> ix) {
-    ix[axis] = idx[ix[axis]];
-    return ix;
-  });
+    x[axis].at.push_back(j * x[axis].step);
+  }
+  return view_of(x);
 }
 // Indices [B, E) of AXIS.
 inline ViewMap slice(const std::vector<size_t> &d, size_t axis, size_t b,
@@ -1836,41 +2393,28 @@ inline ViewMap slice(const std::vector<size_t> &d, size_t axis, size_t b,
     throw CompileError("slice: [" + std::to_string(b) + ", " +
                        std::to_string(e) + ") of axis " +
                        std::to_string(axis) + " is out of range");
-  auto out = d;
-  out[axis] = e - b;
-  return select(d, out, [&](std::vector<size_t> ix) {
-    ix[axis] += b;
-    return ix;
-  });
+  auto x = axes_of(d);
+  x[axis].count = e - b;
+  return view_of(x, b * x[axis].step);
 }
 // Index I of AXIS; the axis is dropped (a scalar keeps rank 1).
 inline ViewMap at(const std::vector<size_t> &d, size_t axis, size_t i) {
   if (axis >= d.size() || i >= d[axis])
     throw CompileError("at: index " + std::to_string(i) + " of axis " +
                        std::to_string(axis) + " is out of range");
-  auto out = d;
-  out[axis] = 1;
-  ViewMap v = select(d, out, [&](std::vector<size_t> ix) {
-    ix[axis] = i;
-    return ix;
-  });
-  v.dims.erase(v.dims.begin() + long(axis));
-  if (v.dims.empty()) v.dims = {1};
-  return v;
+  auto x = axes_of(d);
+  const size_t first = i * x[axis].step;
+  x.erase(x.begin() + long(axis));
+  if (x.empty()) x = {{1, 0, {}}};
+  return view_of(x, first);
 }
 // AXIS moved to the last position, the other axes in order.
 inline ViewMap axis_last(const std::vector<size_t> &d, size_t axis) {
-  std::vector<size_t> out;
-  for (size_t a = 0; a < d.size(); ++a)
-    if (a != axis) out.push_back(d[a]);
-  out.push_back(d.at(axis));
-  return select(d, out, [&](const std::vector<size_t> &ix) {
-    std::vector<size_t> jx(d.size());
-    for (size_t a = 0, o = 0; a < d.size(); ++a)
-      if (a != axis) jx[a] = ix[o++];
-    jx[axis] = ix.back();
-    return jx;
-  });
+  auto x = axes_of(d);
+  const AxisMap last = x.at(axis);
+  x.erase(x.begin() + long(axis));
+  x.push_back(last);
+  return view_of(x);
 }
 // Parts of dims DIMS[0], DIMS[1], ... along AXIS (their other axes
 // agree): the index is into the parts' coordinates, one after another.
@@ -1881,45 +2425,34 @@ inline ViewMap concat(const std::vector<std::vector<size_t>> &dims,
   check_axis(da, axis, "concat");
   auto out = da;
   out[axis] = 0;
-  // The part and the offset along AXIS of each index of the output axis,
-  // and each part's first coordinate and strides.
-  std::vector<std::pair<size_t, size_t>> along;
-  std::vector<size_t> first;
-  std::vector<std::vector<size_t>> strides;
-  size_t at0 = 0;
-  for (size_t p = 0; p < dims.size(); ++p) {
-    const auto &d = dims[p];
+  // Each part is read in runs, one per index of the axes before AXIS; a run
+  // covers the part's axis AXIS and the axes after it.
+  std::vector<ViewIndex::Strip> strips;
+  size_t outer = 1, at0 = 0;
+  for (size_t a = 0; a < axis; ++a) outer *= da[a];
+  for (const auto &d : dims) {
     if (d.size() != da.size())
       throw CompileError("concat: the parts' ranks differ");
     for (size_t a = 0; a < d.size(); ++a)
       if (a != axis && d[a] != da[a])
         throw CompileError("concat: the parts differ on axis " +
                            std::to_string(a));
-    for (size_t i = 0; i < d[axis]; ++i) along.push_back({p, i});
     out[axis] += d[axis];
-    first.push_back(at0);
-    strides.push_back(strides_of(d));
-    size_t n = 1;
-    for (size_t x : d) n *= x;
-    at0 += n;
+    size_t r = 1;
+    for (size_t a = axis; a < d.size(); ++a) r *= d[a];
+    if (r != 0) strips.push_back({r, at0});
+    at0 += outer * r;
   }
   ViewMap v;
-  v.dims = out;
-  std::vector<size_t> ix(out.size(), 0);
-  size_t total = 1;
-  for (size_t x : out) total *= x;
-  v.idx.reserve(total);
-  for (size_t k = 0; k < total; ++k) {
-    const auto [p, i] = along[ix[axis]];
-    size_t at = first[p];
-    for (size_t a = 0; a < out.size(); ++a)
-      at += (a == axis ? i : ix[a]) * strides[p][a];
-    v.idx.push_back(at);
-    for (size_t a = out.size(); a-- > 0;) {
-      if (++ix[a] < out[a]) break;
-      ix[a] = 0;
-    }
+  v.dims = std::move(out);
+  // Along the leading axis the parts follow one another, and a lone part is
+  // read in place.
+  if (outer <= 1 || strips.size() <= 1) {
+    v.idx.axes.push_back(AxisMap{at0, 1, {}});
+    return v;
   }
+  v.idx.strips = std::move(strips);
+  v.idx.outer = outer;
   return v;
 }
 // A of dims DA and B of dims DB along AXIS: the index is into A's
@@ -2168,9 +2701,7 @@ struct Ref : Expr<F, T> {
       throw CompileError("slice: [" + std::to_string(b) + ", " +
                          std::to_string(e) + ") of axis " +
                          std::to_string(axis) + " is out of range");
-    auto out = d;
-    out[axis] = e - b;
-    return select(out, [&](std::vector<size_t> &ix) { ix[axis] += b; });
+    return view_of(view_maps::slice(d, axis, b, e));
   }
   // Index I of axis AXIS; the axis is dropped.
   Ref at(size_t axis, size_t i) const {
@@ -2178,12 +2709,12 @@ struct Ref : Expr<F, T> {
     if (axis >= d.size() || i >= d[axis])
       throw CompileError("at: index " + std::to_string(i) + " of axis " +
                          std::to_string(axis) + " is out of range");
-    auto out = d;
-    out[axis] = 1;
-    Ref r = select(out, [&](std::vector<size_t> &ix) { ix[axis] = i; });
-    out.erase(out.begin() + long(axis));
-    if (out.empty()) out = {1};
-    r.shape = out;
+    // The view node keeps the axis, of length 1; the handle drops it.
+    ViewMap v = view_maps::slice(d, axis, i, i + 1);
+    Ref r = view_of(v);
+    v.dims.erase(v.dims.begin() + long(axis));
+    if (v.dims.empty()) v.dims = {1};
+    r.shape = std::move(v.dims);
     r.sync();
     return r;
   }
@@ -2194,17 +2725,16 @@ struct Ref : Expr<F, T> {
   Ref reverse(size_t axis) const {
     auto d = dims();
     if (axis >= d.size()) throw CompileError("reverse: no such axis");
-    return select(d, [&](std::vector<size_t> &ix) {
-      ix[axis] = d[axis] - 1 - ix[axis];
-    });
+    std::vector<size_t> back(d[axis]);
+    for (size_t i = 0; i < back.size(); ++i) back[i] = back.size() - 1 - i;
+    return view_of(view_maps::reindex(d, back, axis));
   }
   // The coordinates, then zeros up to M (rank 1).
   Ref zero_extend(size_t m) const {
     if (m < n) throw CompileError("zero_extend: shorter than the value");
     ViewSource src;
-    for (size_t i = 0; i < m; ++i)
-      src.push_back(i < n ? std::make_pair(id, i)
-                          : std::make_pair(kZeroCoordinate, size_t(0)));
+    src.push(id, 0, n, 1);
+    src.push(kZeroCoordinate, 0, m - n, 0);
     return view_of(src, {m});
   }
   // A general index map (NumPy's fancy indexing of the flattened value):
@@ -2223,9 +2753,7 @@ struct Ref : Expr<F, T> {
                            " past the " + std::to_string(d[axis]) +
                            " entries of axis " + std::to_string(axis) +
                            " of '" + g->nodes.at(id).name + "'");
-    auto out = d;
-    out[axis] = idx.size();
-    return select(out, [&](std::vector<size_t> &ix) { ix[axis] = idx[ix[axis]]; });
+    return view_of(view_maps::reindex(d, idx, axis));
   }
   // The same with a public index array of any rank (a std::vector, or a
   // std::array or C array of integers): the view has IDX's shape.
@@ -2252,11 +2780,7 @@ struct Ref : Expr<F, T> {
   // A cyclic shift along AXIS, out[i] = x[i - k]: a positive K moves the
   // entries toward higher indices (NumPy's roll, Keccak's ROT). A view.
   Ref rotate(long k, size_t axis) const {
-    const ViewMap v = view_maps::rotate(dims(), k, axis);
-    ViewSource src;
-    src.reserve(v.idx.size());
-    for (size_t j : v.idx) src.push_back({id, j});
-    return view_of(src, v.dims);
+    return view_of(view_maps::rotate(dims(), k, axis));
   }
   // This value followed by Y along AXIS (the other axes agree): a view of
   // both (concat_along).
@@ -2325,9 +2849,9 @@ struct Ref : Expr<F, T> {
     if (bound == 0 || !characteristic_above(*f, bound - 1))
       throw CompileError("bounded: the bound of '" + nd.name +
                          "' is not in [1, p]");
-    if (nd.stmt_bound != 0)
+    if (nd.extras().stmt_bound != 0)
       throw CompileError("bounded: '" + nd.name + "' already has a bound");
-    nd.stmt_bound = bound;
+    nd.set_extras().stmt_bound = bound;
     return *this;
   }
   // The node's name (a plan record names the values it reads).
@@ -2363,29 +2887,13 @@ struct Ref : Expr<F, T> {
   }
 
  private:
-  // A view of shape OUT whose coordinate at index ix reads this value at
-  // MAP(ix).
-  template <class Map>
-  Ref select(const std::vector<size_t> &out, Map map) const {
-    const auto d = dims();
-    const auto st = strides_of(d);
-    size_t total = 1;
-    for (size_t x : out) total *= x;
+  // The view V of this value.
+  Ref view_of(const ViewMap &v) const {
     ViewSource src;
-    src.reserve(total);
-    std::vector<size_t> ix(out.size(), 0);
-    for (size_t k = 0; k < total; ++k) {
-      std::vector<size_t> jx = ix;
-      map(jx);
-      size_t at = 0;
-      for (size_t a = 0; a < d.size(); ++a) at += jx[a] * st[a];
-      src.push_back({id, at});
-      for (size_t a = out.size(); a-- > 0;) {
-        if (++ix[a] < out[a]) break;
-        ix[a] = 0;
-      }
-    }
-    return view_of(src, out);
+    v.idx.for_runs([&](size_t start, size_t count, ptrdiff_t step) {
+      src.push(id, start, count, step);
+    });
+    return view_of(src, v.dims);
   }
 
  public:
@@ -2454,7 +2962,7 @@ Ref<F, WiredType<T...>, WiredPlace<P...>> concat_parts(Ref<F, T, P>... parts) {
         !std::equal(d.begin() + 1, d.end(), dims.begin() + 1))
       throw CompileError("concat: the parts' trailing axes differ");
     lead += d[0];
-    for (size_t i = 0; i < p.n; ++i) src.push_back({p.id, i});
+    src.push(p.id, 0, p.n, 1);
   }
   dims[0] = lead;
   return internal::wired(src, dims, parts...);
@@ -2495,10 +3003,17 @@ Ref<F, WiredType<T1, T2>, WiredPlace<P1, P2>> concat_along(
     const Ref<F, T1, P1> &x, const Ref<F, T2, P2> &y, size_t axis) {
   const ViewMap v = view_maps::concat(x.dims(), y.dims(), axis);
   ViewSource src;
-  src.reserve(v.idx.size());
-  for (size_t j : v.idx)
-    src.push_back(j < x.n ? std::make_pair(x.id, j)
-                          : std::make_pair(y.id, j - x.n));
+  v.idx.for_runs([&](size_t start, size_t count, ptrdiff_t step) {
+    // A run's coordinates in X, then in Y, or the other way round.
+    while (count != 0) {
+      const bool in_x = start < x.n;
+      size_t m = 1;
+      while (m < count && (start + m * size_t(step) < x.n) == in_x) ++m;
+      src.push(in_x ? x.id : y.id, in_x ? start : start - x.n, m, step);
+      start += m * size_t(step);
+      count -= m;
+    }
+  });
   return internal::wired(src, v.dims, x, y);
 }
 
@@ -2518,7 +3033,6 @@ Ref<F, T, P> gather(const std::vector<Ref<F, T, P>> &parts,
                     const std::vector<Coord> &idx, Shape shape = {}) {
   if (parts.empty()) throw CompileError("gather: no parts");
   ViewSource src;
-  src.reserve(idx.size());
   for (const Coord &c : idx) {
     if (c.part == kZeroCoordinate) {
       src.push_back({kZeroCoordinate, 0});
@@ -2546,37 +3060,28 @@ Ref<F, T, P> concat(const std::vector<Ref<F, T, P>> &parts,
   std::vector<size_t> out = parts[0].dims();
   if (axis >= out.size())
     throw CompileError("concat: no axis " + std::to_string(axis));
-  // The part and the offset along AXIS of each index of the output axis.
-  std::vector<std::pair<size_t, size_t>> along;
-  for (size_t p = 0; p < parts.size(); ++p) {
-    const auto d = parts[p].dims();
+  out[axis] = 0;
+  for (const auto &part : parts) {
+    const auto d = part.dims();
     if (d.size() != out.size())
       throw CompileError("concat: the parts' ranks differ");
     for (size_t a = 0; a < d.size(); ++a)
       if (a != axis && d[a] != out[a])
         throw CompileError("concat: the parts differ on axis " +
                            std::to_string(a));
-    for (size_t i = 0; i < d[axis]; ++i) along.push_back({p, i});
+    out[axis] += d[axis];
   }
-  out[axis] = along.size();
-  std::vector<Coord> idx;
-  std::vector<size_t> ix(out.size(), 0);
-  const size_t total = Shape(out).size();
-  idx.reserve(total);
-  for (size_t k = 0; k < total; ++k) {
-    const auto [p, i] = along[ix[axis]];
-    auto jx = ix;
-    jx[axis] = i;
-    const auto st = strides_of(parts[p].dims());
-    size_t at = 0;
-    for (size_t a = 0; a < jx.size(); ++a) at += jx[a] * st[a];
-    idx.push_back({p, at});
-    for (size_t a = out.size(); a-- > 0;) {
-      if (++ix[a] < out[a]) break;
-      ix[a] = 0;
+  // Per index of the axes before AXIS, each part's coordinates there, which
+  // follow one another.
+  size_t outer = 1;
+  for (size_t a = 0; a < axis; ++a) outer *= out[a];
+  ViewSource src;
+  for (size_t o = 0; o < outer; ++o)
+    for (const auto &part : parts) {
+      const size_t len = part.n / outer;
+      src.push(part.id, o * len, len, 1);
     }
-  }
-  return gather(parts, idx, Shape(out));
+  return parts[0].view_of(src, std::move(out));
 }
 
 template <class X>
@@ -3140,6 +3645,64 @@ class PadMap {
       return y;
     };
     return m;
+  }
+
+  // The map NAME with PARAMS and TYPE (name(), params(), type()) from FS
+  // into FD, as its factory made it: a runtime file's pad copy
+  // (compiler/recipes.h). A CompileError when no factory makes it.
+  static PadMap rebuild(const std::string &name,
+                        const std::vector<uint8_t> &params, Type type,
+                        const FS &fs, const FD &fd) {
+    size_t at = 0;
+    auto u64 = [&]() {
+      if (params.size() < at + 8)
+        throw CompileError("PadMap::rebuild: the parameters of '" + name +
+                           "' do not read");
+      uint64_t x = 0;
+      for (size_t i = 0; i < 8; ++i) x |= uint64_t(params[at + i]) << (8 * i);
+      at += 8;
+      return x;
+    };
+    std::optional<PadMap> m;
+    if constexpr (std::is_same_v<FS, FD>) {
+      if (name == "identity") m = identity();
+      if (name == "affine") {
+        const size_t rows = size_t(u64()), cols = size_t(u64());
+        if (rows > params.size() || cols > params.size() ||
+            params.size() != 16 + (rows * cols + rows) * FD::kBytes)
+          throw CompileError("PadMap::rebuild: the affine map's parameters");
+        Out mat, c;
+        for (size_t i = 0; i < rows * cols + rows; ++i) {
+          auto e = fd.of_bytes_field(params.data() + at);
+          if (!e) throw CompileError("PadMap::rebuild: an affine entry");
+          at += FD::kBytes;
+          (i < rows * cols ? mat : c).push_back(*e);
+        }
+        m = affine(fd, rows, cols, std::move(mat), std::move(c));
+      }
+    }
+    if constexpr (FS::kCharacteristicTwo) {
+      if (name == "polynomial_bits") m = polynomial_bits(fd);
+    }
+    if constexpr (!FS::kCharacteristicTwo && FD::kCharacteristicTwo) {
+      if (name == "canonical_bits") {
+        const size_t bits = size_t(u64()), coords = size_t(u64()),
+                     stride = size_t(u64());
+        m = canonical_bits(fs, fd, bits, coords, stride);
+      }
+    }
+    if constexpr (FS::kCharacteristicTwo && !FD::kCharacteristicTwo) {
+      if (name == "masked_bits") {
+        (void)u64();
+        m = masked_bits(fd, uint32_t(u64()), type);
+      }
+    }
+    (void)fs;
+    if (!m || m->params_ != params || m->type_.base != type.base ||
+        m->type_.degree != type.degree)
+      throw CompileError("PadMap::rebuild: no map '" + name +
+                         "' with these parameters between these fields");
+    return std::move(*m);
   }
 
   const std::string &name() const { return name_; }

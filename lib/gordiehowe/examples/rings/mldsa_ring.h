@@ -135,77 +135,92 @@ struct RingRows {
   Ref<AF, Subfield<>, Public> mu;
 };
 
-// The rows of the ring statement ST at the parameter set S, in the scope s.
-// DECODE_ID and DECODE name and compute a member's key part from its
-// pkEncode (kKeyCells<S> canonical integers below q); the decode runs once
-// per ring (cache). The per-member work (tr, the decode, mu) splits over
-// the members (member_rows).
-template <class S, class DH, class DA, class Decode,
-          class HF = std::decay_t<decltype(std::declval<DH &>().field())>,
-          class AF = std::decay_t<decltype(std::declval<DA &>().field())>>
-RingRows<HF, AF> ring_rows(
-    const Scope &s, DH &H, DA &A,
-    const typename MLDSARingInputs<S>::template Statement<In> &st,
-    const Computes &decode_id, Decode decode) {
-  using HElt = typename HF::Elt;
-  using AElt = typename AF::Elt;
-  constexpr size_t kPkBytes = S::kPkBytes, kCells = kKeyCells<S>;
-  const auto &pk = st.pk;
-  const auto &msg = st.msg;
-  const auto &ctx = st.ctx;
-  const size_t R = pk.dims().at(0);
-  const size_t msg_bytes = msg.dims().at(0);
-  const size_t ctx_bytes = ctx.dims().at(0);
-  if (ctx_bytes > 255) fail("ring_rows: a context of over 255 bytes");
-  if (R < 2) fail("ring_rows: a ring of fewer than two members");
-  const HF *ph = &H.field();
-  const AF *pa = &A.field();
-  RingRows<HF, AF> rows;
-  // tr_j, its bytes in the elements' serialization.
-  rows.tr =
-      s[H].pub(Field{}, "tr", Shape{R, tr_elements<HF>}, depends_on(pk),
-               computes("shake256", {kTrBytes, R}),
-               [ph, R](const std::vector<uint8_t> &keys) {
-                 constexpr size_t W = tr_elements<HF>;
-                 return member_rows<HElt>(
-                     R, W, [&](size_t b, size_t end, auto &&put) {
-                       const ::proofs::Shake256 sh;
-                       for (size_t j = b; j < end; ++j) {
-                         std::array<uint8_t, W * HF::kBytes> t{};
-                         sh(keys.data() + j * kPkBytes, kPkBytes, t.data(),
-                            kTrBytes);
-                         for (size_t e = 0; e < W; ++e)
-                           put(j * W + e,
-                               *ph->of_bytes_field(t.data() + e * HF::kBytes));
-                       }
-                     });
-               })
-          .cache();
-  rows.keys =
-      s[A].pub(Subfield{}, "keys", Shape{R, kCells}, depends_on(pk),
-               decode_id,
-               [pa, R, decode](const std::vector<uint8_t> &keys) {
-                 return member_rows<AElt>(
-                     R, kCells, [&](size_t b, size_t end, auto &&put) {
-                       for (size_t j = b; j < end; ++j) {
-                         const std::vector<uint8_t> key(
-                             keys.begin() + long(j * kPkBytes),
-                             keys.begin() + long((j + 1) * kPkBytes));
-                         const auto row = decode(key);
-                         if (row.size() != kCells)
-                           throw std::runtime_error(
-                               "ring_rows: a key row of another width");
-                         for (size_t k = 0; k < kCells; ++k)
-                           put(j * kCells + k, pa->of_scalar(row[k]));
-                       }
-                     });
-               })
-          .cache();
-  // mu_j from tr_j, the message and the context, as 22-bit limbs.
-  auto limbs = [ph, pa, R](const Tensor<HElt> &tr,
-                           const std::vector<uint8_t> &m,
-                           const std::vector<uint8_t> &c) {
-    return member_rows<AElt>(
+// The closures of ring_rows as kinds (compiler/recipes.h), so a verifier
+// that runs no relation code has them. Each runs on the members in chunks
+// (member_rows).
+namespace ring_recipes {
+// tr_j = SHAKE256(pk_j) for the R members' keys, in H's field (the node's
+// own), its bytes in the elements' serialization.
+template <class S>
+struct Tr {
+  struct Params {
+    uint64_t R = 0;
+    template <class A>
+    void fields(A &a) {
+      a(R);
+    }
+  };
+  template <class HF>
+  static auto make(const Params &p, const HF &f, const compiler::RecipeEnv &) {
+    using HElt = typename HF::Elt;
+    const HF *ph = &f;
+    const size_t R = p.R;
+    return [ph, R](const std::vector<uint8_t> &keys) {
+      constexpr size_t W = tr_elements<HF>;
+      return member_rows<HElt>(R, W, [&](size_t b, size_t end, auto &&put) {
+        const ::proofs::Shake256 sh;
+        for (size_t j = b; j < end; ++j) {
+          std::array<uint8_t, W * HF::kBytes> t{};
+          sh(keys.data() + j * S::kPkBytes, S::kPkBytes, t.data(), kTrBytes);
+          for (size_t e = 0; e < W; ++e)
+            put(j * W + e, *ph->of_bytes_field(t.data() + e * HF::kBytes));
+        }
+      });
+    };
+  }
+};
+// The members' key parts, DECODE of each member's pkEncode (kKeyCells<S>
+// canonical integers below q), in A's field (the node's own).
+template <class S, auto Decode>
+struct Keys {
+  struct Params {
+    uint64_t R = 0;
+    template <class A>
+    void fields(A &a) {
+      a(R);
+    }
+  };
+  template <class AF>
+  static auto make(const Params &p, const AF &f, const compiler::RecipeEnv &) {
+    using AElt = typename AF::Elt;
+    constexpr size_t kPkBytes = S::kPkBytes, kCells = kKeyCells<S>;
+    const AF *pa = &f;
+    const size_t R = p.R;
+    return [pa, R](const std::vector<uint8_t> &keys) {
+      return member_rows<AElt>(R, kCells, [&](size_t b, size_t end, auto &&put) {
+        for (size_t j = b; j < end; ++j) {
+          const std::vector<uint8_t> key(
+              keys.begin() + long(j * kPkBytes),
+              keys.begin() + long((j + 1) * kPkBytes));
+          const auto row = Decode(key);
+          if (row.size() != kCells)
+            throw std::runtime_error("ring_rows: a key row of another width");
+          for (size_t k = 0; k < kCells; ++k)
+            put(j * kCells + k, pa->of_scalar(row[k]));
+        }
+      });
+    };
+  }
+};
+// mu_j from tr_j (in H's field, the field set's FIELD), the message and
+// the context, as 22-bit limbs of A's field (the node's own).
+template <class HF>
+struct MuLimbs {
+  struct Params {
+    uint64_t R = 0;
+    uint64_t field = 0;
+    template <class A>
+    void fields(A &a) {
+      a(R);
+      a(field);
+    }
+  };
+  template <class AF>
+  static auto limbs(const HF *ph, const AF *pa, size_t R,
+                    const Tensor<typename HF::Elt> &tr,
+                    const std::vector<uint8_t> &m,
+                    const std::vector<uint8_t> &c) {
+    return member_rows<typename AF::Elt>(
         R, kMuLimbs, [&](size_t b, size_t end, auto &&put) {
           const ::proofs::Shake256 sh;
           for (size_t j = b; j < end; ++j) {
@@ -219,7 +234,69 @@ RingRows<HF, AF> ring_rows(
               put(j * kMuLimbs + k, pa->of_scalar(l[k]));
           }
         });
-  };
+  }
+  template <class AF>
+  static auto make(const Params &p, const AF &f,
+                   const compiler::RecipeEnv &env) {
+    const HF *ph = &env.field_of<HF>(p.field);
+    const AF *pa = &f;
+    const size_t R = p.R;
+    return [ph, pa, R](const Tensor<typename HF::Elt> &tr,
+                       const std::vector<uint8_t> &m,
+                       const std::vector<uint8_t> &c) {
+      return limbs(ph, pa, R, tr, m, c);
+    };
+  }
+};
+// MuLimbs without a context.
+template <class HF>
+struct MuLimbsNoContext {
+  using Params = typename MuLimbs<HF>::Params;
+  template <class AF>
+  static auto make(const Params &p, const AF &f,
+                   const compiler::RecipeEnv &env) {
+    const HF *ph = &env.field_of<HF>(p.field);
+    const AF *pa = &f;
+    const size_t R = p.R;
+    return [ph, pa, R](const Tensor<typename HF::Elt> &tr,
+                       const std::vector<uint8_t> &m) {
+      return MuLimbs<HF>::limbs(ph, pa, R, tr, m, {});
+    };
+  }
+};
+}  // namespace ring_recipes
+
+// The rows of the ring statement ST at the parameter set S, in the scope s.
+// DECODE_ID and DECODE name and compute a member's key part from its
+// pkEncode (kKeyCells<S> canonical integers below q); the decode runs once
+// per ring (cache). The per-member work (tr, the decode, mu) splits over
+// the members (member_rows).
+template <class S, auto Decode, class DH, class DA,
+          class HF = std::decay_t<decltype(std::declval<DH &>().field())>,
+          class AF = std::decay_t<decltype(std::declval<DA &>().field())>>
+RingRows<HF, AF> ring_rows(
+    const Scope &s, DH &H, DA &A,
+    const typename MLDSARingInputs<S>::template Statement<In> &st,
+    const Computes &decode_id) {
+  const auto &pk = st.pk;
+  const auto &msg = st.msg;
+  const auto &ctx = st.ctx;
+  const size_t R = pk.dims().at(0);
+  const size_t msg_bytes = msg.dims().at(0);
+  const size_t ctx_bytes = ctx.dims().at(0);
+  if (ctx_bytes > 255) fail("ring_rows: a context of over 255 bytes");
+  if (R < 2) fail("ring_rows: a ring of fewer than two members");
+  RingRows<HF, AF> rows;
+  // tr_j, its bytes in the elements' serialization.
+  rows.tr = s[H].pub(Field{}, "tr", Shape{R, tr_elements<HF>}, depends_on(pk),
+                     computes("shake256", {kTrBytes, R}),
+                     compiler::recipe_fn<ring_recipes::Tr<S>>({R}))
+                .cache();
+  rows.keys = s[A].pub(Subfield{}, "keys", Shape{R, kKeyCells<S>},
+                       depends_on(pk), decode_id,
+                       compiler::recipe_fn<ring_recipes::Keys<S, Decode>>({R}))
+                  .cache();
+  // mu_j from tr_j, the message and the context, as 22-bit limbs.
   const Computes mu_id =
       computes("mldsa_mu_limbs", {kMuLimbBits, R, msg_bytes, ctx_bytes});
   // The plan export: mu as limbs of the rows' second block (a statement
@@ -232,14 +309,15 @@ RingRows<HF, AF> ring_rows(
                     {"msgBytes", __int128(msg_bytes)},
                     {"ctxBytes", __int128(ctx_bytes)}});
   if (ctx_bytes > 0) {
-    rows.mu = s[A].pub(Subfield{}, "mu", Shape{R, kMuLimbs},
-                       depends_on(rows.tr, msg, ctx), mu_id, limbs);
+    rows.mu = s[A].pub(
+        Subfield{}, "mu", Shape{R, kMuLimbs}, depends_on(rows.tr, msg, ctx),
+        mu_id,
+        compiler::recipe_fn<ring_recipes::MuLimbs<HF>>({R, uint64_t(H.field_id)}));
   } else {
     rows.mu = s[A].pub(
         Subfield{}, "mu", Shape{R, kMuLimbs}, depends_on(rows.tr, msg), mu_id,
-        [limbs](const Tensor<HElt> &tr, const std::vector<uint8_t> &m) {
-          return limbs(tr, m, {});
-        });
+        compiler::recipe_fn<ring_recipes::MuLimbsNoContext<HF>>(
+            {R, uint64_t(H.field_id)}));
   }
   return rows;
 }

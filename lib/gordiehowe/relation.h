@@ -505,6 +505,164 @@ struct InputState {
   std::function<std::vector<uint8_t>(const void *)> bytes;
 };
 
+// A member check PRED over a member's integers (or bools) of width W
+// bytes, as a predicate on its canonical bytes.
+template <class Leaf, class Pred>
+std::function<bool(const std::vector<uint8_t> &)> integer_bytes_check(
+    Pred pred) {
+  constexpr size_t w = integer_width<Leaf>();
+  return [pred](const std::vector<uint8_t> &b) {
+    using U = typename UnsignedOf<Leaf>::type;
+    std::vector<Leaf> v;
+    v.reserve(b.size() / w);
+    for (size_t k = 0; k < b.size(); k += w) {
+      uint64_t u = 0;
+      for (size_t j = 0; j < w; ++j) u |= uint64_t(b[k + j]) << (8 * j);
+      v.push_back(Leaf(U(u)));
+    }
+    return pred(v);
+  };
+}
+// A member check PRED over elements of field F, as a predicate on their
+// canonical bytes; a non-canonical encoding is refused before PRED runs.
+template <class F, class Pred>
+std::function<bool(const std::vector<uint8_t> &)> element_bytes_check(
+    const F *pf, Pred pred) {
+  return [pf, pred](const std::vector<uint8_t> &b) {
+    std::vector<typename F::Elt> v;
+    v.reserve(b.size() / F::kBytes);
+    for (size_t k = 0; k < b.size(); k += F::kBytes) {
+      const auto e = pf->of_bytes_field(&b[k]);
+      if (!e) return false;
+      v.push_back(*e);
+    }
+    return pred(v);
+  };
+}
+// A member check of kind K (compiler/recipes.h's recipe_fn) over the
+// member's integers: K::make(params) returns the predicate.
+template <class K, class Leaf>
+struct IntegerCheck final
+    : compiler::BytesCheckKind<IntegerCheck<K, Leaf>> {
+  typename K::Params p;
+  template <class A>
+  void io(A &a) {
+    a(p);
+  }
+  std::function<bool(const std::vector<uint8_t> &)> pred(
+      const compiler::RecipeEnv &) const override {
+    return integer_bytes_check<Leaf>(K::make(p));
+  }
+};
+// A member check of kind K over elements of domain DOMAIN's field G:
+// K::make(params, field) returns the predicate. G_ is the declaring
+// system's field object (a load finds the domain's through its values).
+template <class K, class G>
+struct ElementCheck final : compiler::BytesCheckKind<ElementCheck<K, G>> {
+  typename K::Params p;
+  long domain = -1;
+  const G *g_ = nullptr;
+  template <class A>
+  void io(A &a) {
+    a(p, domain);
+  }
+  std::function<bool(const std::vector<uint8_t> &)> pred(
+      const compiler::RecipeEnv &env) const override {
+    const G *pg = g_ != nullptr ? g_ : &env.template domain_field<G>(domain);
+    return element_bytes_check(pg, K::make(p, *pg));
+  }
+};
+
+// The public computations of statement members (In::bits, In::values) as
+// recipe kinds (compiler/recipes.h), so a runtime file holds them.
+// A member's bits in F: each integer's W bytes' bits, least significant
+// first (KBOOL: a bool's one bit).
+template <class F, bool kBool, size_t W>
+struct StatementBits {
+  struct Params {
+    template <class A>
+    void fields(A &) {}
+  };
+  static auto make(const Params &, const F &f, const compiler::RecipeEnv &) {
+    const F *pf = &f;
+    return [pf](const std::vector<uint8_t> &b) {
+      std::vector<typename F::Elt> out;
+      for (size_t k = 0; k < b.size(); k += W) {
+        for (size_t j = 0; j < (kBool ? 1 : 8 * W); ++j)
+          out.push_back(
+              ct::bit_elt(*pf, uint64_t(b[k + j / 8] >> (j % 8)) & 1));
+      }
+      return out;
+    };
+  }
+};
+// A member's integers of type LEAF mod p (NM names it in the error of an
+// integer whose magnitude is not below p).
+template <class F, class Leaf>
+struct StatementIntegers {
+  struct Params {
+    std::string nm;
+    template <class A>
+    void fields(A &a) {
+      a(nm);
+    }
+  };
+  static auto make(const Params &p, const F &f, const compiler::RecipeEnv &) {
+    constexpr size_t w = integer_width<Leaf>();
+    const F *pf = &f;
+    const std::string nm = p.nm;
+    return [pf, nm](const std::vector<uint8_t> &b) {
+      // The integers in chunks on the calling thread's runner
+      // (util/parallel.h), each with its own flag.
+      const size_t n = b.size() / w;
+      auto out = parallel::presized<typename F::Elt>(n);
+      const size_t grain = parallel::grain_for(n, parallel::kChunks);
+      std::vector<uint64_t> oks(parallel::chunks(n, grain), 1);
+      parallel::for_chunks(n, grain, [&](size_t lo, size_t hi) {
+        uint64_t ok = 1;
+        for (size_t m = lo; m < hi; ++m) {
+          using U = typename UnsignedOf<Leaf>::type;
+          uint64_t u = 0;
+          for (size_t j = 0; j < w; ++j)
+            u |= uint64_t(b[m * w + j]) << (8 * j);
+          out[m] = integer_elt(*pf, Leaf(U(u)), ok);
+        }
+        oks[lo / grain] = ok;
+      });
+      uint64_t ok = 1;
+      for (uint64_t x : oks) ok &= x;
+      if (!ok)
+        throw std::runtime_error(nm +
+                                 ": an integer's magnitude is not below p");
+      return out;
+    };
+  }
+};
+// A member's elements of F, each canonical.
+template <class F>
+struct StatementElements {
+  struct Params {
+    std::string nm;
+    template <class A>
+    void fields(A &a) {
+      a(nm);
+    }
+  };
+  static auto make(const Params &p, const F &f, const compiler::RecipeEnv &) {
+    const F *pf = &f;
+    const std::string nm = p.nm;
+    return [pf, nm](const std::vector<uint8_t> &b) {
+      std::vector<typename F::Elt> out;
+      for (size_t k = 0; k < b.size(); k += F::kBytes) {
+        const auto e = pf->of_bytes_field(&b[k]);
+        if (!e) throw std::runtime_error(nm + ": a field element is not canonical");
+        out.push_back(*e);
+      }
+      return out;
+    };
+  }
+};
+
 // The members' system-side access (SystemCore's statement node).
 struct RelationAccess {
   static void request_statement(SystemCore &s, size_t n) {
@@ -518,9 +676,13 @@ struct RelationAccess {
   // the range whenever a statement is prepared; a range PRED refuses
   // rejects the statement. The plan records the check, and the statement's
   // bytes-codec record has codec 3 (member checks) and their count.
+  // RECIPE, when set, is the check as data (a verifier that declares no
+  // relation runs it from the runtime file).
   static void check(SystemCore &s, const std::string &member, size_t offset,
                     size_t len, const Computes &id,
-                    std::function<bool(const std::vector<uint8_t> &)> pred) {
+                    std::function<bool(const std::vector<uint8_t> &)> pred,
+                    std::shared_ptr<const compiler::BytesCheck> recipe =
+                        nullptr) {
     const size_t node = s.statement_node();
     PlanRecords &rec = s.mutable_graph().records;
     PlanRecords::MemberCheck mc{member, id.name, offset, len, {}};
@@ -541,23 +703,17 @@ struct RelationAccess {
         if (p.first == "codec") p.second = 3;
       g.params.push_back({"checks", SignedInt(rec.member_checks.size())});
     }
-    std::vector<uint8_t> &d = s.mutable_graph().nodes.at(node).descr;
+    std::vector<uint8_t> &d =
+        s.mutable_graph().nodes.at(node).set_extras().descr;
     put_str(d, "check");
     put_u64(d, offset);
     put_u64(d, len);
     put_str(d, id.name);
     put_u64(d, id.params.size());
     d.insert(d.end(), id.params.begin(), id.params.end());
-    s.statement_checks_->push_back({offset, len, std::move(pred)});
-    s.statement_codec(
-        node, [checks = s.statement_checks_](const std::vector<uint8_t> &b) {
-          for (const auto &c : *checks) {
-            const std::vector<uint8_t> r(b.begin() + long(c.offset),
-                                         b.begin() + long(c.offset + c.len));
-            if (!c.pred(r)) return kRejected;
-          }
-          return kAccepted;
-        });
+    s.statement_checks_->push_back(
+        {offset, len, std::move(pred), std::move(recipe)});
+    s.statement_codec(node, s.statement_checks_);
   }
 };
 
@@ -607,20 +763,33 @@ class In {
         "check: the predicate takes a const std::vector<Leaf>& and returns "
         "bool");
     require(false, "check");
-    constexpr size_t w = internal::integer_width<Leaf>();
     internal::RelationAccess::check(
         *st_->sys, recorded, st_->offset.at(index_), st_->len.at(index_), id,
-        [pred](const std::vector<uint8_t> &b) {
-          using U = typename internal::UnsignedOf<Leaf>::type;
-          std::vector<Leaf> v;
-          v.reserve(b.size() / w);
-          for (size_t k = 0; k < b.size(); k += w) {
-            uint64_t u = 0;
-            for (size_t j = 0; j < w; ++j) u |= uint64_t(b[k + j]) << (8 * j);
-            v.push_back(Leaf(U(u)));
-          }
-          return pred(v);
-        });
+        internal::integer_bytes_check<Leaf>(pred));
+  }
+  // The same with the predicate as a check kind K (recipe_fn: K::make(p)
+  // returns it), which a runtime file holds, so a verifier that declares
+  // no relation runs it (load_verifier).
+  template <class K>
+  void check(const Computes &id, compiler::RecipeFn<K> fn) const {
+    check_as(name(), id, std::move(fn));
+  }
+  template <class K>
+  void check_value(const std::string &value, const Computes &id,
+                   compiler::RecipeFn<K> fn) const {
+    check_as(value, id, std::move(fn));
+  }
+  template <class K>
+  void check_as(const std::string &recorded, const Computes &id,
+                compiler::RecipeFn<K> fn) const {
+    static_assert(internal::kIntegerLeaf<Leaf>,
+                  "check(id, fn): a member of integers or bools");
+    require(false, "check");
+    auto r = std::make_shared<internal::IntegerCheck<K, Leaf>>();
+    r->p = std::move(fn.p);
+    internal::RelationAccess::check(
+        *st_->sys, recorded, st_->offset.at(index_), st_->len.at(index_), id,
+        r->pred(compiler::RecipeEnv{}), r);
   }
   // The same for a member of elements of D's field: PRED reads them
   // decoded (a std::vector of elements); a non-canonical encoding is
@@ -635,19 +804,24 @@ class In {
         "check: the predicate takes a const std::vector<Elt>& and returns "
         "bool");
     require(false, "check");
-    const F *pf = &D.field();
     internal::RelationAccess::check(
         *st_->sys, name(), st_->offset.at(index_), st_->len.at(index_), id,
-        [pf, pred](const std::vector<uint8_t> &b) {
-          std::vector<Elt> v;
-          v.reserve(b.size() / F::kBytes);
-          for (size_t k = 0; k < b.size(); k += F::kBytes) {
-            const auto e = pf->of_bytes_field(&b[k]);
-            if (!e) return false;
-            v.push_back(*e);
-          }
-          return pred(v);
-        });
+        internal::element_bytes_check(&D.field(), pred));
+  }
+  // The same with the predicate as a check kind K (K::make(p, field)).
+  template <class F, class K>
+  void check(Domain<F> &D, const Computes &id,
+             compiler::RecipeFn<K> fn) const {
+    static_assert(std::is_same_v<Leaf, typename F::Elt>,
+                  "check(D, id, fn): a member of elements of D's field");
+    require(false, "check");
+    auto r = std::make_shared<internal::ElementCheck<K, F>>();
+    r->p = std::move(fn.p);
+    r->domain = D.index;
+    r->g_ = &D.field();
+    internal::RelationAccess::check(
+        *st_->sys, name(), st_->offset.at(index_), st_->len.at(index_), id,
+        r->pred(compiler::RecipeEnv{}), r);
   }
 
   // A statement member's bits in D's field: each integer's bits, least
@@ -659,22 +833,13 @@ class In {
     require(false, "bits");
     constexpr bool kBool = std::is_same_v<Leaf, bool>;
     constexpr size_t w = internal::integer_width<Leaf>();
-    const F *pf = &D.field();
     std::vector<size_t> d = dims();
     if (!kBool) d.push_back(8 * w);
     return D.pub(Bit{}, "statement." + name() + ".bits", Shape(d),
                  depends_on(slice()),
                  computes("statement.bits", {st_->offset.at(index_),
                                              st_->len.at(index_), w}),
-                 [pf](const std::vector<uint8_t> &b) {
-                   std::vector<typename F::Elt> out;
-                   for (size_t k = 0; k < b.size(); k += w) {
-                     for (size_t j = 0; j < (kBool ? 1 : 8 * w); ++j)
-                       out.push_back(ct::bit_elt(
-                           *pf, uint64_t(b[k + j / 8] >> (j % 8)) & 1));
-                   }
-                   return out;
-                 })
+                 compiler::recipe_fn<internal::StatementBits<F, kBool, w>>({}))
         .cache();
   }
   // A statement member's values in D's field: integers mod p (a negative v
@@ -683,7 +848,6 @@ class In {
   template <class F>
   auto values(Domain<F> &D) const {
     require(false, "values");
-    const F *pf = &D.field();
     const std::string nm = "statement." + name();
     const Computes id = computes(
         "statement.values", {st_->offset.at(index_), st_->len.at(index_)});
@@ -691,51 +855,16 @@ class In {
       static_assert(!F::kCharacteristicTwo,
                     "values(): integers mod p exist in odd characteristic; "
                     "read a binary field's statement through bits()");
-      constexpr size_t w = internal::integer_width<Leaf>();
       return D.pub(Subfield<>{}, nm, Shape(dims()), depends_on(slice()), id,
-                   [pf, nm](const std::vector<uint8_t> &b) {
-                     // The integers in chunks on the calling thread's
-                     // runner (util/parallel.h), each with its own flag.
-                     const size_t n = b.size() / w;
-                     auto out = parallel::presized<typename F::Elt>(n);
-                     const size_t grain =
-                         parallel::grain_for(n, parallel::kChunks);
-                     std::vector<uint64_t> oks(parallel::chunks(n, grain), 1);
-                     parallel::for_chunks(n, grain, [&](size_t lo, size_t hi) {
-                       uint64_t ok = 1;
-                       for (size_t m = lo; m < hi; ++m) {
-                         using U = typename internal::UnsignedOf<Leaf>::type;
-                         uint64_t u = 0;
-                         for (size_t j = 0; j < w; ++j)
-                           u |= uint64_t(b[m * w + j]) << (8 * j);
-                         out[m] = internal::integer_elt(*pf, Leaf(U(u)), ok);
-                       }
-                       oks[lo / grain] = ok;
-                     });
-                     uint64_t ok = 1;
-                     for (uint64_t x : oks) ok &= x;
-                     if (!ok)
-                       throw std::runtime_error(
-                           nm + ": an integer's magnitude is not below p");
-                     return out;
-                   })
+                   compiler::recipe_fn<internal::StatementIntegers<F, Leaf>>(
+                       {nm}))
           .cache();
     } else {
       static_assert(std::is_same_v<Leaf, typename F::Elt>,
                     "values(): the member's leaves are integers or elements "
                     "of the domain's field");
       return D.pub(Field{}, nm, Shape(dims()), depends_on(slice()), id,
-                   [pf, nm](const std::vector<uint8_t> &b) {
-                     std::vector<typename F::Elt> out;
-                     for (size_t k = 0; k < b.size(); k += F::kBytes) {
-                       const auto e = pf->of_bytes_field(&b[k]);
-                       if (!e)
-                         throw std::runtime_error(
-                             nm + ": a field element is not canonical");
-                       out.push_back(*e);
-                     }
-                     return out;
-                   })
+                   compiler::recipe_fn<internal::StatementElements<F>>({nm}))
           .cache();
     }
   }

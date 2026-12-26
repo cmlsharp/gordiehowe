@@ -21,6 +21,8 @@
 // layout refuses).
 
 #include <stdlib.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <array>
@@ -321,6 +323,76 @@ void layout() {
   EXPECT_EQ(at(0, sh.t, sh.k, sh.n, sh.s, false), SIZE_MAX);
 }
 
+// The constructor that takes block_enc lays the parameters out without the
+// size estimate: it has the fields layout() leaves, and refuses each block_enc
+// and each mode that layout() refuses.
+TEST(LigeroPolynomial, KnownRowLength) {
+  using Param = LigeroParam<GF2_128<>>;
+  struct Dims {
+    size_t nw = 300, nq = 50, t = 12, e = 64 + 384;
+    LigeroMode mode{true, LigeroMasking::kPolynomial, 1, 64, 3};
+  };
+  auto by_layout = [](const Dims &d) {
+    Param p(Param::LayoutOnly{}, d.nw, d.nq, /*rateinv=*/6, d.t, d.mode);
+    return std::make_pair(p.layout(d.e) != SIZE_MAX, p);
+  };
+  auto by_row = [](const Dims &d) {
+    return Param(d.nw, d.nq, /*rateinv=*/6, d.t, d.e, d.mode);
+  };
+  Dims eval;
+  eval.nq = 0;
+  eval.mode.poly_evaluation = true;
+  for (const Dims &d : {Dims{}, eval}) {
+    const auto [ok, p] = by_layout(d);
+    ASSERT_TRUE(ok);
+    const Param q = by_row(d);
+    for (auto x : {&Param::r, &Param::w, &Param::wq, &Param::block,
+                   &Param::hblock, &Param::dblock, &Param::block_ext,
+                   &Param::block_enc, &Param::nk, &Param::nwrow,
+                   &Param::nqtriples, &Param::nwqrow, &Param::npiece,
+                   &Param::nldt, &Param::nrow, &Param::mc_pathlen,
+                   &Param::ny_ldt, &Param::ny_dot, &Param::ny_quad_0,
+                   &Param::ny_quad_2})
+      EXPECT_EQ(q.*x, p.*x);
+  }
+  auto refused = [&](const char *why, const Dims &base, auto change) {
+    Dims d = base;
+    change(d);
+    EXPECT_FALSE(by_layout(d).first) << why;
+    EXPECT_DEATH(by_row(d), "block_enc too large") << why;
+  };
+  const Dims ok;
+  refused("no subfield point per position", ok,
+          [](Dims &d) { d.e = size_t(1) << 16; });
+  refused("no early response", ok,
+          [](Dims &d) { d.mode.list_radius = false; });
+  refused("no repetition", ok, [](Dims &d) { d.mode.ldt_reps = 0; });
+  refused("a row of one", ok, [](Dims &d) { d.mode.poly_block = 1; });
+  refused("a batching degree past the size bound", ok,
+          [](Dims &d) { d.mode.poly_s = size_t(1) << 28; });
+  refused("no opened column", ok, [](Dims &d) { d.t = 0; });
+  refused("all of a row opened", ok, [](Dims &d) { d.t = 64; });
+  refused("a row without leaves", ok, [](Dims &d) { d.e = 64; });
+  refused("fewer leaves than the dimension", ok,
+          [](Dims &d) { d.e = 64 + 63; });
+  refused("fewer leaves than the batching degree", ok,
+          [](Dims &d) { d.mode.poly_s = 385; });
+  refused("an operand row without operands", ok, [](Dims &d) { d.t = 32; });
+  refused("a tableau past the size bound", ok,
+          [](Dims &d) { d.nw = size_t(1) << 28; });
+  refused("tested rows past the size bound", ok, [](Dims &d) {
+    // Three rows a triple against 2^28 / 1001, two against 2^28 / 1064.
+    d.mode.poly_s = 1000;
+    d.e = 64 + 1000;
+    d.nq = 100000 * (32 - d.t);
+  });
+  refused("the evaluation test's repetitions", eval,
+          [](Dims &d) { d.mode.ldt_reps = 2; });
+  refused("the evaluation test with products", eval,
+          [](Dims &d) { d.nq = 1; });
+  refused("the evaluation test's cube", eval, [](Dims &d) { d.t = 64 - 33; });
+}
+
 template <class Env>
 void complete() {
   // Products, one repetition.
@@ -581,26 +653,25 @@ void rejections() {
 }
 
 // The size estimate's Merkle path: the expected digests of a compressed
-// path against a count over every opening of a small tree.
+// path against a count over every opening of every small tree.
 TEST(LigeroPolynomial, MerkleFrontier) {
-  // n = 5 leaves, t = 2: the heap of 10 nodes.
-  const size_t n = 5, t = 2;
-  double sum = 0;
-  size_t cases = 0;
-  for (size_t a = 0; a < n; ++a) {
-    for (size_t b = a + 1; b < n; ++b) {
+  for (size_t n = 1; n <= 11; ++n) {
+    // Over the openings of t leaves: the digests sent, and the openings.
+    std::vector<double> sum(n + 1, 0), cases(n + 1, 0);
+    for (size_t opened = 0; opened < (size_t(1) << n); ++opened) {
+      // The heap of 2n nodes.
       std::vector<char> on(2 * n, 0);
-      on[n + a] = on[n + b] = 1;
+      size_t t = 0;
+      for (size_t a = 0; a < n; ++a) t += on[n + a] = (opened >> a) & 1;
       for (size_t i = n - 1; i >= 1; --i) on[i] = on[2 * i] | on[2 * i + 1];
       for (size_t i = 1; i < n; ++i)
-        if (on[i] && !(on[2 * i] && on[2 * i + 1])) sum += 1;
-      ++cases;
+        if (on[i] && !(on[2 * i] && on[2 * i + 1])) sum[t] += 1;
+      cases[t] += 1;
     }
+    for (size_t t = 0; t <= n; ++t)
+      EXPECT_NEAR(merkle_frontier_expected(n, t), sum[t] / cases[t], 1e-9)
+          << n << " " << t;
   }
-  EXPECT_NEAR(merkle_frontier_expected(n, t), sum / double(cases), 1e-9);
-  EXPECT_EQ(merkle_frontier_expected(n, 0), 0);
-  // Every leaf opened: no digest.
-  EXPECT_NEAR(merkle_frontier_expected(8, 8), 0, 1e-9);
 }
 
 // The multiplication by a point (LigeroCommon::mul_point) is the field's
@@ -658,6 +729,172 @@ void points() {
   }
 }
 
+// The points of the positions (LigeroCommon::split_points, from the
+// encoder's points) are the values at those positions of the line through
+// (0, 0) at position 0 and (1, 1) at position 1, which the encoder extends:
+// at the smallest length, at lengths that are no power of two, and at a
+// longer one.
+template <class Env>
+void encoder_points() {
+  using Field = typename Env::Field;
+  using Elt = typename Field::Elt;
+  Env env;
+  const Field &F = env.f;
+  for (size_t m : {size_t(2), size_t(3), size_t(5), size_t(64), size_t(100),
+                   size_t(384), size_t(1000), size_t(4096)}) {
+    std::vector<Elt> line(m);
+    line[0] = F.zero();
+    line[1] = F.one();
+    env.rs().make(2, m)->interpolate(line.data());
+    const std::vector<Elt> y =
+        LigeroCommon<Field>::split_points(m, env.rs(), F);
+    ASSERT_EQ(y.size(), m);
+    for (size_t i = 0; i < m; ++i) EXPECT_EQ(y[i], line[i]) << m << " " << i;
+  }
+}
+
+// The points are pairwise distinct (the factory's kDistinctPoints) at
+// 2^16 positions, or the field's whole domain when that is smaller: longer
+// than any tableau row in use.
+template <class Env>
+void encoder_points_distinct() {
+  using Field = typename Env::Field;
+  using Elt = typename Field::Elt;
+  static_assert(Env::Rs::kDistinctPoints);
+  Env env;
+  const Field &F = env.f;
+  size_t m = size_t(1) << 16;
+  if constexpr (requires { F.max_rs_domain(); })
+    m = std::min(m, F.max_rs_domain());
+  else
+    m = std::min(m, F.base_field().max_rs_domain());
+  const std::vector<Elt> y = LigeroCommon<Field>::split_points(m, env.rs(), F);
+  std::vector<std::array<uint8_t, Field::kBytes>> key(m);
+  for (size_t i = 0; i < m; ++i) F.to_bytes_field(key[i].data(), y[i]);
+  std::sort(key.begin(), key.end());
+  EXPECT_TRUE(std::adjacent_find(key.begin(), key.end()) == key.end()) << m;
+}
+
+// The tables' V and z_R are those of full encodings: Y^BLOCK - LOW with
+// LOW and z_R extended by the encoder from their values at the logical
+// positions, every component encoded.
+template <class Env>
+void tables_full_encoding() {
+  using Field = typename Env::Field;
+  using Elt = typename Field::Elt;
+  Case<Env> c;
+  const Field &F = c.F;
+  const auto &p = c.param;
+  const auto t = LigeroCommon<Field>::polynomial_tables(p, c.env.rs(), F);
+  const size_t n = p.block_enc, k = p.block;
+  std::vector<Elt> low(n, F.zero()), zr(n, F.zero());
+  for (size_t i = 0; i < k; ++i)
+    low[i] = LigeroCommon<Field>::power(t->y[i], k, F);
+  for (size_t i = p.r; i < k; ++i) zr[i] = F.one();
+  const auto interp = c.env.rs().make(k, n);
+  interp->interpolate(low.data());
+  interp->interpolate(zr.data());
+  for (size_t i = 0; i < n; ++i) {
+    const Elt v = i < k ? F.zero()
+                        : F.subf(LigeroCommon<Field>::power(t->y[i], k, F), low[i]);
+    EXPECT_EQ(t->v[i], v) << i;
+    EXPECT_EQ(t->zr[i], zr[i]) << i;
+  }
+}
+
+// The exit status of FN run in a child process (fork): 0 if it returns,
+// or how it ended.
+template <class Fn>
+int child_status(Fn fn) {
+  fflush(nullptr);
+  const pid_t pid = fork();
+  if (pid == 0) {
+    fn();
+    _exit(0);
+  }
+  int status = 0;
+  waitpid(pid, &status, 0);
+  return status;
+}
+
+// invert_all gives each entry what F.invertf gives it, at lengths 0, 1, 2
+// and 37; with zeros first, last and in the middle it ends as F.invertf
+// of a zero ends (a value, or the field's refusal), and when that is a
+// value every entry is F.invertf's.
+template <class Env>
+void invert_all() {
+  using Field = typename Env::Field;
+  using Elt = typename Field::Elt;
+  Env env;
+  const Field &F = env.f;
+  SecureRandomEngine rng;
+  for (size_t n : {size_t(0), size_t(1), size_t(2), size_t(37)}) {
+    std::vector<Elt> x(n);
+    for (Elt &e : x) e = rng.elt(F);
+    std::vector<Elt> want(n);
+    for (size_t i = 0; i < n; ++i) want[i] = F.invertf(x[i]);
+    std::vector<Elt> got = x;
+    LigeroCommon<Field>::invert_all(got.data(), n, F);
+    EXPECT_EQ(got, want) << n;
+    if (n == 0) continue;
+    x[0] = F.zero();
+    x[n - 1] = F.zero();
+    x[n / 2] = F.zero();
+    const int single = child_status([&] { (void)F.invertf(F.zero()); });
+    const int batch = child_status([&] {
+      std::vector<Elt> y = x;
+      LigeroCommon<Field>::invert_all(y.data(), n, F);
+      for (size_t i = 0; i < n; ++i)
+        if (y[i] != F.invertf(x[i])) _exit(1);
+    });
+    EXPECT_EQ(batch, single) << n;
+  }
+}
+
+// V for the encoder whose points are Y_i = i (consecutive_vanishing) is
+// Y^K - LOW, LOW the polynomial of degree < K that agrees with Y^K at the
+// first K points: at K = 1, at lengths that are no power of two, and at a
+// longer one; for K = 0 it is 1.
+template <class Env>
+void vanishing_is_yk_minus_low() {
+  using Field = typename Env::Field;
+  using Elt = typename Field::Elt;
+  static_assert(LigeroCommon<Field>::template consecutive_points<typename Env::Rs>());
+  Env env;
+  const Field &F = env.f;
+  const std::pair<size_t, size_t> shapes[] = {
+      {1, 2}, {2, 3}, {5, 17}, {64, 384}, {100, 1000}, {333, 4096}};
+  for (const auto &[k, n] : shapes) {
+    const std::vector<Elt> y = LigeroCommon<Field>::split_points(n, env.rs(), F);
+    for (size_t i = 0; i < n; ++i) ASSERT_EQ(y[i], i == 0 ? F.zero() : F.addf(y[i - 1], F.one()));
+    std::vector<Elt> low(n, F.zero());
+    for (size_t i = 0; i < k; ++i)
+      low[i] = LigeroCommon<Field>::power(y[i], k, F);
+    env.rs().make(k, n)->interpolate(low.data());
+    std::vector<Elt> v;
+    LigeroCommon<Field>::consecutive_vanishing(v, y, k, n, F);
+    ASSERT_EQ(v.size(), n);
+    for (size_t i = 0; i < n; ++i)
+      EXPECT_EQ(v[i], F.subf(LigeroCommon<Field>::power(y[i], k, F), low[i]))
+          << k << " " << n << " " << i;
+  }
+  const std::vector<Elt> y = LigeroCommon<Field>::split_points(5, env.rs(), F);
+  std::vector<Elt> v;
+  LigeroCommon<Field>::consecutive_vanishing(v, y, 0, 5, F);
+  for (const Elt &x : v) EXPECT_EQ(x, F.one());
+}
+TEST(LigeroPolynomialConsecutive, VanishingIsYkMinusLow) {
+  static_assert(LigeroCommon<Fp256Base>::consecutive_points<P256::Rs>());
+  static_assert(!LigeroCommon<GF2_128<>>::consecutive_points<Gf128::Rs>());
+  static_assert(!LigeroCommon<Fp64G2>::consecutive_points<Gold2::Rs>());
+  static_assert(LigeroCommon<Fp24_6>::consecutive_points<Fq6::Rs>());
+  vanishing_is_yk_minus_low<P256>();
+  vanishing_is_yk_minus_low<Fq6>();
+  vanishing_is_yk_minus_low<Fq11>();
+  vanishing_is_yk_minus_low<Fq9>();
+  vanishing_is_yk_minus_low<Fq20>();
+}
+
 // The public tables of a tableau (LigeroCommon::polynomial_tables) are the
 // points, their BLOCK-th powers, V, z_R and the Newton denominators as
 // computed from their definitions; a parameter object's copies share one
@@ -677,12 +914,13 @@ void tables() {
   LigeroCommon<Field>::public_polynomials(low, zr, p.block_enc, y, p,
                                           c.env.rs(), F);
   ASSERT_EQ(t->y.size(), p.block_enc);
-  ASSERT_EQ(t->yk.size(), p.block_enc);
+  const auto yk = LigeroCommon<Field>::point_powers(p, *t, F);
+  ASSERT_EQ(yk->size(), p.block_enc);
   ASSERT_EQ(t->v.size(), p.block_enc);
   ASSERT_EQ(t->zr.size(), p.block_enc);
   for (size_t i = 0; i < p.block_enc; ++i) {
     EXPECT_EQ(t->y[i], y[i]) << i;
-    EXPECT_EQ(t->yk[i], LigeroCommon<Field>::power(y[i], p.block, F)) << i;
+    EXPECT_EQ((*yk)[i], LigeroCommon<Field>::power(y[i], p.block, F)) << i;
     EXPECT_EQ(t->v[i], LigeroCommon<Field>::vanishing(low, y, i, p, F)) << i;
     EXPECT_EQ(t->zr[i], zr[i]) << i;
   }
@@ -1698,6 +1936,14 @@ TYPED_TEST_SUITE(LigeroPolynomial, Envs);
 
 TYPED_TEST(LigeroPolynomial, Layout) { layout<TypeParam>(); }
 TYPED_TEST(LigeroPolynomial, Points) { points<TypeParam>(); }
+TYPED_TEST(LigeroPolynomial, EncoderPoints) { encoder_points<TypeParam>(); }
+TYPED_TEST(LigeroPolynomial, InvertAll) { invert_all<TypeParam>(); }
+TYPED_TEST(LigeroPolynomial, TablesFullEncoding) {
+  tables_full_encoding<TypeParam>();
+}
+TYPED_TEST(LigeroPolynomial, EncoderPointsDistinct) {
+  encoder_points_distinct<TypeParam>();
+}
 TYPED_TEST(LigeroPolynomial, Tables) { tables<TypeParam>(); }
 TYPED_TEST(LigeroPolynomial, Salts) { salts<TypeParam>(); }
 TYPED_TEST(LigeroPolynomial, CommitOrder) { commit_order<TypeParam>(); }

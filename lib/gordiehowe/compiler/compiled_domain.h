@@ -67,6 +67,7 @@
 #include "gordiehowe/compiler/batch_form.h"
 #include "gordiehowe/compiler/runtime_file.h"
 #include "gordiehowe/compiler/compile_times.h"
+#include "gordiehowe/compiler/index_map.h"
 #include "gordiehowe/compiler/packing.h"
 #include "gordiehowe/compiler/placement.h"
 #include "gordiehowe/compiler/prover_scratch.h"
@@ -74,6 +75,8 @@
 #include "gordiehowe/compiler/tree_zk.h"
 #include "gordiehowe/compiler/v2_export.h"
 #include "gordiehowe/compiler/op_counts.h"
+#include "gordiehowe/compiler/op_table.h"
+#include "gordiehowe/compiler/state_io.h"
 #include "gordiehowe/compiler/view_batch.h"
 #include "gordiehowe/compiler/view_map.h"
 #include "gordiehowe/core.h"
@@ -96,6 +99,41 @@
 #include "zk/zk_verifier.h"
 
 namespace proofs::gordiehowe::compiler {
+
+// The fields of the tree's types and the Ligero mode for a runtime file
+// (state_io.h).
+template <class A>
+void state_fields(A &a, PackingTree::Node &x) {
+  a(x.degree, x.declared, x.order, x.parent, x.children, x.depth);
+}
+template <class A>
+void state_fields(A &a, PackingTree &x) {
+  a(x.n, x.s0, x.d_max, x.char2, x.chosen, x.forced, x.nodes, x.error);
+}
+template <class A>
+void state_fields(A &a, TreeInputs::Composed &x) {
+  a(x.first, x.target, x.degree);
+}
+template <class A>
+void state_fields(A &a, TreeInputs &x) {
+  a(x.nodes, x.run_begin, x.run_end, x.alias_group, x.alias_target,
+    x.composed);
+}
+template <class A>
+void state_fields(A &a, LigeroMode &x) {
+  a(x.list_radius, x.masking, x.ldt_reps, x.poly_block, x.poly_s,
+    x.salt_bytes, x.poly_evaluation, x.grind_bits);
+}
+
+// D as one row of N copies of X: a domain's circuit inputs, tens of
+// megabytes in the larger programs, on whole huge pages (Dense's storage).
+template <class F>
+void large_row(Dense<F> &d, size_t n, const typename F::Elt &x) {
+  d.v_.assign(n, x);
+  d.n0_ = 1;
+  d.n1_ = n;
+}
+
 template <class F, class RSF, class S>
 class CompiledDomain final : public CompiledDomainBase<S> {
   using Hash = typename S::Hash;
@@ -110,6 +148,10 @@ class CompiledDomain final : public CompiledDomainBase<S> {
     size_t id;
     bool msg;
     size_t at;  // first circuit input
+    template <class A>
+    void fields(A &a) {
+      a(id, msg, at);
+    }
     bool operator<(const Slot &o) const {
       return id != o.id ? id < o.id : msg < o.msg;
     }
@@ -228,6 +270,35 @@ class CompiledDomain final : public CompiledDomainBase<S> {
     source_ = nullptr;
     prov_ = nullptr;
   }
+  // The domain as runtime file RT's sections under PREFIX hold it
+  // (runtime_sections): no compile. ROLE is the party the load is for: a
+  // verifier's (kVerifier) reads no prover-only section.
+  struct FromState {};
+  CompiledDomain(const D &d, const CompilePlan &plan, FromState,
+                 const RuntimeFile &rt, const std::string &prefix,
+                 RuntimeRole role)
+      : d_(d), plan_(plan), from_state_(true), loaded_(true) {
+    const RuntimeFile::Entry &e = rt.at(prefix + "state");
+    const auto state = zstd_unpack(e.ptr(), e.size);
+    if (!state)
+      throw RuntimeFileError("runtime file: domain " + d_.name +
+                             ": its state does not decompress");
+    rt_ = &rt;
+    rt_prefix_ = prefix;
+    rt_role_ = role;
+    ByteReader in(state->data(), state->size());
+    StateIo<Elt> a(in);
+    try {
+      state_io(a);
+    } catch (const CompileError &e) {
+      throw RuntimeFileError("runtime file: domain " + d_.name + ": " +
+                             e.what());
+    }
+    rt_ = nullptr;
+    if (!in.done())
+      throw RuntimeFileError("runtime file: domain " + d_.name +
+                             ": its state does not read");
+  }
   // The inputs-only provisional pass, under ProvisionalPass: every group at
   // its default, the inputs allocated and the tree laid out, then
   // bit_groups(); no circuit is emitted.
@@ -298,6 +369,9 @@ class CompiledDomain final : public CompiledDomainBase<S> {
   }
 
   std::optional<ir::DomainRealization> realization() const override {
+    if (from_state_)
+      fail("domain " + d_.name + " was loaded from a runtime file, which "
+           "holds no realization record");
     ir::DomainRealization r;
     r.decisions = realization_bytes();
     if (gkr_) {
@@ -308,17 +382,314 @@ class CompiledDomain final : public CompiledDomainBase<S> {
   }
   bool loaded() const override { return loaded_; }
   std::string misfit() const override { return misfit_; }
-  // The domain's sections of a runtime file: "kernels", its batch
-  // groups' operand maps in group order (view_map.h's save), zstd-coded
-  // (empty without batches), which a load reads in place of building them
-  // from the predicates' views.
+  // The domain's sections of a runtime file, zstd-coded, which a load
+  // reads in place of compiling the domain: "state", what its prover and
+  // verifier read (state_io), and with the single-hand sumcheck the GKR
+  // indexes of its circuit ("gkr") and its link circuit ("link.gkr") in
+  // their stored form (SingleHand::Index), each block its own section:
+  // the shared block read by both parties, the prover block (NAME.prover)
+  // by the prover.
   void runtime_sections(compiler::RuntimeFile &f,
                         const std::string &prefix) const override {
-    std::vector<uint8_t> k;
-    for (const auto &save : group_savers_)
-      if (save) save(k);
-    f.add(prefix + "kernels", compiler::RuntimeRole::kBoth,
-          k.empty() ? std::move(k) : compiler::zstd_pack(k));
+    std::vector<uint8_t> b;
+    {
+      StateIo<Elt> a(b);
+      const_cast<CompiledDomain *>(this)->state_io(a);
+    }
+    f.add(prefix + "state", compiler::RuntimeRole::kBoth,
+          compiler::zstd_pack(b));
+    const auto index = [&](const std::string &name,
+                           const typename SingleHand<F>::Index &ix) {
+      f.add(prefix + name, compiler::RuntimeRole::kBoth,
+            compiler::zstd_pack(ix.shared.data(), ix.shared.size()));
+      f.add(prefix + name + ".prover", compiler::RuntimeRole::kProver,
+            compiler::zstd_pack(ix.prover.data(), ix.prover.size()));
+    };
+    if (tplan_ != nullptr && tplan_->single != nullptr)
+      index("gkr", *tplan_->single);
+    if (link_circuit_ != nullptr && link_circuit_->ix != nullptr)
+      index("link.gkr", *link_circuit_->ix);
+  }
+
+  // The GKR index of C stored in the runtime file being loaded (rt_,
+  // runtime_sections), section NAME and, for a prover's load, NAME.prover;
+  // its arrays are read in place.
+  std::unique_ptr<typename SingleHand<F>::Index> stored_index(
+      const Circuit<F> &c, const std::string &name) const {
+    const auto block = [&](const std::string &n) {
+      const RuntimeFile::Entry &e = rt_->at(rt_prefix_ + n);
+      auto b = zstd_unpack(e.ptr(), e.size);
+      if (!b)
+        throw RuntimeFileError("runtime file: domain " + d_.name +
+                               ": its section '" + n +
+                               "' does not decompress");
+      return std::move(*b);
+    };
+    AlignedBytes prover;
+    if (rt_role_ != RuntimeRole::kVerifier) {
+      prover = block(name + ".prover");
+      if (prover.empty())
+        throw RuntimeFileError("runtime file: domain " + d_.name +
+                               ": its section '" + name +
+                               ".prover' is empty");
+    }
+    auto ix = SingleHand<F>::view(c, block(name), std::move(prover));
+    if (ix == nullptr)
+      throw RuntimeFileError("runtime file: domain " + d_.name +
+                             ": its GKR index '" + name +
+                             "' does not fit its circuit");
+    return ix;
+  }
+
+  // What the domain's prover and verifier read, as a runtime file holds it
+  // (runtime_sections), written by a compiled domain or read back into one
+  // (FromState), in this order: the circuit (final_circuit_record), the
+  // layout, the tableau's parameters and the tree's inputs, the affine
+  // rows (their operators by kind, op_table.h), the batches and their
+  // kernels (BatchOperands::save), the link circuit, and the plan, report
+  // and description the compile computed. A load then builds the tree plan
+  // and the prefix test from them, as build() does.
+  template <class A>
+  void state_io(A &a) {
+    const F &f = d_.field();
+    const bool rd = a.reading();
+    auto refuse = [&](const std::string &why) {
+      throw RuntimeFileError("runtime file: domain " + d_.name + ": " + why);
+    };
+    // The circuit, read in place.
+    if (rd) {
+      size_t n = 0;
+      const uint8_t *p = a.bytes_in_place(n);
+      circ_ = compiler::circuit_of_final_record(f, p, n);
+      if (circ_ == nullptr) refuse("its circuit does not read");
+      circ_->set_optimizations(d_.p_.optimizations);
+    } else {
+      std::vector<uint8_t> rec = compiler::final_circuit_record(f, *circ_);
+      if (rec.empty())
+        fail("domain " + d_.name +
+             ": its circuit does not fit a runtime file's record");
+      a(rec);
+    }
+    // The layout and the tableau's parameters.
+    a(gkr_, ncircuits_, slots_, cells_, link_cells_, link_begin_, link_n_,
+      view_at_, filler_, tree_, word_bits_, run_begin_, run_end_,
+      total_rows_, block_enc_, param_nw_, param_w_, param_N_, param_k_,
+      param_nrow_, lig_, tree_opened_, tree_mode_);
+    // The column round's grind (LigeroMode::grind_bits): its choice's, and
+    // only under the evaluation test, so that a loaded prover writes, and a
+    // loaded verifier checks, the compiled nonce.
+    if (rd && (tree_mode_.grind_bits > kMaxGrindBits ||
+               (tree_mode_.grind_bits != 0 && !tree_mode_.evaluation()) ||
+               tree_mode_.grind_bits != (lig_ ? lig_->grind_bits : 0u)))
+      refuse("its column round's grind is not its tableau's");
+    TreeInputs ti;
+    if (!rd) ti = tplan_->in;
+    a(ti);
+    // The affine rows, their operators once each.
+    {
+      OpTable<F> ops;
+      std::vector<uint8_t> table;
+      if (!rd) {
+        for (const auto &r : rows_)
+          for (const auto &t : r.terms)
+            for (const auto &spec : t.chain) ops.add(spec);
+        ops.save(table);
+      }
+      a(table);
+      if (rd) {
+        ByteReader tin(table);
+        const auto &N = nodes();
+        ops.load(f, tin,
+                 {[&N](size_t id) { return N.at(id).n; },
+                  [&N](size_t id) { return N.at(id).fobj; }});
+      }
+      size_t nrows = rows_.size();
+      a(nrows);
+      if (rd) rows_.assign(nrows, Rows{});
+      for (Rows &r : rows_) {
+        size_t nterms = r.terms.size();
+        a(r.name, r.row0, r.n, nterms);
+        if (rd) r.terms.assign(nterms, Flat{f.zero(), {}, 0, Flat::kCell});
+        for (Flat &t : r.terms) {
+          std::vector<size_t> chain;
+          if (!rd)
+            for (const auto &spec : t.chain) chain.push_back(ops.add(spec));
+          a(t.scale, chain, t.id, t.src, t.at, t.in_n, t.konst);
+          if (rd)
+            for (size_t k : chain) t.chain.push_back(ops.at(k));
+        }
+      }
+    }
+    // The batches: their tables, then each one's kernel and its plan. The
+    // operands a load reads take the words its tables hold.
+    {
+      a(btables_);
+      size_t nb = bplan_.size();
+      a(nb);
+      if (rd) {
+        if (btables_.size() != nb) refuse("its batches' tables");
+        bplan_.assign(nb, BatchPlan{});
+        state_kernels_.clear();
+      }
+      for (BatchPlan &b : bplan_) {
+        std::vector<uint8_t> ops;
+        unsigned width = 0;
+        bool bit_phase = false, linear_terminal = false, points = false,
+             selector_free = false;
+        if (!rd) {
+          const BatchKernel<F, Hash> &k = *b.kernel;
+          k.operands()->save(ops);
+          width = k.width();
+          bit_phase = k.bit_phase();
+          linear_terminal = k.linear_terminal();
+          points = k.coordinate_points();
+          selector_free = k.selector_free();
+        }
+        a(ops, width, bit_phase, linear_terminal, points, selector_free);
+        a(b.name, b.pad_input, b.work);
+        if (rd) {
+          ByteReader oin(ops);
+          auto operands = load_operands(f, oin);
+          if (!oin.done()) refuse("batch '" + b.name + "' does not read");
+          size_t words = 0;
+          for (size_t id : btables_[size_t(&b - bplan_.data())]) {
+            if (id == BatchSpace::kRun ? word_bits_ == 0
+                                       : id >= nodes().size())
+              refuse("batch '" + b.name + "' reads a table the system lacks");
+            words += id == BatchSpace::kRun
+                         ? (run_end_ - run_begin_ + word_bits_ - 1) / word_bits_
+                         : nodes()[id].n;
+          }
+          if (operands->words() != words)
+            refuse("batch '" + b.name + "' reads " +
+                   std::to_string(operands->words()) +
+                   " words, its tables hold " + std::to_string(words));
+          auto kernel = std::make_shared<BatchKernel<F, Hash>>(
+              f, std::move(operands), width, bit_phase, linear_terminal);
+          kernel->set_coordinate_points(points);
+          kernel->set_selector_free(selector_free);
+          b.kernel = kernel.get();
+          state_kernels_.push_back(std::move(kernel));
+        }
+      }
+    }
+    // The link circuit.
+    {
+      bool link = link_circuit_ != nullptr;
+      a(link);
+      if (link) {
+        if (rd) link_circuit_ = std::make_unique<LinkCircuit>();
+        LinkCircuit &k = *link_circuit_;
+        if (rd) {
+          size_t n = 0;
+          const uint8_t *p = a.bytes_in_place(n);
+          k.c = compiler::circuit_of_final_record(f, p, n);
+          if (k.c == nullptr) refuse("its link circuit does not read");
+        } else {
+          std::vector<uint8_t> rec = compiler::final_circuit_record(f, *k.c);
+          a(rec);
+        }
+        a(k.input, k.pad_input, k.pads);
+        if (rd) {
+          bool inputs = k.input.size() == k.c->ninputs;
+          k.input.each([&](size_t i, uint32_t in, size_t n, int32_t step) {
+            inputs = inputs && (in == kNoIndex ? i + n <= k.c->npub_in
+                                               : i >= k.c->npub_in &&
+                                                     (step == 1 || n == 1) &&
+                                                     in >= circ_->npub_in &&
+                                                     in + n <= circ_->ninputs);
+          });
+          if (!inputs) refuse("its link circuit's inputs");
+          k.ix = stored_index(*k.c, "link.gkr");
+        }
+      }
+    }
+    // The link in the exponent's spec (LinkSpec), by its recipe.
+    {
+      bool has = !rd && link() != nullptr;
+      a(has);
+      if (has) {
+        compiler::RecipeTables t;
+        std::vector<uint8_t> rb;
+        if (!rd) {
+          if (link()->recipe == nullptr)
+            fail("domain " + d_.name + ": its link in the exponent has no "
+                 "recipe, so a runtime file cannot hold it");
+          compiler::save_recipe(rb, *link()->recipe, t);
+        }
+        a(rb);
+        if (rd) {
+          ByteReader rin(rb);
+          const auto r = std::dynamic_pointer_cast<const LinkRecipeBase<F>>(
+              compiler::load_recipe<F>(f, rin, t));
+          if (r == nullptr || !rin.done())
+            refuse("its link in the exponent does not read");
+          link_spec_ = r->spec(compiler::RecipeEnv{nullptr, SIZE_MAX, &nodes()});
+        }
+      }
+    }
+    // The range requests the prover checks (unmet_range), their affine
+    // values' operators in a table of their own.
+    {
+      compiler::RecipeTables t;
+      const auto &N = nodes();
+      t.node_n = [&N](size_t id) { return N.at(id).n; };
+      t.node_field = [&N](size_t id) { return N.at(id).fobj; };
+      std::vector<uint8_t> table, body;
+      if (!rd) {
+        std::vector<RangeCheck> rc = range_checks();
+        compiler::RecipeIo<F> io(body, t, f);
+        io(rc);
+        t.ops(f).save(table);
+      }
+      a(table, body);
+      if (rd) {
+        ByteReader tin(table);
+        t.ops(f).load(f, tin,
+                      {[&N](size_t id) { return N.at(id).n; },
+                       [&N](size_t id) { return N.at(id).fobj; }});
+        if (!tin.done()) refuse("its range requests' operators do not read");
+        ByteReader bin(body);
+        compiler::RecipeIo<F> io(bin, t, f);
+        io(range_checks_);
+        if (!bin.done()) refuse("its range requests do not read");
+      }
+    }
+    // What the compile computed for the plan export and the report. The
+    // description feeds the system digest alone, which the file's header
+    // holds, so the state keeps none.
+    if (!rd) {
+      state_plan_ = plan();
+      state_report_ = report();
+    }
+    a(state_plan_, state_report_);
+    if (!rd) {
+      state_plan_ = {};
+      state_report_.clear();
+      return;
+    }
+    if (!a.ok()) refuse("its state does not read");
+    if (const std::string why =
+            ti.malformed(tree_, circ_->ninputs, circ_->npub_in);
+        !why.empty())
+      refuse(why);
+    filler_.each([&](size_t, uint32_t at, size_t n, int32_t step) {
+      if ((step != 1 && n != 1) || at < circ_->npub_in ||
+          at + n > circ_->ninputs)
+        refuse("its alignment inputs");
+    });
+    // The tree plan, as build() lays it out, with the stored GKR index.
+    std::unique_ptr<typename SingleHand<F>::Index> single;
+    if (front_end().single_hand && gkr_) single = stored_index(*circ_, "gkr");
+    tplan_ = std::make_unique<TreePlan<F, Hash>>(
+        f, *circ_, tree_, std::move(ti), d_.p_.rate, tree_opened_, block_enc_,
+        tree_mode_, d_.p_.unpacked_s0, gkr_, front_end(), std::move(single));
+    place_link();
+    subfield_ = PrefixSubfieldTest<F, Hash>(tplan_->prefix_rows(),
+                                            tplan_->layout->prefix,
+                                            tplan_->layout->nflat);
+    place_batches();
+    tplan_->route(extra_nodes());
   }
 
   const uint8_t *circuit_id() const override { return circ_->id; }
@@ -341,7 +712,7 @@ class CompiledDomain final : public CompiledDomainBase<S> {
   // the compile's GKR certificate, which a runtime file does not hold: a
   // domain loaded from one refuses.
   V2DomainRecord v2_record() const override {
-    if (loaded_from_runtime_)
+    if (from_state_)
       throw std::runtime_error(
           "v2 record: domain " + d_.name +
           " was loaded from a runtime file; the record needs the system "
@@ -380,6 +751,43 @@ class CompiledDomain final : public CompiledDomainBase<S> {
     for (const auto &[id, at] : view_at_) out.push_back(id);
     return out;
   }
+  // At the commitment fill_cells reads the cells, the link's inputs and
+  // the bit views. After the last phase: fill_public its slots,
+  // batch_publics the kernels' public values, batch_words the tables that
+  // are no cells, extra() its rows' public terms and every operator's
+  // dependencies, unmet_range its requests' terms (odd characteristic),
+  // and the link's step the binary domain's pads (LinkSpec::pad_bits).
+  void prover_reads(std::vector<size_t> &commit,
+                    std::vector<size_t> &after) const override {
+    for (const auto &[id, at] : cells_) commit.push_back(id);
+    for (const auto &[id, at] : link_cells_) commit.push_back(id);
+    for (const auto &[id, at] : view_at_) commit.push_back(id);
+    for (const auto &s : slots_)
+      if (!s.msg) after.push_back(s.id);
+    for (const auto &r : rows_)
+      for (const auto &t : r.terms) {
+        if (t.src == Flat::kPublic) after.push_back(t.id);
+        for (const auto &spec : t.chain)
+          after.insert(after.end(), spec->deps.begin(), spec->deps.end());
+      }
+    for (size_t i = 0; i < bplan_.size(); ++i) {
+      for (size_t id : bplan_[i].kernel->public_nodes())
+        if (id != SIZE_MAX) after.push_back(id);
+      for (size_t id : btables_[i])
+        if (id != BatchSpace::kRun && !cells_.count(id)) after.push_back(id);
+    }
+    if constexpr (!F::kCharacteristicTwo) {
+      const std::vector<RangeCheck> computed =
+          from_state_ ? std::vector<RangeCheck>() : range_checks();
+      for (const auto &r : from_state_ ? range_checks_ : computed)
+        for (size_t d : r.v.deps()) after.push_back(d);
+    } else if (link_circuit_ != nullptr) {
+      for (size_t id = 0; id < nodes().size(); ++id)
+        if (nodes()[id].domain == d_.index &&
+            nodes()[id].kind == Kind::kPad)
+          after.push_back(id);
+    }
+  }
   std::vector<size_t> batch_message_bytes() const override {
     std::vector<size_t> out;
     for (const auto &b : bplan_)
@@ -412,7 +820,7 @@ class CompiledDomain final : public CompiledDomainBase<S> {
     const BatchKernel<F, Hash> *kernel;
     size_t pad_input;
     size_t pad_coord = 0;
-    std::vector<size_t> word_at;
+    IndexMap word_at;
     int table_node = 0;  // the packing-tree node of its tables
     // Its counted work (op_counts.h; zero for a declared batch).
     OpCounts work = {};
@@ -424,10 +832,12 @@ class CompiledDomain final : public CompiledDomainBase<S> {
   // null: its uncommitted inputs are the circuit inputs [link_begin(),
   // link_begin() + link_n()), among the public ones, and its mask the
   // circuit input link_mask_input().
-  const LinkSpec<F> *link() const { return d_.link_.get(); }
+  const LinkSpec<F> *link() const {
+    return from_state_ ? link_spec_.get() : d_.link_.get();
+  }
   size_t link_begin() const { return link_begin_; }
   size_t link_n() const { return link_n_; }
-  size_t link_mask_input() const { return cells_.at(d_.link_->mask); }
+  size_t link_mask_input() const { return cells_.at(link()->mask); }
   // The circuit of the link in the exponent whose binary side the domain
   // is (LinkTree; link::link_tree), or null: a second GKR instance of the
   // domain, run by the single-hand sumcheck on the link's odd domain's GKR
@@ -435,9 +845,10 @@ class CompiledDomain final : public CompiledDomainBase<S> {
   // constant one, then Shape::publics public inputs, then the shared bits,
   // the mask's bits and the one-time-pad bits) and IX its index. INPUT[i]
   // is the domain's circuit input that the link circuit's private input i
-  // reads and INPUT_L[i] its L position. Its PADS pads (SingleHand's
-  // layout) are the domain's circuit inputs from PAD_INPUT on, committed
-  // cells of the root at the L positions from PAD_L on.
+  // reads and INPUT_L[i] its L position, each kNoIndex for a public one. Its
+  // PADS pads (SingleHand's layout) are the domain's circuit inputs from
+  // PAD_INPUT on, committed cells of the root at the L positions from PAD_L
+  // on.
   // CERT is its translation-validation certificate and LOGS per tree what
   // link::link_tree built (the GKR export's linkTree records,
   // emit_export.h).
@@ -446,7 +857,8 @@ class CompiledDomain final : public CompiledDomainBase<S> {
     std::unique_ptr<typename SingleHand<F>::Index> ix;
     std::unique_ptr<GkrCertificate<F>> cert;
     std::vector<link::TreeLog> logs;
-    std::vector<size_t> input, input_L;
+    IndexMap input;
+    IndexMap input_L;
     size_t pad_input = 0, pads = 0, pad_L = 0;
     // The sumcheck's rounds, summed over the layers.
     size_t rounds() const {
@@ -471,58 +883,31 @@ class CompiledDomain final : public CompiledDomainBase<S> {
       p += SH::pads(logw);
     }
   }
-  // The batch's table words, from the prover's values and its circuit
-  // inputs IN (the packed run's bits), into OUT, which keeps its capacity
-  // (prover_scratch.h).
-  void batch_words(const BatchPlan &b, const ValueStore<S> &v,
-                   const std::vector<Elt> &in, std::vector<Elt> &out) const {
-    const F &f = d_.field();
-    // The tables' segments of OUT: each a node's values, or the run's
-    // groups (SRC null), at its first word; a last entry closes OUT. Their
-    // words run in one range, in chunks under a runner (util/parallel.h),
-    // each chunk writing its own words; the boundaries depend on the
-    // segments' sizes only.
+  // The batch's table words as a view (TableWords): a cell's at its cells
+  // in IN, the prover's circuit inputs, which commit filled (words stored
+  // as their bits read packed); another node's in V; the run's groups from
+  // its bits in IN. The view reads IN and V in place, so both outlive the
+  // batch's reduction.
+  TableWords<F> batch_words(const BatchPlan &b, const ValueStore<S> &v,
+                            const Elt *in) const {
+    using Segment = typename TableWords<F>::Segment;
     const size_t W = word_bits_;
-    std::vector<const std::vector<Elt> *> src;
-    std::vector<size_t> at0(1, 0);
+    std::vector<Segment> seg;
     for (size_t id : btables_[size_t(&b - bplan_.data())]) {
       if (id == BatchSpace::kRun) {
         if constexpr (!F::kCharacteristicTwo) continue;
-        src.push_back(nullptr);
-        at0.push_back(at0.back() + (run_end_ - run_begin_ + W - 1) / W);
+        seg.push_back({nullptr, &in[run_begin_],
+                       (run_end_ - run_begin_ + W - 1) / W});
         continue;
       }
-      src.push_back(&v.template get<F>(id));
-      at0.push_back(at0.back() + src.back()->size());
-    }
-    const size_t n = at0.back();
-    out.resize(n);
-    parallel::for_chunks(n, parallel::grain_for(n, parallel::kChunks),
-                         [&](size_t q0, size_t q1) {
-      size_t k = size_t(std::upper_bound(at0.begin(), at0.end(), q0) -
-                        at0.begin()) -
-                 1;
-      for (size_t q = q0; q < q1; ++k) {
-        const size_t e = std::min(q1, at0[k + 1]);
-        if (src[k] != nullptr) {
-          std::copy(src[k]->begin() + long(q - at0[k]),
-                    src[k]->begin() + long(e - at0[k]), out.begin() + long(q));
-        } else if constexpr (F::kCharacteristicTwo) {
-          // Each group of the run as a word: bit j the coefficient of basis
-          // element j (an aliased group's bits are its word's).
-          const auto &sub = SubfieldInfo<F>::get(f, W);
-          for (size_t i = q; i < e; ++i) {
-            const size_t at = run_begin_ + (i - at0[k]) * W;
-            uint64_t u = 0;
-            for (size_t j = 0; j < W; ++j)
-              u |= uint64_t(ct::bit_of(f, in[at + j])) << j;
-            out[i] = W == 16 && F::kSubFieldBits == 16 ? f.of_scalar(u)
-                                                       : sub.word(f, u);
-          }
-        }
-        q = e;
+      if (const auto c = cells_.find(id); c != cells_.end()) {
+        seg.push_back({&in[c->second], nullptr, nodes()[id].n});
+        continue;
       }
-    });
+      const std::vector<Elt> &x = v.template get<F>(id);
+      seg.push_back({x.data(), nullptr, x.size()});
+    }
+    return TableWords<F>(d_.field(), unsigned(W), std::move(seg));
   }
   // The public values batch B's operands read, by its spaces.
   BatchPublics<F> batch_publics(const BatchPlan &b,
@@ -534,7 +919,15 @@ class CompiledDomain final : public CompiledDomainBase<S> {
     return pub;
   }
 
+  // The domain's description, for the system digest of its compile. A
+  // domain read from a runtime file has none: the file's header holds the
+  // digest.
   void describe(std::vector<uint8_t> &out) const override {
+    if (from_state_)
+      throw std::logic_error("domain " + d_.name +
+                             ": a domain read from a runtime file keeps no "
+                             "description (the file holds the system "
+                             "digest)");
     put_str(out, d_.name);
     put_str(out, d_.p_.field_name);
     put_u64(out, d_.p_.rate);
@@ -743,6 +1136,7 @@ class CompiledDomain final : public CompiledDomainBase<S> {
            std::log2(double(lig_->goal_num));
   }
   std::string report() const override {
+    if (from_state_) return state_report_;
     std::ostringstream o;
     const size_t nw = circ_->ninputs - circ_->npub_in;
     // The circuit's wires (every layer's inputs) and quad terms, and the
@@ -999,19 +1393,41 @@ class CompiledDomain final : public CompiledDomainBase<S> {
   // realization establishes (n for an exact request; the selected N in
   // [n, m] for one with slack). Every coordinate is read before any branch:
   // a request's flag is accumulated with no branch on the witness.
+  // A range request as the prover's check reads it: its name, its value
+  // and the bound N its realization establishes (n for an exact request;
+  // the selected N in [n, m] for one with slack).
+  struct RangeCheck {
+    std::string name;
+    Lin<F> v;
+    Bound bound = 0;
+    template <class A>
+    void fields(A &a) {
+      a(name, v, bound);
+    }
+  };
+  std::vector<RangeCheck> range_checks() const {
+    std::vector<RangeCheck> out;
+    for (const auto &r : d_.requests()) {
+      Bound N = r.n;
+      if (r.interval)
+        N = r.realization.established != 0 ? r.realization.established : r.m;
+      out.push_back({r.name, r.v, N});
+    }
+    return out;
+  }
   std::string unmet_range(const ValueStore<S> &v) const override {
     if constexpr (F::kCharacteristicTwo) {
       return "";
     } else {
       const F &f = d_.field();
-      const auto &reqs = d_.requests();
+      const std::vector<RangeCheck> computed =
+          from_state_ ? std::vector<RangeCheck>() : range_checks();
+      const std::vector<RangeCheck> &reqs =
+          from_state_ ? range_checks_ : computed;
       std::vector<uint64_t> held(reqs.size(), 1);
       for (size_t k = 0; k < reqs.size(); ++k) {
         const auto &r = reqs[k];
-        Bound N = r.n;
-        if (r.interval)
-          N = r.realization.established != 0 ? r.realization.established
-                                             : r.m;
+        const Bound &N = r.bound;
         const std::vector<Elt> x = eval_lin(r.v, v);
         uint64_t ok = 1;
         // A bound beyond 128 bits exceeds every NatInt (a public choice).
@@ -1030,6 +1446,7 @@ class CompiledDomain final : public CompiledDomainBase<S> {
   }
 
   DomainPlan plan() const override {
+    if (from_state_) return state_plan_;
     DomainPlan p;
     const auto &prm = *tplan_->param;
     // Under the polynomial opening test the tableau's own inverse rate,
@@ -1271,7 +1688,7 @@ class CompiledDomain final : public CompiledDomainBase<S> {
     }
     p.type_checks = type_checks_;
     p.circuit_entries = circuit_entries_;
-    p.filler = filler_;
+    for (uint32_t i : filler_.entries()) p.filler.push_back(i);
     if (run_end_ > run_begin_) p.packed_runs.push_back({run_begin_, run_end_});
     p.view_words = view_aliases_;
     return p;
@@ -1348,6 +1765,89 @@ class CompiledDomain final : public CompiledDomainBase<S> {
     return o.str();
   }
   std::unique_ptr<DomainVerifierBase<S>> verifier() const override;
+  // The verification's arrays that take its workspace (parallel::Buffers
+  // of parallel::kWorkspaceMin bytes or more, each its footprint), by
+  // lifetime (VerifyWorkspace):
+  //   kept, from the reductions to the end of the opening:
+  //     each batch's forms (BatchKernel::verify_bytes);
+  //   the reductions, besides:
+  //     each batch's scratch while it builds them, and the GKR replay's
+  //     block (SingleHand::replay_bytes), the link circuit's the larger;
+  //   the opening, besides, at once at most:
+  //     the combination over L: a stage's, its remainder's dense
+  //       coefficients, then the root's (TreeRows::root takes them over);
+  //     each stage's region coordinates, which the verifier keeps, or
+  //       else the scratch's buffer of the largest region (TreeRows::
+  //       stage), and the group buffers of the kept stages and of the
+  //       root's children (add_coefs, root_accumulate), one per node at
+  //       most;
+  //     the affine rows' terms under a runner, one buffer per term, and
+  //       without one the forward transforms it caches, one per term at
+  //       most (ExtraRows::accumulate);
+  //     Ligero's batched rows (nldt x nreq), inner-product vector (nwqrow
+  //       x w), two response extensions (block_enc each), opened columns
+  //       (nrow x nreq) and the Merkle check's layers (two per leaf);
+  //   the affine rows' transpose runs (ops::TransposeRun), besides: per
+  //     row, the forward transforms it caches, one of the row's length per
+  //     term at most, and three of its terms' largest dimension at once
+  //     (the last chain's result and a transpose's input and output); with
+  //     one thread one run caches every row's, under a runner each row
+  //     has its own while a chunk runs it.
+  VerifyWorkspace verify_workspace() const override {
+    const auto &tp = tree_plan();
+    const TreeLayout<F> &l = *tp.layout;
+    const auto &p = *tp.param;
+    const auto elts = [](size_t n) {
+      return parallel::Workspace::footprint(n * sizeof(Elt));
+    };
+    VerifyWorkspace w;
+    size_t reduce = 0;
+    for (const auto &b : bplan_) {
+      const auto [kept, scratch] = b.kernel->verify_bytes();
+      w.kept += kept;
+      reduce += scratch;
+    }
+    size_t gkr = 0;
+    if (tp.fe.single_hand && tp.gkr && tp.single != nullptr)
+      gkr = SingleHand<F>::replay_bytes(*tp.c, *tp.single);
+    if (link_circuit_ != nullptr && link_circuit_->ix != nullptr)
+      gkr = std::max(gkr, SingleHand<F>::replay_bytes(*link_circuit_->c,
+                                                      *link_circuit_->ix));
+    reduce += parallel::Workspace::footprint(gkr);
+    size_t open = elts(l.L), most = 0;
+    for (int x : tp.tree->inner()) open += elts(l.region[size_t(x)].n);
+    for (size_t x = 0; x < l.region.size(); ++x) {
+      if (x > 0) open += elts(l.region[x].groups);
+      most = std::max(most, l.region[x].n);
+    }
+    open += elts(most);
+    size_t cached = 0, most_dim = 0;
+    for (const auto &r : rows_) {
+      size_t dim = 0, cache = 0;
+      for (const auto &t : r.terms) {
+        if (t.src != Flat::kCell) continue;
+        size_t d = std::max(t.in_n, r.n);
+        for (const auto &spec : t.chain)
+          d = std::max(d, std::max(spec->rows, spec->cols));
+        open += elts(std::max(t.in_n, r.n));
+        if (!t.chain.empty()) cache += elts(r.n);
+        dim = std::max(dim, d);
+      }
+      if (dim == 0) continue;
+      cached += cache;
+      most_dim = std::max(most_dim, dim);
+      w.rows.push_back(cache + 3 * elts(dim));
+    }
+    if (!w.rows.empty()) w.serial = cached + 3 * elts(most_dim);
+    std::sort(w.rows.begin(), w.rows.end(), std::greater<>());
+    if (w.rows.size() > parallel::kChunks) w.rows.resize(parallel::kChunks);
+    open += elts(p.nldt * p.nreq) + elts(p.nwqrow * p.w) +
+            2 * elts(p.block_enc) + elts(p.nrow * p.nreq) +
+            parallel::Workspace::footprint(2 * (p.block_enc - p.dblock) *
+                                           sizeof(BasicDigest<Hash>));
+    w.phase = std::max(reduce, open);
+    return w;
+  }
   size_t branches() const override { return bplan_.size() + 1; }
   size_t tableau_size() const override {
     const auto &p = *tree_plan().param;
@@ -1381,10 +1881,14 @@ class CompiledDomain final : public CompiledDomainBase<S> {
     // elements in one range in chunks under a runner (util/parallel.h);
     // a list's nodes have distinct cells. The boundaries depend on the
     // nodes' sizes only.
-    const auto copy_all = [&](const auto &list, const char *what) {
+    // BITS: the list's nodes whose sole value is packed bits are written
+    // by a later pass (characteristic-2 cells, bit views) and skipped here;
+    // elsewhere every node is read as elements (get throws on packed bits).
+    const auto copy_all = [&](const auto &list, const char *what, bool bits) {
       std::vector<const std::vector<Elt> *> src;
       std::vector<size_t> dst, at0(1, 0);
       for (const auto &[id, at] : list) {
+        if (bits && v.sole_bits(id) != nullptr) continue;
         src.push_back(&v.template get<F>(id));
         check(src.back()->size() == nodes()[id].n, what);
         dst.push_back(at);
@@ -1405,19 +1909,71 @@ class CompiledDomain final : public CompiledDomainBase<S> {
         }
       });
     };
-    copy_all(cells_, "cell size");
+    copy_all(cells_, "cell size", F::kCharacteristicTwo);
+    // Words stored as their bits (word_bits_eval), packed into their cells.
+    if constexpr (F::kCharacteristicTwo) {
+      std::optional<SubfieldWordPacker<Elt>> pk;
+      for (const auto &[id, at] : cells_) {
+        const std::vector<uint64_t> *b = v.sole_bits(id);
+        if (b == nullptr) continue;
+        const size_t n = nodes()[id].n;
+        check(v.packed_bits.sole_per(id) == 16 &&
+                  v.packed_bits.sole_size(id) == 16 * n,
+              "cell size");
+        if (!pk) pk.emplace(word_packer(d_.field()));
+        pack_words(*pk, b->data(), n, W.v_.data() + at);
+      }
+    }
     // A link's uncommitted inputs, which GKR reads.
-    copy_all(link_cells_, "link input size");
-    // Bit views: the bits of the aliased words, which GKR reads.
-    copy_all(view_at_, "bit view size");
-    for (size_t i : filler_) W.v_[i] = d_.field().zero();
+    copy_all(link_cells_, "link input size", false);
+    // Bit views: the bits of the aliased words, which GKR reads. A view a
+    // test's tamper changed holds elements, copied as above; the others'
+    // packed bits (their sole values) fill their cells in one range in
+    // chunks.
+    copy_all(view_at_, "bit view size", true);
+    {
+      std::vector<const std::vector<uint64_t> *> src;
+      std::vector<size_t> dst, at0(1, 0);
+      for (const auto &[id, at] : view_at_) {
+        if (v.sole_bits(id) == nullptr) continue;
+        src.push_back(v.sole_bits(id));
+        check(v.packed_bits.sole_per(id) == 1 &&
+                  v.packed_bits.sole_size(id) == nodes()[id].n,
+              "bit view size");
+        dst.push_back(at);
+        at0.push_back(at0.back() + nodes()[id].n);
+      }
+      const size_t n = at0.back();
+      const Elt zero = d_.field().zero(), one = d_.field().one();
+      parallel::for_chunks(n, parallel::grain_for(n, parallel::kChunks),
+                           [&](size_t q0, size_t q1) {
+        size_t k = size_t(std::upper_bound(at0.begin(), at0.end(), q0) -
+                          at0.begin()) -
+                   1;
+        for (size_t q = q0; q < q1; ++k) {
+          const size_t e = std::min(q1, at0[k + 1]);
+          const uint64_t *b = src[k]->data();
+          Elt *o = W.v_.data() + dst[k];
+          for (size_t i = q - at0[k]; i < e - at0[k]; ++i)
+            o[i] = ct::select(ct::mask(b[i / 64] >> (i % 64)), one, zero);
+          q = e;
+        }
+      });
+    }
+    filler_.each([&](size_t, uint32_t at, size_t n, int32_t step) {
+      for (size_t k = 0; k < n; ++k)
+        W.v_[at + ptrdiff_t(k) * step] = d_.field().zero();
+    });
   }
+  // The public slots' values into W: the whole input row (the prover's),
+  // or its first npub_in positions (the verifier's), where they all lie.
   void fill_public(Dense<F> &W, const ValueStore<S> &v) const {
     W.v_[0] = d_.field().one();
     for (const auto &s : slots_) {
       const auto &x =
           s.msg ? v.template message<F>(s.id) : v.template get<F>(s.id);
       check(x.size() == nodes()[s.id].n, "public slot size");
+      check(s.at + x.size() <= W.v_.size(), "public slot position");
       for (size_t i = 0; i < x.size(); ++i) W.v_[s.at + i] = x[i];
     }
   }
@@ -1509,7 +2065,7 @@ class CompiledDomain final : public CompiledDomainBase<S> {
     }
     if (runs.size() == bplan_.size())
       check(ex.nodes == extra_nodes(), "the rows' nodes are the plan's");
-    std::vector<const std::vector<size_t> *> word_at;
+    std::vector<const IndexMap *> word_at;
     for (const auto &b : bplan_) word_at.push_back(&b.word_at);
     // The terms by row: row i's terms are insts[by_row[i], by_row[i + 1]).
     std::vector<size_t> by_row;
@@ -1525,12 +2081,15 @@ class CompiledDomain final : public CompiledDomainBase<S> {
         const auto &forms = *r.forms;
         const size_t nforms = forms.a.size() / forms.stride;
         const size_t row = brow[i] + r.form_row;
-        for (size_t y = 0; y < forms.stride; ++y) {
-          typename F::Accum sum{};
-          for (size_t k = 0; k < nforms; ++k)
-            pf->mac(sum, alphal[row + k], forms.a[k * forms.stride + y]);
-          pf->add(A[(*word_at[i])[y]], pf->reduce(sum));
-        }
+        Positions(*word_at[i]).each(0, forms.stride, [&](size_t y, size_t at, size_t n) {
+          for (size_t q = 0; q < n; ++q) {
+            typename F::Accum sum{};
+            for (size_t k = 0; k < nforms; ++k)
+              pf->mac(sum, alphal[row + k],
+                      forms.a[k * forms.stride + y + q]);
+            pf->add(A[at + q], pf->reduce(sum));
+          }
+        });
       }
       // The terms of one row share the forward transforms of its
       // multipliers (TransposeRun). A term whose rows all have multiplier
@@ -1558,7 +2117,7 @@ class CompiledDomain final : public CompiledDomainBase<S> {
       // buffer over its inputs, since terms of different rows may read
       // the same cells; the buffers then add into A in term order. Field
       // sums are exact, so A is the serial loop's.
-      std::vector<std::vector<Elt>> out(insts.size());
+      std::vector<parallel::Buffer<Elt>> out(insts.size());
       parallel::for_chunks(
           nrows, parallel::grain_for(nrows, parallel::kChunks),
           [&](size_t r0, size_t r1) {
@@ -1623,15 +2182,61 @@ class CompiledDomain final : public CompiledDomainBase<S> {
   // which is also the choice when the profile has no rates. Which thread
   // runs a branch does not change the proof: each branch has its own
   // transcript.
-  // The batches' bit phase references and the single-hand GKR passes
-  // into the bound hand (the domain's and its link circuit's).
+  // The batches' bit phase references.
   void prepare_prover() const override {
     for (const BatchPlan &b : bplan_) b.kernel->prepare_prover();
-    if (tplan_ && tplan_->single)
-      SingleHand<F>::prepare_prover(*tplan_->c, *tplan_->single, d_.field());
-    if (link_circuit_ && link_circuit_->ix)
-      SingleHand<F>::prepare_prover(*link_circuit_->c, *link_circuit_->ix,
-                                    d_.field());
+  }
+  std::vector<std::pair<std::string, size_t>> table_entries() const override {
+    std::vector<std::pair<std::string, size_t>> out;
+    auto add = [&](const std::string &name, size_t n) {
+      out.push_back({name, n});
+    };
+    const TreeInputs &in = tplan_->in;
+    const TreeLayout<F> &l = *tplan_->layout;
+    add("input nodes", in.nodes.stored());
+    add("aliased groups", in.alias_group.stored());
+    add("aliases' inputs", in.alias_target.stored());
+    add("composed views", in.composed.size());
+    add("alignment inputs", filler_.stored());
+    add("input positions", l.input_L.stored());
+    for (size_t x = 0; x < l.region.size(); ++x) {
+      add("group positions " + std::to_string(x), l.region[x].group_at.stored());
+      add("aliased ranges " + std::to_string(x), l.region[x].alias.size());
+    }
+    add("slots", slots_.size());
+    add("cells", cells_.size());
+    add("bit views", view_at_.size());
+    add("input products", circ_->input_products.size());
+    add("gkr terms", circ_->nterms());
+    add("affine rows", rows_.size());
+    size_t terms = 0, consts = 0;
+    for (const Rows &r : rows_)
+      for (const Flat &t : r.terms) {
+        ++terms;
+        consts += t.konst.size();
+      }
+    add("affine terms", terms);
+    add("affine constants", consts);
+    add("range requests", from_state_ ? range_checks_.size()
+                                      : range_checks().size());
+    for (const BatchPlan &b : bplan_) {
+      add("table words of batch " + b.name, b.word_at.stored());
+      std::vector<uint8_t> program;
+      b.kernel->operands()->save(program);
+      add("program of batch " + b.name, program.size());
+    }
+    if (link_circuit_) {
+      add("link inputs", link_circuit_->input.stored());
+      add("link positions", link_circuit_->input_L.stored());
+    }
+    size_t ops = 0;
+    for (const Rows &r : rows_)
+      for (const Flat &t : r.terms)
+        for (const auto &op : t.chain)
+          for (const OpSpec<F> *s = op.get(); s != nullptr; s = s->inner.get())
+            if (s->name == "gather") ops += s->rebuild.size();
+    add("bytes of the gathers", ops);
+    return out;
   }
   size_t heaviest_branch() const override {
     const PlacementRates rates = d_.p_.rates.or_unit();
@@ -1681,7 +2286,7 @@ class CompiledDomain final : public CompiledDomainBase<S> {
 
  private:
   static constexpr char kTag[] = "gordiehowe.affine";
-  const std::vector<Node> &nodes() const { return *plan_.nodes; }
+  const NodeList &nodes() const { return *plan_.nodes; }
   ScratchPool<DomainScratch<F>> scratch_;
 
   // A committed cell of the subfield space: a Subfield variable or a
@@ -2022,7 +2627,7 @@ class CompiledDomain final : public CompiledDomainBase<S> {
                           std::map<size_t, Wires> part;
                           Wires out(w.srcs.size());
                           for (size_t i = 0; i < out.size(); ++i) {
-                            const auto &[node, k] = w.srcs[i];
+                            const auto [node, k] = w.srcs[i];
                             if (node == kZeroCoordinate) {
                               out[i] = lc.konst(lc.elt(0));
                               continue;
@@ -2137,9 +2742,76 @@ class CompiledDomain final : public CompiledDomainBase<S> {
   // The committed witness coordinate of circuit input I (PackedLayout when
   // bits are packed), before relative packing.
   size_t coord(size_t i) const {
-    const size_t c = tplan_->layout->input_L.at(i);
+    const size_t c = tplan_->layout->input_L[i];
     check(c != TreeLayout<F>::kNone, "no coordinate for a public input");
     return c;
+  }
+  // The batches' places in the tree plan's layout: each one's first pad, its
+  // tables' node and its table words' coordinates (BatchPlan). The compile
+  // and the load of a runtime file, which stores none of them, both call it.
+  void place_batches() {
+    const auto &N = nodes();
+    for (size_t i = 0; i < bplan_.size(); ++i) {
+      BatchPlan &bp = bplan_[i];
+      bp.pad_coord = coord(bp.pad_input);
+      bp.word_at = {};
+      for (size_t id : btables_[i]) {
+        if (id == BatchSpace::kRun) {
+          // The packed run's groups: words of the bit node's parent (an
+          // aliased group is the word it aliases).
+          const auto &l = *tplan_->layout;
+          check(l.bits >= 0,
+                "a batch reads the packed run, which has no node");
+          const auto &rg = l.region[size_t(l.bits)];
+          check(rg.groups * word_bits_ == run_end_ - run_begin_,
+                "the packed run's groups");
+          bp.table_node = tree_.node_of(word_bits_);
+          Positions(rg.group_at).each([&](size_t, size_t at, size_t n) {
+            push_positions(bp.word_at, at, n);
+          });
+          continue;
+        }
+        bp.table_node = tree_.node_of(degree_of(id));
+        const size_t first = cells_.at(id);
+        Positions(tplan_->layout->input_L, first, first + N[id].n)
+            .each([&](size_t, size_t at, size_t n) {
+              check(at != TreeLayout<F>::kNone,
+                    "no coordinate for a public input");
+              push_positions(bp.word_at, at, n);
+            });
+      }
+    }
+  }
+  // The link circuit's place in the layout, when the domain has one: its
+  // pads' and its private inputs' L positions, and its rows in the plan
+  // (TreePlan::second). The compile and the load both call it.
+  void place_link() {
+    if (!link_circuit_) return;
+    LinkCircuit &k = *link_circuit_;
+    const TreeLayout<F> &l = *tplan_->layout;
+    k.pad_L = coord(k.pad_input);
+    for (size_t j = 0; j < k.pads; ++j)
+      check(coord(k.pad_input + j) == k.pad_L + j,
+            "the link circuit's pads are consecutive cells of the root");
+    k.input_L = {};
+    push_positions(k.input_L, TreeLayout<F>::kNone, k.c->npub_in);
+    uint64_t nodes = 0;
+    Positions(k.input, k.c->npub_in, k.c->ninputs)
+        .each([&](size_t, size_t in, size_t n) {
+          for (size_t j = in; j < in + n; ++j) {
+            const size_t at = coord(j);
+            push_positions(k.input_L, at);
+            if (j >= tplan_->in.run_begin && j < tplan_->in.run_end) {
+              check(l.bits >= 0, "the link circuit reads the packed run");
+              nodes |= uint64_t(1) << l.bits;
+            } else {
+              nodes |= uint64_t(1) << l.node_of(at);
+            }
+          }
+        });
+    tplan_->second = true;
+    tplan_->second_layers = k.c->nl;
+    tplan_->second_input = nodes;
   }
   // A Bit cell: a phase-0 Bit variable, or a GF(2) pad in characteristic 2.
   bool bit_cell(size_t id) const {
@@ -2351,8 +3023,7 @@ class CompiledDomain final : public CompiledDomainBase<S> {
           continue;
         }
         std::set<size_t> bases;
-        for (const auto &[node, c] : w->srcs)
-          if (node != kZeroCoordinate) bases.insert(node);
+        for (size_t node : w->srcs.nodes()) bases.insert(node);
         for (size_t b : bases) {
           const std::string why = one(b);
           if (!why.empty()) return why;
@@ -3987,7 +4658,7 @@ class CompiledDomain final : public CompiledDomainBase<S> {
   // build the cell's every input).
   std::pair<size_t, size_t> predicate_terms(
       const typename D::PredDecl &p) const {
-    const std::vector<Node> &N = nodes();
+    const NodeList &N = nodes();
     QuadCircuit<F> Q(d_.field());
     const typename D::Backend cbk(&Q);
     const CLogic lc(&cbk, d_.field());
@@ -4038,7 +4709,7 @@ class CompiledDomain final : public CompiledDomainBase<S> {
     }
     if (const auto *src = d_.view_sources(id)) {
       std::map<size_t, std::vector<size_t>> part;
-      for (const auto &[node, k] : *src) {
+      for (const auto &[node, k] : src->list()) {
         if (node == kZeroCoordinate)
           fail("domain " + d_.name + ": the link in the exponent reads '" +
                n.name + "', which has a constant coordinate");
@@ -4097,8 +4768,8 @@ class CompiledDomain final : public CompiledDomainBase<S> {
     for (size_t id : lt.x) inputs_of(id, in);
     check(in.size() == sh.shared, "the link's shared bits");
     for (size_t id : {lt.mask, lt.otp}) inputs_of(id, in);
-    k->input.assign(k->c->npub_in, 0);
-    k->input.insert(k->input.end(), in.begin(), in.end());
+    push_positions(k->input, kNoIndex, k->c->npub_in);
+    for (size_t i : in) push_positions(k->input, i);
     check(k->input.size() == k->c->ninputs, "the link circuit's input map");
     k->pads = SingleHand<F>::pad_size(*k->c);
     return k;
@@ -4106,19 +4777,11 @@ class CompiledDomain final : public CompiledDomainBase<S> {
   // The kernel of batch group G: its operand map from the predicates'
   // views, after the cells are laid out (a Bit cell's source is its place
   // in the packed run).
-  // A group's operand maps in a runtime file: SAVERS collects what writes
-  // each map built (in build order), and IN, when loading, holds the maps
-  // to read in place of building them.
-  struct MapIo {
-    std::vector<std::function<void(std::vector<uint8_t> &)>> savers;
-    compiler::ByteReader *in = nullptr;
-  };
-  std::shared_ptr<BatchKernel<F, Hash>> group_kernel(const Group &g,
-                                                     MapIo *io = nullptr) {
+  std::shared_ptr<BatchKernel<F, Hash>> group_kernel(const Group &g) {
     std::vector<BatchSpace> spaces;
     std::optional<CompileRegion> r;
     r.emplace(compile_times_on() ? "operands" : "");
-    auto ops = group_operands(d_.field(), g, false, spaces, io);
+    auto ops = group_operands(d_.field(), g, false, spaces);
     r.reset();
     r.emplace(compile_times_on() ? "kernel" : "");
     group_spaces_.push_back(spaces);
@@ -4165,7 +4828,7 @@ class CompiledDomain final : public CompiledDomainBase<S> {
   template <class G>
   std::shared_ptr<const BatchOperands<G>> group_operands(
       const G &fg, const Group &g, bool provisional,
-      std::vector<BatchSpace> &spaces, MapIo *io = nullptr) const {
+      std::vector<BatchSpace> &spaces) const {
     spaces.clear();
     if (g.merged) {
       // One part per predicate, each over its own spaces, the parts'
@@ -4179,7 +4842,7 @@ class CompiledDomain final : public CompiledDomainBase<S> {
         part.name = d_.preds_[k].name;
         part.degree = pplan_[k].form->degree();
         std::vector<BatchSpace> sp;
-        parts.push_back(group_operands(fg, part, provisional, sp, io));
+        parts.push_back(group_operands(fg, part, provisional, sp));
         counts.push_back(sp.size());
         spaces.insert(spaces.end(), sp.begin(), sp.end());
       }
@@ -4189,7 +4852,7 @@ class CompiledDomain final : public CompiledDomainBase<S> {
           fg, std::move(parts), kernel_width(g.width, g.degree),
           std::move(counts));
     }
-    const std::vector<Node> &N = nodes();
+    const NodeList &N = nodes();
     const F &f = d_.field();
     const bool bits = g.eval == BatchEval::kBitSliced;
     std::map<size_t, uint32_t> space_of;
@@ -4208,7 +4871,7 @@ class CompiledDomain final : public CompiledDomainBase<S> {
       uint32_t space = 0;
       size_t first = 0;
       size_t D = 0;
-      const std::vector<size_t> *sel = nullptr;
+      const WordSelect *sel = nullptr;
     };
     auto base_of = [&](size_t id) -> Base {
       const Node &n = N[id];
@@ -4259,7 +4922,7 @@ class CompiledDomain final : public CompiledDomainBase<S> {
       Base b;
       for (size_t i = 0; i < n; ++i) {
         const size_t c = coords ? (*coords)[i] : i;
-        const auto &[node, k] = w->srcs.at(c);
+        const auto [node, k] = w->srcs[c];
         if (node == kZeroCoordinate) {
           r.push_back(SourceRef{});
           continue;
@@ -4344,7 +5007,7 @@ class CompiledDomain final : public CompiledDomainBase<S> {
             std::vector<size_t> idx(n);
             for (size_t c = 0; c < n; ++c) idx[c] = c;
             atoms.push_back(expr_internal::gather_node<F>(
-                std::move(parts), std::move(idx), {n}));
+                std::move(parts), ViewIndex{{}, 0, std::move(idx)}, {n}));
           }
           add_one(map, atoms, d_.preds_[ks[i]].name);
           i = j;
@@ -4379,24 +5042,10 @@ class CompiledDomain final : public CompiledDomainBase<S> {
           } else {
             dual = PackingStage<F>(f, 1, W).dual;
           }
-          std::shared_ptr<BitViewMap<F, W>> map;
-          if (io != nullptr && io->in != nullptr) {
-            map = BitViewMap<F, W>::load(f, *io->in);
-            if (!map || map->name() != g.name)
-              throw RuntimeFileError(
-                  "runtime file: domain " + d_.name + ": batch '" + g.name +
-                  "': its operand map does not read (" +
-                  (map ? "it is batch '" + map->name() + "''s" : "malformed") +
-                  " at byte " + std::to_string(io->in->pos()) + ")");
-            spaces = map->spaces();
-          } else {
-            map = std::make_shared<BitViewMap<F, W>>(
-                f, g.name, K, std::vector<BatchSpace>{}, std::move(dual));
-            add_all(*map);
-          }
-          if (io != nullptr)
-            io->savers.push_back(
-                [map](std::vector<uint8_t> &out) { map->save(out); });
+          auto map = std::make_shared<BitViewMap<F, W>>(
+              f, g.name, K, std::vector<BatchSpace>{}, std::move(dual));
+          add_all(*map);
+          map->finish();
           std::shared_ptr<const BitViewMap<G, W>> mg;
           if constexpr (std::is_same_v<G, F>)
             mg = std::move(map);
@@ -4415,24 +5064,9 @@ class CompiledDomain final : public CompiledDomainBase<S> {
           ops = make(std::integral_constant<size_t, 32>{});
       }
     } else {
-      std::shared_ptr<FieldViewMap<F>> map;
-      if (io != nullptr && io->in != nullptr) {
-        map = FieldViewMap<F>::load(f, *io->in);
-        if (!map || map->name() != g.name || map->operands() != K)
-          throw RuntimeFileError(
-              "runtime file: domain " + d_.name + ": batch '" + g.name +
-              "': its operand map does not read (" +
-              (map ? "it is batch '" + map->name() + "''s" : "malformed") +
-              " at byte " + std::to_string(io->in->pos()) + ")");
-        spaces = map->spaces();
-      } else {
-        map = std::make_shared<FieldViewMap<F>>(f, g.name, K,
-                                                std::vector<BatchSpace>{});
-        add_all(*map);
-      }
-      if (io != nullptr)
-        io->savers.push_back(
-            [map](std::vector<uint8_t> &out) { map->save(out); });
+      auto map = std::make_shared<FieldViewMap<F>>(f, g.name, K,
+                                                   std::vector<BatchSpace>{});
+      add_all(*map);
       std::shared_ptr<const FieldViewMap<G>> mg;
       if constexpr (std::is_same_v<G, F>)
         mg = std::move(map);
@@ -4922,10 +5556,28 @@ class CompiledDomain final : public CompiledDomainBase<S> {
   // scheduler's packed bits).
   // The realized program the domain is built from (build() only).
   const DomainSource *source_ = nullptr;
+  // Whether the domain was read from a runtime file's state (FromState),
+  // which holds no GKR certificate.
+  bool from_state_ = false;
+  // During a load (FromState): the runtime file, the domain's section
+  // prefix and the party the load is for.
+  const RuntimeFile *rt_ = nullptr;
+  std::string rt_prefix_;
+  RuntimeRole rt_role_ = RuntimeRole::kBoth;
+  // A loaded domain's range requests (range_checks) and link in the
+  // exponent's spec (link), from its state.
+  std::vector<RangeCheck> range_checks_;
+  std::shared_ptr<const LinkSpec<F>> link_spec_;
   bool loaded_ = false;
-  // Whether the domain was built from a runtime file (its kernels read
-  // from the file's section), which holds no GKR certificate.
-  bool loaded_from_runtime_ = false;
+  // A domain read from a runtime file: its batches' kernels, and the plan
+  // and report its compile computed (state_io).
+  std::vector<std::shared_ptr<const BatchKernel<F, Hash>>> state_kernels_;
+  DomainPlan state_plan_;
+  std::string state_report_;
+  // The tableau's opened columns and Ligero mode the tree plan was built
+  // with.
+  size_t tree_opened_ = 0;
+  LigeroMode tree_mode_;
   // Why a record did not restore the domain ("" when it did, or none was
   // given).
   std::string misfit_;
@@ -4943,7 +5595,7 @@ class CompiledDomain final : public CompiledDomainBase<S> {
   std::set<size_t> views_read_;          // bit views a circuit reads
   std::map<size_t, size_t> view_at_;     // bit view -> first circuit input
   std::map<size_t, Wires> view_wires_;
-  std::vector<size_t> filler_;           // zero inputs (alignment)
+  IndexMap filler_;                      // zero inputs (alignment)
   PackingTree tree_;
   // The packing chains' modeled costs (choose_chains), for the report.
   std::string chain_costs_;
@@ -4987,9 +5639,6 @@ class CompiledDomain final : public CompiledDomainBase<S> {
   std::vector<std::shared_ptr<BatchKernel<F, Hash>>> group_kernels_;
   // Each batch group's spaces, in table order.
   std::vector<std::vector<BatchSpace>> group_spaces_;
-  // Per group, what writes its operand maps to a runtime file (none for a
-  // group outside the batches).
-  std::vector<std::function<void(std::vector<uint8_t> &)>> group_savers_;
   // The packed run of Bit cells and bit views: its first and last inputs.
   size_t run_begin_ = 0, run_end_ = 0;
   // The viewed words of the packed run (aliased and composed), in input
@@ -5010,7 +5659,7 @@ class CompiledDomain final : public CompiledDomainBase<S> {
 
 template <class F, class RSF, class S>
 void CompiledDomain<F, RSF, S>::check_bindings() const {
-  const std::vector<Node> &N = nodes();
+  const NodeList &N = nodes();
   const F &f = d_.field();
   for (const auto &[x, view] : d_.bound_) {
     const Node &xn = N[x];
@@ -5089,7 +5738,7 @@ void CompiledDomain<F, RSF, S>::check_bindings() const {
 // boundary; materialize does.
 template <class F, class RSF, class S>
 void CompiledDomain<F, RSF, S>::place_predicates(const Decisions *dec) {
-  const std::vector<Node> &N = nodes();
+  const NodeList &N = nodes();
   const F &f = d_.field();
   auto pub = [&](size_t id) { return is_public(N[id].kind); };
   // Whether an affine row reads ID: not a value only a circuit reads, nor
@@ -5128,28 +5777,9 @@ void CompiledDomain<F, RSF, S>::place_predicates(const Decisions *dec) {
   if (dec != nullptr) {
     pplan_ = dec->preds;
     groups_ = dec->groups;
-    // Loading from a runtime file, whose operand maps hold the batches'
-    // predicates: a batched form only where the kernels still read one,
-    // each batch group's first predicate (its relation) and every member
-    // of a merged group (each part's relation and degree).
-    std::vector<bool> form_read;
-    if (source_ != nullptr && source_->runtime != nullptr) {
-      form_read.assign(d_.preds_.size(), false);
-      for (const Group &g : groups_) {
-        if (g.choice.where != Placement::kBatch || g.preds.empty()) continue;
-        if (g.merged) {
-          for (size_t k : g.preds) form_read.at(k) = true;
-        } else {
-          form_read.at(g.preds[0]) = true;
-        }
-      }
-    }
     for (size_t k = 0; k < d_.preds_.size(); ++k) {
       const auto &p = d_.preds_[k];
       PredPlan &pp = pplan_[k];
-      if (pp.where == Placement::kBatch && !form_read.empty() &&
-          !form_read[k])
-        continue;
       ExprPtr<F> body = p.e;
       if (p.truth)
         body = expr_internal::binary(
@@ -5536,7 +6166,7 @@ void CompiledDomain<F, RSF, S>::place_predicates(const Decisions *dec) {
 
 template <class F, class RSF, class S>
 void CompiledDomain<F, RSF, S>::build() {
-  const std::vector<Node> &N = nodes();
+  const NodeList &N = nodes();
   const int di = d_.index;
   std::optional<CompileRegion> ph;
   ph.emplace(compile_times_on() ? "checks" : "");
@@ -5790,7 +6420,8 @@ void CompiledDomain<F, RSF, S>::build() {
       rel.name = "boolean";
       rel.operands = 1;
       rel.monomials = {{f.one(), {0, 0}}, {f.negf(f.one()), {0}}};
-      parts = {{rel, AffineOperandMap<F>::columns(f, "boolean", 1, g.n)}};
+      parts = {{rel, std::make_shared<const ColumnMap<F>>(
+          f, "boolean", 1, g.n)}};
       g.batch_not = field_batch_error(f, parts, 4);
       const size_t n = g.n;
       g.bytes_batch = [this, n, rel](unsigned w) {
@@ -5808,8 +6439,8 @@ void CompiledDomain<F, RSF, S>::build() {
         for (const auto &m : rel.monomials)
           crel.monomials.push_back({m.coeff, m.ops});
         std::vector<FieldBatchPart<CountingField<F>>> cparts = {
-            {crel, AffineOperandMap<CountingField<F>>::columns(cf, "boolean",
-                                                              1, g.n)}};
+            {crel, std::make_shared<const ColumnMap<CountingField<F>>>(
+                       cf, "boolean", 1, g.n)}};
         g.work = batch_ops<F, Hash>(
             cf,
             std::make_shared<FieldOperands<CountingField<F>>>(
@@ -5973,7 +6604,7 @@ void CompiledDomain<F, RSF, S>::build() {
     cell_wires_[id] = std::move(w);
   };
   auto zero_input = [&]() -> size_t {
-    filler_.push_back(at++);
+    push_positions(filler_, at++);
     return counting ? 0 : lc.eltw_input();
   };
   // N inputs without wires: a batch's pads.
@@ -6101,30 +6732,11 @@ void CompiledDomain<F, RSF, S>::build() {
       donor = nullptr;
   }
   size_t donor_space = 0;
-  // Loading: the operand maps from the runtime file's "kernels" section,
-  // read in group order.
-  std::vector<uint8_t> stored_bytes;
-  std::optional<compiler::ByteReader> stored_maps;
-  if (source_ != nullptr && source_->runtime != nullptr) {
-    loaded_from_runtime_ = true;
-    const auto &e = source_->runtime->at(source_->prefix + "kernels");
-    if (e.size != 0) {
-      GH_COMPILE_REGION("kernels section");
-      auto b = compiler::zstd_unpack(e.ptr(), e.size);
-      if (!b)
-        throw RuntimeFileError("runtime file: domain " + d_.name +
-                               ": its kernels section does not decompress");
-      stored_bytes = std::move(*b);
-    }
-    stored_maps.emplace(stored_bytes);
-  }
   for (Group &g : groups_) {
     if (g.choice.where != Placement::kBatch) {
       group_kernels_.push_back(nullptr);
-      group_savers_.emplace_back();
       continue;
     }
-    std::function<void(std::vector<uint8_t> &)> saver;
     std::shared_ptr<BatchKernel<F, Hash>> kernel;
     const size_t gi = size_t(&g - groups_.data());
     if (donor != nullptr) {
@@ -6135,22 +6747,12 @@ void CompiledDomain<F, RSF, S>::build() {
           h.width == g.width && h.n == g.n && h.degree == g.degree &&
           donor->group_kernels_.at(gi) && donor_space < donor->group_spaces_.size()) {
         kernel = donor->group_kernels_[gi];
-        saver = donor->group_savers_.at(gi);
         group_spaces_.push_back(donor->group_spaces_[donor_space]);
       }
     }
     if (donor != nullptr && donor->groups_[gi].choice.where == Placement::kBatch)
       ++donor_space;
-    if (!kernel) {
-      MapIo io;
-      if (stored_maps) io.in = &*stored_maps;
-      kernel = group_kernel(g, &io);
-      // The maps in build order: a merged group's parts one after another.
-      saver = [savers = std::move(io.savers)](std::vector<uint8_t> &out) {
-        for (const auto &f : savers) f(out);
-      };
-    }
-    group_savers_.push_back(std::move(saver));
+    if (!kernel) kernel = group_kernel(g);
     std::vector<size_t> tables;
     for (const auto &s : group_spaces_.back())
       if (s.kind == BatchSpace::kTable) tables.push_back(s.node);
@@ -6159,10 +6761,6 @@ void CompiledDomain<F, RSF, S>::build() {
     pad_inputs(kernel->pads());
     group_kernels_.push_back(std::move(kernel));
   }
-  if (stored_maps && !stored_maps->done())
-    throw RuntimeFileError("runtime file: domain " + d_.name +
-                           ": its kernels section has bytes after its "
-                           "operand maps");
   // The operand maps hold what the batches read; the batched forms (new
   // expression nodes per predicate, hundreds of MB in the post-quantum
   // mDL's hash domain) are not needed after them.
@@ -6188,26 +6786,25 @@ void CompiledDomain<F, RSF, S>::build() {
   // packed run (its aliases and composed views are the caller's).
   auto tree_inputs = [&](size_t ninputs) {
     TreeInputs ti;
-    ti.node_of_input.assign(ninputs, -1);
+    std::vector<int> node(ninputs, -1);
     for (const auto &[id, first] : cells_) {
       const int nd = tree_.node_of(degree_of(id));
-      for (size_t i = 0; i < N[id].n; ++i) ti.node_of_input[first + i] = nd;
+      for (size_t i = 0; i < N[id].n; ++i) node[first + i] = nd;
     }
-    for (size_t i : filler_)
-      ti.node_of_input[i] =
-          tree_.node_of(i >= run_begin && i < run_end ? 1 : W);
+    for (uint32_t i : filler_.entries())
+      node[i] = tree_.node_of(i >= run_begin && i < run_end ? 1 : W);
     for (const auto &bp : bplan_)
       for (size_t j = 0; j < bp.kernel->pads(); ++j)
-        ti.node_of_input[bp.pad_input + j] = 0;
+        node[bp.pad_input + j] = 0;
     if (link_circuit_)
       for (size_t j = 0; j < link_circuit_->pads; ++j)
-        ti.node_of_input[link_circuit_->pad_input + j] = 0;
+        node[link_circuit_->pad_input + j] = 0;
     if (run_end > run_begin) {
       ti.run_begin = run_begin;
       ti.run_end = run_end;
-      for (size_t i = run_begin; i < run_end; ++i)
-        ti.node_of_input[i] = bit_node;
+      for (size_t i = run_begin; i < run_end; ++i) node[i] = bit_node;
     }
+    ti.set_nodes(node);
     return ti;
   };
   // The inputs-only pass ends at the bit node's region of the tree's
@@ -6215,7 +6812,7 @@ void CompiledDomain<F, RSF, S>::build() {
   // which the circuit and the tableau fix, do not enter it.
   if (inputs_only_) {
     TreeInputs ti = tree_inputs(at);
-    ti.aliases = aliases;
+    ti.set_aliases(aliases, W);
     ti.composed = composed;
     const TreeLayout<F> layout(d_.field(), tree_, ti, at, counted_pub,
                                /*gkr_pads=*/0, /*w=*/0, d_.p_.unpacked_s0);
@@ -6471,7 +7068,7 @@ void CompiledDomain<F, RSF, S>::build() {
   }
 
   TreeInputs ti = tree_inputs(circ_->ninputs);
-  ti.aliases = circ_->packed_input_aliases;
+  ti.set_aliases(circ_->packed_input_aliases, W);
   ti.composed = std::move(composed);
 
   ph.reset();
@@ -6505,6 +7102,8 @@ void CompiledDomain<F, RSF, S>::build() {
     }
     ph.reset();
     ph.emplace(compile_times_on() ? "tree plan" : "");
+    tree_opened_ = opened;
+    tree_mode_ = mode;
     tplan_ = std::make_unique<TreePlan<F, Hash>>(
         d_.field(), *circ_, tree_, std::move(ti), d_.p_.rate, opened,
         block_enc_, mode, d_.p_.unpacked_s0, gkr_, front_end());
@@ -6550,31 +7149,7 @@ void CompiledDomain<F, RSF, S>::build() {
     param_N_ = tplan_->param->block_ext;
     param_k_ = tplan_->param->block;
     param_nrow_ = tplan_->param->nrow;
-    // The link circuit's place in the layout: its pads' and its private
-    // inputs' L positions, and its rows in the plan (TreePlan::second).
-    if (link_circuit_) {
-      LinkCircuit &k = *link_circuit_;
-      const TreeLayout<F> &l = *tplan_->layout;
-      k.pad_L = coord(k.pad_input);
-      for (size_t j = 0; j < k.pads; ++j)
-        check(coord(k.pad_input + j) == k.pad_L + j,
-              "the link circuit's pads are consecutive cells of the root");
-      k.input_L.assign(k.c->ninputs, 0);
-      uint64_t nodes = 0;
-      for (size_t i = k.c->npub_in; i < k.c->ninputs; ++i) {
-        const size_t in = k.input[i];
-        k.input_L[i] = coord(in);
-        if (in >= tplan_->in.run_begin && in < tplan_->in.run_end) {
-          check(l.bits >= 0, "the link circuit reads the packed run");
-          nodes |= uint64_t(1) << l.bits;
-        } else {
-          nodes |= uint64_t(1) << l.node_of(k.input_L[i]);
-        }
-      }
-      tplan_->second = true;
-      tplan_->second_layers = k.c->nl;
-      tplan_->second_input = nodes;
-    }
+    place_link();
     // The provisional pass ends at the tableau (provisional_tableau).
     if (provisional_pass()) return;
     subfield_ = PrefixSubfieldTest<F, Hash>(tplan_->prefix_rows(),
@@ -6583,27 +7158,7 @@ void CompiledDomain<F, RSF, S>::build() {
   }
   ph.reset();
   ph.emplace(compile_times_on() ? "batch coordinates and rows" : "");
-  for (auto &bp : bplan_) {
-    bp.pad_coord = coord(bp.pad_input);
-    for (size_t id : btables_[size_t(&bp - bplan_.data())]) {
-      if (id == BatchSpace::kRun) {
-        // The packed run's groups: words of the bit node's parent (an
-        // aliased group is the word it aliases).
-        const auto &l = *tplan_->layout;
-        check(l.bits >= 0, "a batch reads the packed run, which has no node");
-        const auto &rg = l.region[size_t(l.bits)];
-        check(rg.groups * word_bits_ == run_end_ - run_begin_,
-              "the packed run's groups");
-        bp.table_node = tree_.node_of(word_bits_);
-        for (size_t g = 0; g < rg.groups; ++g)
-          bp.word_at.push_back(rg.group_at.at(g));
-        continue;
-      }
-      bp.table_node = tree_.node_of(degree_of(id));
-      for (size_t j = 0; j < N[id].n; ++j)
-        bp.word_at.push_back(coord(cells_.at(id) + j));
-    }
-  }
+  place_batches();
 
   // Affine rows, predicates placed there among them.
   for (const auto &a : d_.affine_) {
@@ -6691,7 +7246,8 @@ class DomainProver final : public DomainProverBase<S> {
         zk_(cd.circuit(), *cd.tree_plan().param, cd.tree_plan().packed_m(),
             cd.tree_plan().root_m()),
         p_(cd.tree_plan(), f_, *cd.domain().profile().rsf),
-        W_(1, cd.circuit().ninputs) {
+        W_(1, 0) {
+    large_row(W_, cd.circuit().ninputs, Elt{});
     p_.scratch = &*scratch_;
     if (cd.tree_plan().fe.single_hand && cd.tree_plan().gkr)
       zk_.use_single_hand();
@@ -6733,7 +7289,7 @@ class DomainProver final : public DomainProverBase<S> {
       step_.begin = cd_.link_begin();
       step_.n = cd_.link_n();
       step_.mask_L =
-          cd_.tree_plan().layout->input_L.at(cd_.link_mask_input());
+          cd_.tree_plan().layout->input_L[cd_.link_mask_input()];
       step_.run = [this, L, &v](Transcript &ts, const std::vector<Elt> &ws) {
         return link_prove(*L, v, ts, ws);
       };
@@ -6786,14 +7342,15 @@ class DomainProver final : public DomainProverBase<S> {
       BatchScratch<F> &bs = *lease;
       bs.keep = scratch_->keep();
       profiling::Scope sc(F::kCharacteristicTwo ? "bin.batch" : "odd.batch");
-      auto words_scope = std::make_unique<profiling::Scope>("batch.words");
-      std::vector<typename F::Elt> &words = bs.words;
-      cd_.batch_words(b, v, W_.v_, words);
-      words_scope.reset();
+      TableWords<F> words = cd_.batch_words(b, v, W_.v_.data());
+      // The tests' change to the words (DomainOptions::batch_words), on a
+      // copy.
+      std::vector<typename F::Elt> changed;
       if (batch_words) {
-        typename S::Value a = S::template wrap<F>(words);
+        typename S::Value a = S::template wrap<F>(words.vector());
         batch_words(i, a);
-        words = S::template get<F>(a);
+        changed = S::template get<F>(a);
+        words = TableWords<F>::of(f_, changed);
       }
       typename BatchKernel<F, Hash>::Tamper tamper;
       tamper.swap_round = swap_round;
@@ -6961,7 +7518,7 @@ class DomainProver final : public DomainProverBase<S> {
       link_b_.assign(c.nl, f_.zero());
       return false;
     }
-    std::vector<Elt> weights;
+    InputWeights<F> weights;
     SingleHand<F>::prove(c, *lt.ix, in, &W_.v_[lt.pad_input], link_msgs_,
                          weights, tst, f_, require_satisfied, &w2);
     link_row_ = second_gkr_rows(c, *lt.ix, lt.pad_L, lt.input_L, w2,
@@ -7002,7 +7559,6 @@ class DomainVerifier final : public DomainVerifierBase<S> {
   using Elt = typename F::Elt;
   explicit DomainVerifier(const CompiledDomain<F, RSF, S> &cd)
       : cd_(cd),
-        scratch_(cd.scratch()),
         f_(cd.domain().field()),
         zk_(cd.circuit(), *cd.tree_plan().param, cd.tree_plan().packed_m(),
             cd.tree_plan().root_m()),
@@ -7010,8 +7566,6 @@ class DomainVerifier final : public DomainVerifierBase<S> {
     if (cd.tree_plan().fe.single_hand && cd.tree_plan().gkr)
       zk_.use_single_hand();
   }
-  // The scratch's uses: from the next one on, it keeps its buffers.
-  ~DomainVerifier() override { ++scratch_->proofs; }
   bool read(ReadBuffer &rb, ColumnCoding coding) override {
     auto elt = [&](Elt &x) {
       if (!rb.have(F::kBytes)) return false;
@@ -7058,10 +7612,15 @@ class DomainVerifier final : public DomainVerifierBase<S> {
   }
   void reduce(const ValueStore<S> &v, Transcript &t,
               internal::TaskPool *pool) override {
+    // The reductions' arrays (the GKR replay's block, the batches') are
+    // the verification's workspace's when it has one.
+    parallel::WorkspaceScope ws(this->workspace_);
     auto pub_scope = std::make_unique<profiling::Scope>(
         F::kCharacteristicTwo ? "bin.v.public" : "odd.v.public");
-    Dense<F> pub(1, cd_.circuit().ninputs);
-    for (auto &x : pub.v_) x = f_.zero();
+    // The public inputs alone (positions below npub_in), the part of the
+    // input row that GKR's input binding reads (tree_zk.h's gkr_rows).
+    Dense<F> pub(1, 0);
+    large_row(pub, cd_.circuit().npub_in, f_.zero());
     cd_.fill_public(pub, v);
     pub_scope.reset();
     if (const LinkSpec<F> *L = cd_.link()) {
@@ -7069,7 +7628,7 @@ class DomainVerifier final : public DomainVerifierBase<S> {
       step_.begin = cd_.link_begin();
       step_.n = cd_.link_n();
       step_.mask_L =
-          cd_.tree_plan().layout->input_L.at(cd_.link_mask_input());
+          cd_.tree_plan().layout->input_L[cd_.link_mask_input()];
       // The verifier's step (link.h): eta, the sent mu, the rescalings,
       // the sent quotient bits; then the link circuit's public values and
       // its sumcheck's replay in the binary domain.
@@ -7094,7 +7653,7 @@ class DomainVerifier final : public DomainVerifierBase<S> {
     rows_ = v_.new_rows();
     auto &rows = rows_;
     auto &runs = runs_;
-    rows->rows.scratch = &*scratch_;
+    rows->rows.scratch = &scratch_;
     // The GKR preamble's zero run, when the caller asks for it and the
     // domain runs GKR.
     ZeroRunRecord *zeros = nullptr;
@@ -7120,6 +7679,25 @@ class DomainVerifier final : public DomainVerifierBase<S> {
     fork::join(t, br, cd_.domain_index());
   }
   bool open(const ValueStore<S> &v, Transcript &t) override {
+    // The opening's arrays (the packing stages' and the root's
+    // combinations, the Ligero test's rows and the Merkle check's layers)
+    // are the verification's workspace's when it has one.
+    parallel::WorkspaceScope ws(this->workspace_);
+    const bool ok = open_rows(v, t);
+    // Nothing reads the rows or the reductions' results after the verdict,
+    // an accepting or a rejecting one: their arrays go back before another
+    // domain's verification takes the workspace (CompiledDomain::
+    // verify_workspace's lifetimes).
+    rows_.reset();
+    std::vector<typename CompiledDomain<F, RSF, S>::BatchRows>().swap(runs_);
+    release(scratch_.combination);
+    release(scratch_.region);
+    return ok;
+  }
+
+ private:
+  // The opening on T after the reductions: the domain's verdict.
+  bool open_rows(const ValueStore<S> &v, Transcript &t) {
     check(rows_ != nullptr, "a domain opens after its reductions");
     if (cd_.link_circuit() != nullptr) {
       // A verification whose odd domain ran no link step has no rows of
@@ -7140,8 +7718,6 @@ class DomainVerifier final : public DomainVerifierBase<S> {
     return opened && cd_.subfield_test().verify(*cd_.tree_plan().param,
                                                 zk_.com_proof, f_);
   }
-
- private:
   // The caller's record of the Ligero opening (verifier_trace.h), or none.
   LigeroTrace<Hash> *opening_trace() const {
     return this->trace_ != nullptr ? &this->trace_->opening : nullptr;
@@ -7179,8 +7755,8 @@ class DomainVerifier final : public DomainVerifierBase<S> {
     link_b_.clear();
     link_row_ = second_gkr_rows(
         c, *lt.ix, lt.pad_L, lt.input_L, w2, link_msgs_,
-        static_cast<const std::vector<Elt> *>(nullptr), ts, link_a_, link_b_,
-        f_);
+        static_cast<InputWeights<F> *>(nullptr), ts,
+        link_a_, link_b_, f_);
     link_tree_done_ = true;
     return true;
   }
@@ -7188,8 +7764,11 @@ class DomainVerifier final : public DomainVerifierBase<S> {
   const CompiledDomain<F, RSF, S> &cd_;
   // The verification's working buffers (prover_scratch.h): the rows' term
   // lists and combination buffers. Before the rows, which return their
-  // term lists to it when they go.
-  typename ScratchPool<DomainScratch<F>>::Lease scratch_;
+  // term lists to it when they go. Its own, never the domain's pooled
+  // scratch (CompiledDomain::scratch): in its first use it gives each
+  // buffer back once used, and it ends with the verification, so no
+  // buffer of the verification's workspace (system.h) outlives the lease.
+  DomainScratch<F> scratch_;
   const F &f_;
   ZkProof<F, Hash> zk_;
   TreeVerifier<F, RSF, Hash> v_;
@@ -7262,6 +7841,16 @@ std::unique_ptr<CompiledDomainBase<S>> DomainImpl<F, RSF, S>::compile(
     (*r)[this->name] = {t.w, t.block_enc, t.nq, t.nrow, prov->bit_groups()};
   }
   return cd;
+}
+
+template <class F, class RSF, class S>
+std::unique_ptr<CompiledDomainBase<S>> DomainImpl<F, RSF, S>::load(
+    const CompilePlan &plan, const compiler::RuntimeFile &rt,
+    const std::string &prefix, compiler::RuntimeRole role) const {
+  using CD = compiler::CompiledDomain<F, RSF, S>;
+  GH_COMPILE_REGION("domain state");
+  return std::make_unique<CD>(*this, plan, typename CD::FromState{}, rt,
+                              prefix, role);
 }
 
 }  // namespace proofs::gordiehowe

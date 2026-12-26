@@ -599,7 +599,7 @@ private:
         auto nonce = ts.grind(p_.mode.grind_bits);
         check(nonce.has_value(),
               "evaluation test: no nonce passes the column round's grind");
-        check(ts.ground(nonce->data(), p_.mode.grind_bits),
+        check(ts.ground_searched(nonce->data(), p_.mode.grind_bits),
               "evaluation test: the column round's nonce");
         proof.grind_nonce = std::move(*nonce);
       }
@@ -870,6 +870,8 @@ private:
                                RandomEngine &rng, const Field &F) {
     const auto interp = interpolator.make(p_.block, p_.block_enc);
     const size_t s = p_.mode.poly_s;
+    std::shared_ptr<const std::vector<Elt>> powers;
+    if (s > 0) powers = LigeroCommon<Field>::point_powers(p_, *tab_, F);
     for (size_t j = 0; j < p_.mode.ldt_reps; ++j) {
       const size_t row = p_.ildt + j;
       random_row(row, p_.block, rng, F);
@@ -877,7 +879,7 @@ private:
       std::vector<Elt> g(s);
       for (size_t i = 0; i < s; ++i) g[i] = rng.elt(F);
       if (s == 0) continue;
-      const Elt *ypts = tab_->y.data(), *yk = tab_->yk.data();
+      const Elt *ypts = tab_->y.data(), *yk = powers->data();
       parallel::for_each(
           p_.block_enc, parallel::grain_for(p_.block_enc, parallel::kChunks),
           [&](size_t i) {

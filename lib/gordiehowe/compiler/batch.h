@@ -42,19 +42,23 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <typeinfo>
 #include <utility>
 #include <vector>
 
 #include "arrays/eqs.h"
 #include "gordiehowe/core.h"
+#include "gordiehowe/ct.h"
 #include "gordiehowe/compiler/bit_phase.h"
 #include "gordiehowe/compiler/counting_field.h"
 #include "gordiehowe/compiler/field_skip.h"
 #include "gordiehowe/compiler/packing.h"
+#include "gordiehowe/compiler/state_io.h"
 #include "gordiehowe/compiler/test_switches.h"
 #include "ligero/ligero_param.h"
 #include "sumcheck/boolean_skip.h"
@@ -72,9 +76,96 @@ struct BatchPublics {
   std::vector<const std::vector<typename F::Elt> *> values;
 };
 
+// A batch's table words as the prover reads them, in place: segments in
+// order, each N words, either at SRC (a node's values, or a committed
+// cell's in the circuit inputs) or, SRC null, the groups of W bits from
+// BITS on, one word each (bit j the coefficient of basis element j; the
+// packed run, CompiledDomain::batch_words). The view owns no word: its
+// segments point into the domain prover's circuit inputs (W_) and the
+// proof's values (V), which the caller keeps for the batch's reduction,
+// or into the vector a view of(f, v) reads.
+template <class F>
+class TableWords {
+ public:
+  using Elt = typename F::Elt;
+  struct Segment {
+    const Elt *src;
+    const Elt *bits;
+    size_t n;
+  };
+  TableWords(const F &f, unsigned w, std::vector<Segment> segments)
+      : f_(&f), w_(w), seg_(std::move(segments)) {
+    for (const auto &s : seg_) at_.push_back(at_.back() + s.n);
+  }
+  static TableWords of(const F &f, const std::vector<Elt> &v) {
+    return TableWords(f, 0, {{v.data(), nullptr, v.size()}});
+  }
+  size_t size() const { return at_.back(); }
+  // FN(q, word q) for q in [Q0, Q1), in order.
+  template <class Fn>
+  void each(size_t q0, size_t q1, Fn fn) const {
+    if (q0 >= q1) return;
+    size_t k =
+        size_t(std::upper_bound(at_.begin(), at_.end(), q0) - at_.begin()) - 1;
+    for (size_t q = q0; q < q1; ++k) {
+      const Segment &s = seg_[k];
+      const size_t e = std::min(q1, at_[k + 1]);
+      if (s.src != nullptr) {
+        for (; q < e; ++q) fn(q, s.src[q - at_[k]]);
+        continue;
+      }
+      if constexpr (F::kCharacteristicTwo) {
+        const F &f = *f_;
+        const auto &sub = SubfieldInfo<F>::get(f, w_);
+        for (; q < e; ++q) {
+          const Elt *b = s.bits + (q - at_[k]) * w_;
+          uint64_t u = 0;
+          for (size_t j = 0; j < w_; ++j)
+            u |= uint64_t(ct::bit_of(f, b[j])) << j;
+          fn(q, w_ == 16 && F::kSubFieldBits == 16 ? f.of_scalar(u)
+                                                     : sub.word(f, u));
+        }
+      } else {
+        check(false, "table words: packed groups in odd characteristic");
+      }
+    }
+  }
+  std::vector<Elt> vector() const {
+    std::vector<Elt> out(size());
+    each(0, size(), [&](size_t q, const Elt &x) { out[q] = x; });
+    return out;
+  }
+  // Words [AT, AT + N) as a view.
+  TableWords slice(size_t at, size_t n) const {
+    std::vector<Segment> out;
+    for (size_t k = 0; k < seg_.size(); ++k) {
+      const size_t b = std::max(at, at_[k]), e = std::min(at + n, at_[k + 1]);
+      if (b >= e) continue;
+      const Segment &s = seg_[k];
+      out.push_back({s.src != nullptr ? s.src + (b - at_[k]) : nullptr,
+                     s.bits != nullptr ? s.bits + (b - at_[k]) * w_ : nullptr,
+                     e - b});
+    }
+    return TableWords(*f_, w_, std::move(out));
+  }
+
+ private:
+  const F *f_;
+  unsigned w_;
+  std::vector<Segment> seg_;
+  std::vector<size_t> at_{0};
+};
+
 // The first round a batch's skip runs: field operands, the bit-sliced chi
 // kernel (x y + z), or the bit-sliced kernel of any relation.
 enum class SkipKind : uint8_t { kField, kBitChi, kBitRuntime };
+
+// A verifier's arrays of one batch's reduction, in elements: FORMS, what
+// BatchOperands::forms (or, with the bit phase, word_weights) returns,
+// kept for the opening; SCRATCH, what building them holds besides.
+struct BatchVerifyElts {
+  size_t forms = 0, scratch = 0;
+};
 
 // What a batch's operand type decides: the tables it reads, the relation
 // the driver proves, the prover's first round, and the terminal row's part
@@ -99,6 +190,12 @@ class BatchOperands {
   // sum_i gamma^i Q_i over the concatenated operands.
   virtual FieldRelation<F> relation(const Elt &gamma) const = 0;
   virtual void describe(std::vector<uint8_t> &out, unsigned width) const = 0;
+  // The operands as a runtime file holds them (state_io.h's tagged
+  // objects): their kind's tag and bytes, which load_operands reads back.
+  virtual void save(std::vector<uint8_t> &out) const {
+    fail("batched operands of parts " + std::to_string(parts().size()) +
+         ": a runtime file cannot hold operands of their kind");
+  }
   virtual std::string report(const Skip &sk, size_t pads,
                              size_t message_elts) const = 0;
   // The plan export's instances (bit operands: the 64-bit lanes), the
@@ -112,15 +209,22 @@ class BatchOperands {
   virtual std::vector<size_t> public_nodes() const { return {}; }
   // The prover's first round over the table words. Its tables, lanes and
   // rows are SCRATCH's when given (prover_scratch.h): the operands it
-  // returns read them, so SCRATCH outlives the operands.
+  // returns read them, so SCRATCH outlives the operands. Its host-word
+  // tables stay in SCRATCH for the bit phase (bit_phase_tables).
   virtual std::unique_ptr<SkipOperands<F>> first_round(
-      const Skip &sk, const std::vector<Elt> &words,
+      const Skip &sk, const TableWords<F> &words,
       const BatchPublics<F> &pub, BatchScratch<F> *scratch) const = 0;
   // The terminal operand claims, combined by ctx.u: constant + the forms'
   // part on the table words (one form, or the W Frobenius trace forms of a
   // claim on their bits).
   virtual BitForms<F> forms(const Skip &sk, const typename Skip::Context &ctx,
                             const BatchPublics<F> &pub) const = 0;
+  // The verifier's arrays of its reduction at skip SK (BatchVerifyElts).
+  // Bit operands: the word_degree() Frobenius forms of every word, or one
+  // weight per word, and nothing besides.
+  virtual BatchVerifyElts verify_elts(const Skip &sk, bool bit_phase) const {
+    return {bit_phase ? words() : word_degree() * words(), 0};
+  }
   // The byte-lane work of one proof at skip WIDTH (bit operands; op_counts.h),
   // which no field operation counts.
   virtual OpCounts lane_work(unsigned width) const { return {}; }
@@ -145,11 +249,12 @@ class BatchOperands {
     check(false, "the bit phase on operands without it");
     return {};
   }
-  // The prover's weight classes over the table WORDS: SIGMA and G, 16 per
-  // class (BitViewMap::bit_phase_tables).
+  // The prover's weight classes over the table words: SIGMA and G, 16 per
+  // class (BitViewMap::bit_phase_tables), from the host-word tables the
+  // first round left in SCRATCH.
   virtual void bit_phase_tables(const Skip &sk,
                                 const typename Skip::Context &ctx,
-                                const std::vector<Elt> &words,
+                                BatchScratch<F> &scratch,
                                 std::vector<Elt> &sigma,
                                 std::vector<Elt> &g) const {
     check(false, "the bit phase on operands without it");
@@ -157,6 +262,13 @@ class BatchOperands {
   // The trace-dual basis of the table words' bits (BitForms' contraction).
   virtual std::vector<Elt> bit_dual() const { return {}; }
 };
+
+// Batched operands a runtime file holds (BatchOperands::save).
+template <class F>
+std::shared_ptr<const BatchOperands<F>> load_operands(const F &f,
+                                                      ByteReader &in) {
+  return load_state_tagged<BatchOperands<F>, F>(f, in);
+}
 
 // ------------------------------------------------------------- kernel --
 
@@ -248,6 +360,13 @@ class BatchKernel {
     skip_.selector_free = on;
   }
   bool selector_free() const { return selector_free_; }
+  // What the kernel was built from, for a runtime file (state_io.h): its
+  // operands, skip width and bit phase (and linear_terminal below).
+  const std::shared_ptr<const BatchOperands<F>> &operands() const {
+    return ops_;
+  }
+  unsigned width() const { return width_; }
+  bool bit_phase() const { return bit_phase_; }
 
   size_t words() const { return ops_->words(); }
   bool bit_operands() const { return ops_->bit_operands(); }
@@ -289,6 +408,14 @@ class BatchKernel {
   OpCounts lane_work() const { return ops_->lane_work(width_); }
   // The terminal check and the opening row.
   size_t reduction_rows() const { return 2; }
+  // The verifier's reduction's arrays in a verification's workspace
+  // (BatchOperands::verify_elts), in bytes: FIRST kept for the opening,
+  // SECOND held besides while the reduction runs.
+  std::pair<size_t, size_t> verify_bytes() const {
+    const auto e = ops_->verify_elts(skip_, bit_phase_);
+    return {parallel::Workspace::footprint(e.forms * sizeof(Elt)),
+            parallel::Workspace::footprint(e.scratch * sizeof(Elt))};
+  }
   void describe(std::vector<uint8_t> &out) const {
     ops_->describe(out, width_);
     if (bit_phase_) {
@@ -333,13 +460,23 @@ class BatchKernel {
   // that message is absorbed. The later rounds are not recomputed from the
   // changed transcript, so this is a tampered message, not an adaptive cheater.
   // The prover's working buffers are SCRATCH's when given
-  // (prover_scratch.h).
+  // (prover_scratch.h), the call's own otherwise; the first round's
+  // host-word tables, which the bit phase reads, end with the call (in
+  // SCRATCH's first proof, BatchScratch::keep), also when it throws.
   Rows reduce(Transcript &t, std::vector<Elt> &messages, size_t pad_at,
-              const std::vector<Elt> *words, const Elt *pads,
+              const TableWords<F> *words, const Elt *pads,
               const Tamper &tamper,
               const BatchPublics<F> &pub = BatchPublics<F>{},
               BatchScratch<F> *scratch = nullptr) const {
     const F &f = f_;
+    BatchScratch<F> own;
+    if (words != nullptr && scratch == nullptr) scratch = &own;
+    struct TablesEnd {
+      BatchScratch<F> *s;
+      ~TablesEnd() {
+        if (s != nullptr && !s->keep) s->release_tables();
+      }
+    } tables_end{scratch};
     // gamma, when several relations share the zerocheck. The prover's
     // zerocheck runs on a clone taken before gamma's challenge point opens
     // (a clone restarts an open point), and draws gamma there too.
@@ -372,6 +509,7 @@ class BatchKernel {
           std::make_unique<profiling::Scope>("batch.first_round");
       auto first = ops_->first_round(*skip, *words, pub, scratch);
       first_scope.reset();
+      if (!bit_phase_ && !scratch->keep) scratch->release_tables();
       proof = skip->prove(*first, sc, pads, scratch);
       first.reset();
       if (scratch != nullptr && !scratch->keep) scratch->release_rows();
@@ -392,7 +530,8 @@ class BatchKernel {
     auto ctx = skip->rows_of(proof, t, pad_at);
     zc_scope.reset();
     if (bit_phase_)
-      return bit_phase(t, *skip, ctx, messages, pad_at, words, pads,
+      return bit_phase(t, *skip, ctx, messages, pad_at,
+                       words != nullptr ? scratch : nullptr, pads,
                        phase_delta, tamper.swap_round, pub);
     auto forms_scope = std::make_unique<profiling::Scope>("batch.forms");
     auto forms = std::make_shared<BitForms<F>>(ops_->forms(*skip, ctx, pub));
@@ -411,12 +550,12 @@ class BatchKernel {
  private:
   // The bit phase after the zerocheck's context CTX (bit_phase.h): its
   // rounds on T, then the opening row on its output claim. The prover
-  // (WORDS set) appends its masked messages to MESSAGES, each changed by
+  // (SCRATCH set, holding the first round's tables) appends its masked messages to MESSAGES, each changed by
   // its DELTA, round SWAP_ROUND's with its pads swapped (tests); the
   // verifier reads them after the zerocheck's.
   Rows bit_phase(Transcript &t, const Skip &skip,
                  typename Skip::Context &ctx, std::vector<Elt> &messages,
-                 size_t pad_at, const std::vector<Elt> *words,
+                 size_t pad_at, BatchScratch<F> *scratch,
                  const Elt *pads, const std::vector<Elt> &delta,
                  int swap_round, const BatchPublics<F> &pub) const {
     const F &f = f_;
@@ -436,10 +575,11 @@ class BatchKernel {
                                  f.negf(ctx.pad_scale)}}},
                              ctx.u[j]));
     std::unique_ptr<CoordSumcheckProver<F>> prover;
-    if (words != nullptr) {
+    if (scratch != nullptr) {
       profiling::Scope sc("batch.bitphase.tables");
       std::vector<Elt> sigma, g;
-      ops_->bit_phase_tables(skip, ctx, *words, sigma, g);
+      ops_->bit_phase_tables(skip, ctx, *scratch, sigma, g);
+      if (!scratch->keep) scratch->release_tables();
       prover = std::make_unique<CoordSumcheckProver<F>>(
           f, kShape, std::move(sigma), std::move(g));
     }
@@ -594,6 +734,11 @@ class BitOperandMap {
   // The lanes of each call when several share the map (in table order);
   // empty for one call (the plan export).
   virtual std::vector<size_t> call_lanes() const { return {}; }
+  // The map as a runtime file holds it (state_io.h's tagged objects).
+  virtual void save(std::vector<uint8_t> &out) const {
+    fail("bit operand map '" + name() +
+         "': a runtime file cannot hold maps of its kind");
+  }
   // Host direction: the operand lanes of the table words.
   virtual std::vector<Word> apply(const std::vector<HostWord> &words) const = 0;
   // The adjoint at the reduction's point (skip point r, row point s) and
@@ -659,6 +804,61 @@ class LaneOperandMap final : public BitOperandMap<F, R> {
   }
   size_t lanes() const override { return ops_[0].size(); }
   size_t words() const override { return words_; }
+  // A runtime file's copy: the name, the words and every operand's lanes.
+  static std::string state_tag() {
+    return std::string("lane_map/") + typeid(R).name();
+  }
+  void save(std::vector<uint8_t> &out) const override {
+    save_state_tag<Base, F, LaneOperandMap>(out);
+    StateIo<> a(out);
+    std::string name = name_;
+    size_t words = words_;
+    a(name, words);
+    for (const auto &op : ops_) {
+      size_t n = op.size();
+      a(n);
+      for (const auto &l : op) {
+        uint64_t c = l.constant;
+        size_t m = l.src.size();
+        a(c, m);
+        for (const auto &x : l.src) {
+          size_t lane = x.lane;
+          unsigned rot = x.rot;
+          a(lane, rot);
+        }
+      }
+    }
+  }
+  static std::shared_ptr<const Base> load_state(const F &f, ByteReader &in) {
+    StateIo<> a(in);
+    std::string name;
+    size_t words = 0;
+    a(name, words);
+    std::array<std::vector<Lane>, K> ops;
+    for (auto &op : ops) {
+      size_t n = 0;
+      a(n);
+      if (!in.ok() || n > in.left()) return nullptr;
+      op.resize(n);
+      for (auto &l : op) {
+        size_t m = 0;
+        a(l.constant, m);
+        if (!in.ok() || m > in.left()) return nullptr;
+        l.src.resize(m);
+        for (auto &x : l.src) a(x.lane, x.rot);
+      }
+    }
+    // What the constructor checks, refused here.
+    if (!in.ok() || words % 4 != 0) return nullptr;
+    for (const auto &op : ops) {
+      if (op.size() != ops[0].size()) return nullptr;
+      for (const auto &l : op)
+        for (const auto &x : l.src)
+          if (x.lane >= words / 4 || x.rot >= 64) return nullptr;
+    }
+    return std::make_shared<LaneOperandMap>(f, std::move(name), words,
+                                            std::move(ops));
+  }
 
   std::vector<Word> apply(const std::vector<uint16_t> &w) const override {
     check(w.size() == words_, "lane map: table size");
@@ -693,7 +893,8 @@ class LaneOperandMap final : public BitOperandMap<F, R> {
     std::array<Elt, 64> low;
     for (size_t z = 0; z < 64; ++z) low[z] = f.mulf(eql.at(z / w), lb[z % w]);
 
-    BitForms<F> out{std::vector<Elt>(16 * words_, f.zero()), f.zero(), words_};
+    BitForms<F> out{parallel::Buffer<Elt>(16 * words_, f.zero()), f.zero(),
+                    words_};
     // The constant, untwisted.
     {
       Eqs<F> eq(lglane, nlane, s.data() + lgchunk, f);
@@ -772,7 +973,7 @@ class BitSkipOperands final : public SkipOperands<F> {
   BitSkipOperands(const Skip &skip, const typename Skip::Rows &rows)
       : skip_(skip), rows_(rows) {}
   std::vector<Elt> skip_values(const MaskedFieldSkip<F> &sk,
-                               const std::vector<Elt> &e) const override {
+                               const typename SkipOperands<F>::Weights &e) const override {
     check(e.size() == rows_.size(), "bit skip rows");
     check(sk.live_rows() <= rows_.size(), "bit skip live rows");
     return skip_.skip_values(rows_, e, sk.live_rows());
@@ -788,6 +989,57 @@ class BitSkipOperands final : public SkipOperands<F> {
   const Skip &skip_;
   typename Skip::Rows own_;
   const typename Skip::Rows &rows_;
+};
+
+// The same first round over the rows made from the operand lanes when
+// read (BasicBooleanSkip::LaneRows): operand j of lane l at LANES[l K +
+// ORD[j]], NL lanes. It stores no rows, only the lanes (owned, or a
+// scratch's borrowed).
+template <class F, class R>
+class BitLaneSkipOperands final : public SkipOperands<F> {
+ public:
+  using Elt = typename F::Elt;
+  using Skip = BasicBooleanSkip<F, R>;
+  struct Lane {
+    const uint64_t *ln;
+    std::array<unsigned, Skip::K> ord;
+    unsigned k;
+    uint64_t operator()(size_t l, unsigned j) const {
+      return ln[l * k + ord[j]];
+    }
+  };
+  BitLaneSkipOperands(const Skip &skip, std::vector<uint64_t> &&lanes,
+                      size_t nl, const std::array<unsigned, Skip::K> &ord,
+                      unsigned k)
+      : skip_(skip), own_(std::move(lanes)), lanes_(own_),
+        rows_(skip.lane_rows(nl, Lane{lanes_.data(), ord, k})) {
+    check(lanes_.size() >= nl * k, "bit skip lanes");
+  }
+  BitLaneSkipOperands(const Skip &skip, const std::vector<uint64_t> &lanes,
+                      size_t nl, const std::array<unsigned, Skip::K> &ord,
+                      unsigned k)
+      : skip_(skip), lanes_(lanes),
+        rows_(skip.lane_rows(nl, Lane{lanes_.data(), ord, k})) {
+    check(lanes_.size() >= nl * k, "bit skip lanes");
+  }
+  std::vector<Elt> skip_values(const MaskedFieldSkip<F> &sk,
+                               const typename SkipOperands<F>::Weights &e) const override {
+    check(e.size() == rows_.size(), "bit skip rows");
+    check(sk.live_rows() <= rows_.size(), "bit skip live rows");
+    return skip_.skip_values(rows_, e, sk.live_rows());
+  }
+  using Table = typename SkipOperands<F>::Table;
+  void bind_into(const MaskedFieldSkip<F> &sk, const Elt &r,
+                 std::vector<Table> &out) const override {
+    out.resize(Skip::K);
+    skip_.bind_into(rows_, r, sk.live_rows(), out.data());
+  }
+
+ private:
+  const Skip &skip_;
+  std::vector<uint64_t> own_;
+  const std::vector<uint64_t> &lanes_;
+  typename Skip::template LaneRows<Lane> rows_;
 };
 
 // Characteristic 2, operand bits packed W to a GF(2^W) word of a Subfield
@@ -816,6 +1068,21 @@ class BitOperands final : public BatchOperands<F> {
   size_t word_degree() const override { return W; }
   bool bit_operands() const override { return true; }
   size_t instances() const override { return map_->lanes() * 64; }
+  // A runtime file's copy: the skip width, then the map.
+  static std::string state_tag() {
+    return "bit/" + std::to_string(W) + "/" + typeid(R).name();
+  }
+  void save(std::vector<uint8_t> &out) const override {
+    save_state_tag<BatchOperands<F>, F, BitOperands>(out);
+    put_var(out, skip_.width());
+    map_->save(out);
+  }
+  static std::shared_ptr<const BatchOperands<F>> load_state(const F &f,
+                                                            ByteReader &in) {
+    const unsigned width = unsigned(in.var());
+    auto map = load_state_tagged<Map, F>(f, in);
+    return std::make_shared<BitOperands>(f, std::move(map), width);
+  }
   // Q's monomials, coefficient 1, their operands sorted.
   FieldRelation<F> relation(const Elt &) const override {
     FieldRelation<F> out;
@@ -861,12 +1128,12 @@ class BitOperands final : public BatchOperands<F> {
   }
 
   std::unique_ptr<SkipOperands<F>> first_round(
-      const Skip &, const std::vector<Elt> &words, const BatchPublics<F> &,
+      const Skip &, const TableWords<F> &words, const BatchPublics<F> &,
       BatchScratch<F> *) const override {
     std::vector<HostWord> host(words.size());
-    for (size_t i = 0; i < host.size(); ++i)
-      host[i] = decode_ ? HostWord((*decode_)(words[i]))
-                        : HostWord(bits_.bits(f_, words[i]));
+    words.each(0, words.size(), [&](size_t i, const Elt &x) {
+      host[i] = decode_ ? HostWord((*decode_)(x)) : HostWord(bits_.bits(f_, x));
+    });
     return std::make_unique<BitSkipOperands<F, R>>(
         skip_, skip_.rows(map_->apply(host)));
   }
@@ -898,6 +1165,11 @@ class FieldOperandMap {
   virtual ~FieldOperandMap() = default;
   virtual std::string name() const = 0;
   virtual std::vector<uint8_t> params() const = 0;
+  // The map as a runtime file holds it (state_io.h's tagged objects).
+  virtual void save(std::vector<uint8_t> &out) const {
+    fail("field operand map '" + name() +
+         "': a runtime file cannot hold maps of its kind");
+  }
   virtual size_t operands() const = 0;
   virtual size_t instances() const = 0;
   virtual size_t words() const = 0;
@@ -905,95 +1177,102 @@ class FieldOperandMap {
   virtual std::vector<std::vector<Elt>> apply(
       const F &f, const std::vector<Elt> &words) const = 0;
   // sum_t weight_t sum_j u_j L_j(W, t) = constant + sum_c a_c W_c.
-  virtual void adjoint(const F &f, const std::vector<Elt> &weight,
-                       const std::vector<Elt> &u, std::vector<Elt> &a,
+  virtual void adjoint(const F &f, const parallel::Buffer<Elt> &weight,
+                       const std::vector<Elt> &u, parallel::Buffer<Elt> &a,
                        Elt &constant) const = 0;
 };
 
-// An affine operand map: L_j(W, t) = constant_{j,t} + sum k W_c over its
-// terms.
+// The operand map of tables that hold the operands' columns: operand j of
+// instance t is word t + j INSTANCES of the OPERANDS INSTANCES words.
 template <class F>
-class AffineOperandMap final : public FieldOperandMap<F> {
+class ColumnMap final : public FieldOperandMap<F> {
  public:
   using Elt = typename F::Elt;
-  struct Term {
-    size_t word;
-    Elt k;
-  };
-  struct Operand {
-    Elt constant;
-    std::vector<Term> terms;
-  };
-  // ops[t][j] for instance t, operand j.
-  AffineOperandMap(const F &f, std::string name, size_t words,
-                   std::vector<std::vector<Operand>> ops)
-      : f_(f), name_(std::move(name)), words_(words), ops_(std::move(ops)) {
-    check(!ops_.empty(), "affine operand map: no instance");
-    for (const auto &t : ops_) {
-      check(t.size() == ops_[0].size(), "affine operand map: operands");
-      for (const auto &o : t)
-        for (const auto &x : o.terms) check(x.word < words_, "operand word");
-    }
-  }
-  // Operand j of instance t is word t + j * instances (the tables hold the
-  // operands' columns).
-  static std::shared_ptr<const AffineOperandMap> columns(const F &f,
-                                                         std::string name,
-                                                         size_t operands,
-                                                         size_t instances) {
-    std::vector<std::vector<Operand>> ops(instances);
-    for (size_t t = 0; t < instances; ++t)
-      for (size_t j = 0; j < operands; ++j)
-        ops[t].push_back(Operand{f.zero(), {{t + j * instances, f.one()}}});
-    return std::make_shared<AffineOperandMap>(f, std::move(name),
-                                              operands * instances, ops);
+  ColumnMap(const F &f, std::string name, size_t operands, size_t instances)
+      : f_(f), name_(std::move(name)), operands_(operands),
+        instances_(instances) {
+    check(fits(operands_, instances_), "column map: operands and instances");
   }
   std::string name() const override { return name_; }
+  // Per instance and operand, the affine form it reads: a zero constant,
+  // then one term, its word and its coefficient one.
   std::vector<uint8_t> params() const override {
-    std::vector<uint8_t> out;
-    put_u64(out, words_);
-    put_u64(out, ops_.size());
-    put_u64(out, ops_[0].size());
-    for (const auto &t : ops_)
-      for (const auto &o : t) {
-        put_elt(out, o.constant);
-        put_u64(out, o.terms.size());
-        for (const auto &x : o.terms) {
-          put_u64(out, x.word);
-          put_elt(out, x.k);
-        }
+    std::vector<uint8_t> zero, one, out;
+    put_elt(zero, f_.zero());
+    put_u64(zero, 1);
+    put_elt(one, f_.one());
+    out.reserve(24 + words() * (zero.size() + 8 + one.size()));
+    put_u64(out, words());
+    put_u64(out, instances_);
+    put_u64(out, operands_);
+    for (size_t t = 0; t < instances_; ++t)
+      for (size_t j = 0; j < operands_; ++j) {
+        out.insert(out.end(), zero.begin(), zero.end());
+        put_u64(out, t + j * instances_);
+        out.insert(out.end(), one.begin(), one.end());
       }
     return out;
   }
-  size_t operands() const override { return ops_[0].size(); }
-  size_t instances() const override { return ops_.size(); }
-  size_t words() const override { return words_; }
+  // A runtime file's copy: the name and the two sizes, which the loads of
+  // the operands (the relation's) and of the domain (its tables' words)
+  // check.
+  static std::string state_tag() { return "columns"; }
+  void save(std::vector<uint8_t> &out) const override {
+    save_state_tag<FieldOperandMap<F>, F, ColumnMap>(out);
+    StateIo<Elt> a(out);
+    std::string name = name_;
+    size_t k = operands_, n = instances_;
+    a(name, k, n);
+  }
+  static std::shared_ptr<const FieldOperandMap<F>> load_state(const F &f,
+                                                              ByteReader &in) {
+    StateIo<Elt> a(in);
+    std::string name;
+    size_t k = 0, n = 0;
+    a(name, k, n);
+    if (!in.ok() || !fits(k, n)) return nullptr;
+    return std::make_shared<const ColumnMap>(f, std::move(name), k, n);
+  }
+  size_t operands() const override { return operands_; }
+  size_t instances() const override { return instances_; }
+  size_t words() const override { return operands_ * instances_; }
+  // The products by one and sums with zero below are the affine form's
+  // operations: the batch's work (FieldOperands::map_work, over
+  // CountingField) counts them, and the measured rates price that count.
   std::vector<std::vector<Elt>> apply(
       const F &f, const std::vector<Elt> &w) const override {
-    std::vector<std::vector<Elt>> out(ops_.size());
-    for (size_t t = 0; t < ops_.size(); ++t)
-      for (const auto &o : ops_[t]) {
-        Elt v = o.constant;
-        for (const auto &x : o.terms) f.add(v, f.mulf(x.k, w.at(x.word)));
+    check(w.size() == words(), "column map: words");
+    std::vector<std::vector<Elt>> out(instances_);
+    const Elt one = f.one();
+    for (size_t t = 0; t < instances_; ++t) {
+      out[t].reserve(operands_);
+      for (size_t j = 0; j < operands_; ++j) {
+        Elt v = f.zero();
+        f.add(v, f.mulf(one, w[t + j * instances_]));
         out[t].push_back(v);
       }
+    }
     return out;
   }
-  void adjoint(const F &f, const std::vector<Elt> &weight,
-               const std::vector<Elt> &u, std::vector<Elt> &a,
+  void adjoint(const F &f, const parallel::Buffer<Elt> &weight,
+               const std::vector<Elt> &u, parallel::Buffer<Elt> &a,
                Elt &constant) const override {
-    a.assign(words_, f.zero());
+    a.assign(words(), f.zero());
     constant = f.zero();
-    for (size_t t = 0; t < ops_.size(); ++t)
-      for (size_t j = 0; j < ops_[t].size(); ++j) {
+    const Elt zero = f.zero(), one = f.one();
+    for (size_t t = 0; t < instances_; ++t)
+      for (size_t j = 0; j < operands_; ++j) {
         const Elt c = f.mulf(weight[t], u[j]);
-        f.add(constant, f.mulf(c, ops_[t][j].constant));
-        for (const auto &x : ops_[t][j].terms)
-          f.add(a[x.word], f.mulf(c, x.k));
+        f.add(constant, f.mulf(c, zero));
+        f.add(a[t + j * instances_], f.mulf(c, one));
       }
   }
 
  private:
+  static bool fits(size_t operands, size_t instances) {
+    return operands != 0 && instances != 0 &&
+           instances <= std::numeric_limits<size_t>::max() / operands;
+  }
   void put_elt(std::vector<uint8_t> &out, const Elt &x) const {
     uint8_t b[F::kBytes];
     f_.to_bytes_field(b, x);
@@ -1001,8 +1280,7 @@ class AffineOperandMap final : public FieldOperandMap<F> {
   }
   const F &f_;
   std::string name_;
-  size_t words_;
-  std::vector<std::vector<Operand>> ops_;
+  size_t operands_, instances_;
 };
 
 // One relation of a field batch and the operand map it reads.
@@ -1041,6 +1319,37 @@ class FieldOperands final : public BatchOperands<F> {
   size_t word_degree() const override { return word_degree_; }
   bool bit_operands() const override { return false; }
   size_t instances() const override { return parts_[0].map->instances(); }
+  // A runtime file's copy: the word degree, then each part's relation and
+  // map.
+  static std::string state_tag() { return "field"; }
+  void save(std::vector<uint8_t> &out) const override {
+    save_state_tag<BatchOperands<F>, F, FieldOperands>(out);
+    StateIo<Elt> a(out);
+    size_t d = word_degree_, n = parts_.size();
+    a(d, n);
+    for (const auto &p : parts_) {
+      a.io(const_cast<FieldRelation<F> &>(p.rel));
+      p.map->save(out);
+    }
+  }
+  static std::shared_ptr<const BatchOperands<F>> load_state(const F &f,
+                                                            ByteReader &in) {
+    StateIo<Elt> a(in);
+    size_t d = 0, n = 0;
+    a(d, n);
+    if (!in.ok() || n > in.left()) return nullptr;
+    std::vector<Part> parts(n);
+    for (auto &p : parts) {
+      a.io(p.rel);
+      p.map = load_state_tagged<FieldOperandMap<F>, F>(f, in);
+    }
+    if (parts.empty()) return nullptr;
+    for (const auto &p : parts)
+      if (p.map->instances() != parts[0].map->instances() ||
+          p.map->operands() != p.rel.operands)
+        return nullptr;
+    return std::make_shared<FieldOperands>(f, std::move(parts), d);
+  }
   size_t relations() const override { return parts_.size(); }
   FieldRelation<F> relation(const Elt &gamma) const override {
     const F &f = f_;
@@ -1106,14 +1415,13 @@ class FieldOperands final : public BatchOperands<F> {
 
   // The operands of every part, concatenated, evaluated in F.
   std::unique_ptr<SkipOperands<F>> first_round(
-      const Skip &, const std::vector<Elt> &words, const BatchPublics<F> &,
+      const Skip &, const TableWords<F> &words, const BatchPublics<F> &,
       BatchScratch<F> *) const override {
     std::vector<std::vector<Elt>> ops(instances());
     size_t at = 0;
     for (const auto &p : parts_) {
-      const std::vector<Elt> w(words.begin() + long(at),
-                               words.begin() + long(at + p.map->words()));
-      const auto o = p.map->apply(f_, w);
+      const auto o =
+          p.map->apply(f_, words.slice(at, p.map->words()).vector());
       for (size_t i = 0; i < ops.size(); ++i)
         ops[i].insert(ops[i].end(), o[i].begin(), o[i].end());
       at += p.map->words();
@@ -1124,27 +1432,43 @@ class FieldOperands final : public BatchOperands<F> {
     const F &f = f_;
     for (const auto &p : parts_) {
       (void)p.map->apply(f, std::vector<Elt>(p.map->words(), f.zero()));
-      std::vector<Elt> a;
+      parallel::Buffer<Elt> a;
       Elt c;
-      p.map->adjoint(f, std::vector<Elt>(p.map->instances(), f.one()),
+      p.map->adjoint(f, parallel::Buffer<Elt>(p.map->instances(), f.one()),
                      std::vector<Elt>(p.map->operands(), f.one()), a, c);
     }
   }
   // sum_t weight_t sum_j u_j L_j(W, t), weight_t = eq(s, r) L_z(r_skip)
   // for t = r w + z, through each part's adjoint.
+  //
+  // The verifier's arrays: one form per word; besides, the instance
+  // weights and, with several parts, a part's adjoint at a time.
+  BatchVerifyElts verify_elts(const Skip &sk, bool) const override {
+    size_t part = 0;
+    if (parts_.size() > 1)
+      for (const auto &p : parts_) part = std::max(part, p.map->words());
+    return {words(), sk.rows + part};
+  }
   BitForms<F> forms(const Skip &sk, const typename Skip::Context &ctx,
                     const BatchPublics<F> &) const override {
     const F &f = f_;
     const auto weight = sk.instance_weights(ctx);
-    BitForms<F> out{std::vector<Elt>(words(), f.zero()), f.zero(), words()};
+    // One part's adjoint is the forms themselves; several are placed side
+    // by side.
+    const bool one = parts_.size() == 1;
+    BitForms<F> out{{}, f.zero(), words()};
+    if (!one) out.a.assign(words(), f.zero());
     size_t at = 0, op = 0;
     for (const auto &p : parts_) {
       std::vector<Elt> u(ctx.u.begin() + long(op),
                          ctx.u.begin() + long(op + p.map->operands()));
-      std::vector<Elt> a;
+      parallel::Buffer<Elt> a;
       Elt c;
       p.map->adjoint(f, weight, u, a, c);
-      for (size_t i = 0; i < a.size(); ++i) out.a[at + i] = a[i];
+      if (one)
+        out.a = std::move(a);
+      else
+        for (size_t i = 0; i < a.size(); ++i) out.a[at + i] = a[i];
       f.add(out.constant, c);
       at += p.map->words();
       op += p.map->operands();
@@ -1183,7 +1507,7 @@ class MergedSkipOperands final : public SkipOperands<F> {
       : skips_(std::move(skips)), parts_(std::move(parts)),
         weights_(std::move(weights)) {}
   std::vector<Elt> skip_values(const Skip &sk,
-                               const std::vector<Elt> &e) const override {
+                               const typename SkipOperands<F>::Weights &e) const override {
     const F &f = sk.f;
     const unsigned w = sk.dom.width();
     std::vector<Elt> out(sk.extra(), f.zero());
@@ -1277,7 +1601,8 @@ class MergedOperands final : public BatchOperands<F> {
   // parts' numbered in order; empty when no part reads a public value.
   MergedOperands(const F &f, std::vector<Part> parts, unsigned width,
                  std::vector<size_t> spaces = {})
-      : f_(f), parts_(std::move(parts)), spaces_(std::move(spaces)) {
+      : f_(f), parts_(std::move(parts)), spaces_(std::move(spaces)),
+        width_(width) {
     const std::string e = merged_batch_error(parts_);
     check(e.empty(), e.c_str());
     check(spaces_.empty() || spaces_.size() == parts_.size(),
@@ -1307,6 +1632,33 @@ class MergedOperands final : public BatchOperands<F> {
   bool bit_operands() const override { return parts_[0]->bit_operands(); }
   size_t instances() const override { return parts_[0]->instances(); }
   size_t relations() const override { return parts_.size(); }
+  // A runtime file's copy: the skip width, the spaces, then the parts.
+  static std::string state_tag() { return "merged"; }
+  void save(std::vector<uint8_t> &out) const override {
+    save_state_tag<BatchOperands<F>, F, MergedOperands>(out);
+    StateIo<> a(out);
+    unsigned w = width_;
+    std::vector<size_t> spaces = spaces_;
+    size_t n = parts_.size();
+    a(w, spaces, n);
+    for (const auto &p : parts_) p->save(out);
+  }
+  static std::shared_ptr<const BatchOperands<F>> load_state(const F &f,
+                                                            ByteReader &in) {
+    StateIo<> a(in);
+    unsigned w = 0;
+    std::vector<size_t> spaces;
+    size_t n = 0;
+    a(w, spaces, n);
+    if (!in.ok() || n > in.left()) return nullptr;
+    std::vector<Part> parts;
+    for (size_t i = 0; i < n; ++i) parts.push_back(load_operands(f, in));
+    if (parts.empty() || !merged_batch_error(parts).empty() ||
+        (!spaces.empty() && spaces.size() != parts.size()))
+      return nullptr;
+    return std::make_shared<MergedOperands>(f, std::move(parts), w,
+                                            std::move(spaces));
+  }
   FieldRelation<F> relation(const Elt &gamma) const override {
     const F &f = f_;
     FieldRelation<F> out;
@@ -1372,11 +1724,12 @@ class MergedOperands final : public BatchOperands<F> {
     return any ? out : std::vector<size_t>{};
   }
 
-  // Each part's first round on its words; gamma^i read off the merged
-  // relation SK proves (part i's leading monomial over its own).
+  // Each part's first round on its words, its buffers its own scratch's in
+  // SCRATCH when given; gamma^i read off the merged relation SK proves
+  // (part i's leading monomial over its own).
   std::unique_ptr<SkipOperands<F>> first_round(
-      const Skip &sk, const std::vector<Elt> &words,
-      const BatchPublics<F> &pub, BatchScratch<F> *) const override {
+      const Skip &sk, const TableWords<F> &words,
+      const BatchPublics<F> &pub, BatchScratch<F> *scratch) const override {
     const F &f = f_;
     check(words.size() == this->words(), "merged batch: table words");
     std::vector<const Skip *> skips;
@@ -1385,10 +1738,14 @@ class MergedOperands final : public BatchOperands<F> {
     size_t at = 0, mono = 0;
     for (size_t i = 0; i < parts_.size(); ++i) {
       const size_t n = parts_[i]->words();
-      const std::vector<Elt> w(words.begin() + long(at),
-                               words.begin() + long(at + n));
-      ops.push_back(
-          parts_[i]->first_round(*skips_[i], w, part_pub(pub, i), nullptr));
+      BatchScratch<F> *ps = nullptr;
+      if (scratch != nullptr) {
+        scratch->parts.resize(parts_.size());
+        ps = &scratch->parts[i];
+        ps->keep = scratch->keep;
+      }
+      ops.push_back(parts_[i]->first_round(*skips_[i], words.slice(at, n),
+                                           part_pub(pub, i), ps));
       skips.push_back(skips_[i].get());
       weights.push_back(f.mulf(sk.rel.monomials.at(mono).coeff,
                                f.invertf(rels_[i].monomials[0].coeff)));
@@ -1401,6 +1758,20 @@ class MergedOperands final : public BatchOperands<F> {
   }
   // sum_i (part i's claims combined by its u): the parts' forms side by
   // side on the concatenated words.
+  // The verifier's arrays: the parts' forms side by side; besides, every
+  // part's forms (side_by_side copies them) and the parts' scratch, one
+  // part's at a time.
+  BatchVerifyElts verify_elts(const Skip &, bool bit_phase) const override {
+    BatchVerifyElts out;
+    size_t scratch = 0;
+    for (size_t i = 0; i < parts_.size(); ++i) {
+      const BatchVerifyElts e = parts_[i]->verify_elts(*skips_[i], bit_phase);
+      out.forms += e.forms;
+      scratch = std::max(scratch, e.scratch);
+    }
+    out.scratch = out.forms + scratch;
+    return out;
+  }
   BitForms<F> forms(const Skip &, const typename Skip::Context &ctx,
                     const BatchPublics<F> &pub) const override {
     std::vector<BitForms<F>> fs;
@@ -1441,22 +1812,21 @@ class MergedOperands final : public BatchOperands<F> {
                                            part_pub(pub, i), eq));
     return side_by_side(fs);
   }
-  // The parts' weight classes, in part order: h sums over every class.
+  // The parts' weight classes, in part order, from their tables in
+  // SCRATCH's parts: h sums over every class.
   void bit_phase_tables(const Skip &, const typename Skip::Context &ctx,
-                        const std::vector<Elt> &words, std::vector<Elt> &sigma,
+                        BatchScratch<F> &scratch, std::vector<Elt> &sigma,
                         std::vector<Elt> &g) const override {
+    check(scratch.parts.size() == parts_.size(),
+          "merged batch: the parts' first rounds");
     sigma.clear();
     g.clear();
-    size_t at = 0;
     for (size_t i = 0; i < parts_.size(); ++i) {
-      const size_t n = parts_[i]->words();
-      const std::vector<Elt> w(words.begin() + long(at),
-                               words.begin() + long(at + n));
       std::vector<Elt> s, h;
-      parts_[i]->bit_phase_tables(*skips_[i], part_ctx(ctx, i), w, s, h);
+      parts_[i]->bit_phase_tables(*skips_[i], part_ctx(ctx, i),
+                                  scratch.parts[i], s, h);
       sigma.insert(sigma.end(), s.begin(), s.end());
       g.insert(g.end(), h.begin(), h.end());
-      at += n;
     }
   }
   std::vector<Elt> bit_dual() const override { return parts_[0]->bit_dual(); }
@@ -1494,7 +1864,7 @@ class MergedOperands final : public BatchOperands<F> {
     const F &f = f_;
     const size_t n = words();
     const size_t forms = fs[0].stride ? fs[0].a.size() / fs[0].stride : 0;
-    BitForms<F> out{std::vector<Elt>(forms * n, f.zero()), f.zero(), n};
+    BitForms<F> out{parallel::Buffer<Elt>(forms * n, f.zero()), f.zero(), n};
     size_t at = 0;
     for (size_t i = 0; i < fs.size(); ++i) {
       const auto &x = fs[i];
@@ -1514,6 +1884,7 @@ class MergedOperands final : public BatchOperands<F> {
   const F &f_;
   std::vector<Part> parts_;
   std::vector<size_t> spaces_;
+  unsigned width_;
   std::vector<FieldRelation<F>> rels_;
   std::vector<std::unique_ptr<Skip>> skips_;
 };

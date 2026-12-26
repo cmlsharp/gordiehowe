@@ -6,10 +6,10 @@ module
 public import GordieHowe.Applications.MLDSA44.Ring.Native.Frontend.Embed
 public import GordieHoweCerts.Generated.MLDSA44.Ring.Native.V2QParams.Program
 public import GordieHoweCerts.Generated.MLDSA44.Ring.Native.V2QParams.ShapeFacts
-public import GordieHoweCerts.Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.Program
+public import GordieHoweCerts.Generated.MLDSA44.Native.V2QParams.Program
 public import GordieHoweCerts.Generated.MLDSA44.Ring.Native.V2QParams.Certified
-public import GordieHoweCerts.Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.Certified
-public import GordieHoweCerts.Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.Names
+public import GordieHoweCerts.Generated.MLDSA44.Native.V2QParams.Certified
+public import GordieHoweCerts.Generated.MLDSA44.Native.V2QParams.Names
 public import GordieHoweCerts.Generated.MLDSA44.Ring.Native.V2QParams.Names
 public import GordieHowe.Language.Realizations.CircuitInput
 
@@ -30,7 +30,7 @@ open Generated.MLDSA44.Ring.Native.V2QParams.Program (program)
 open Generated.MLDSA44.Ring.Native.V2QParams.Names (names)
 
 /-- The native ML-DSA program at the V2Q parameters, whose parts the ring program holds. -/
-abbrev nat : RealizedProgram := Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.Program.program
+abbrev nat : RealizedProgram := Generated.MLDSA44.Native.V2QParams.Program.program
 
 /-- **The checked embedding data** of the native program's parts. -/
 abbrev embedData : RealizedProgram.EmbedData := Generated.MLDSA44.Ring.Native.V2QParams.Shapes.embedding_native_2eparts_data
@@ -52,13 +52,13 @@ theorem embedding : nat.Embedding program σ embedData.V embedData.R :=
 
 /-- **Native predicate `k` of domain `H`'s core is ring predicate `heldPred k`**, renamed, a source
 predicate. -/
-theorem hPredCorr : ∀ k, (Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.Names.names.corePreds.lo : ℕ) ≤ k → k
-    ≤ Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.Names.names.corePreds.hi →
+theorem hPredCorr : ∀ k, (Generated.MLDSA44.Native.V2QParams.Names.names.corePreds.lo : ℕ) ≤ k → k
+    ≤ Generated.MLDSA44.Native.V2QParams.Names.names.corePreds.hi →
     nat.equalCorrB program σ embedData.V embedData.R (nat.predicate k).body
       (program.predicate (heldPred k)).body = true ∧
       heldPred k < program.predicates.length ∧
       program.inSource (program.predicate (heldPred k)) = true := by
-  have hl : ∀ k ∈ Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.Names.names.corePreds.toList, (k, heldPred k)
+  have hl : ∀ k ∈ Generated.MLDSA44.Native.V2QParams.Names.names.corePreds.toList, (k, heldPred k)
       ∈ embedData.equals := by
     decide +kernel
   intro k hlo hhi
@@ -66,17 +66,17 @@ theorem hPredCorr : ∀ k, (Generated.MLDSA44.Ring.Native.V2QParams.NativeSource
 
 /-- **Native predicate `k` of domain `A`'s gadget source predicates is ring predicate
 `heldPred k`**, renamed. -/
-theorem aPredCorr : ∀ k ∈ Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.Names.names.aGadgetSourcePreds,
+theorem aPredCorr : ∀ k ∈ Generated.MLDSA44.Native.V2QParams.Names.names.aGadgetSourcePreds,
     nat.bodyCorrB program σ embedData.V embedData.R (nat.predicate k).body
       (program.predicate (heldPred k)).body = true ∧ heldPred k < program.predicates.length := by
-  have hl : ∀ k ∈ Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.Names.names.aGadgetSourcePreds,
+  have hl : ∀ k ∈ Generated.MLDSA44.Native.V2QParams.Names.names.aGadgetSourcePreds,
       ((k : ℕ), heldPred k) ∈ embedData.bodies := by decide +kernel
   exact fun k hk => holds.bodies_at rfl rfl rfl (hl k hk)
 
 /-- **The ring predicates of domain `A`'s gadget source predicates are source predicates.** -/
-theorem aSourceCorr : ∀ k ∈ Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.Names.names.aGadgetSourcePreds,
+theorem aSourceCorr : ∀ k ∈ Generated.MLDSA44.Native.V2QParams.Names.names.aGadgetSourcePreds,
     program.inSource (program.predicate (heldPred k)) = true := by
-  have hl : ∀ k ∈ Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.Names.names.aGadgetSourcePreds, heldPred k ∈
+  have hl : ∀ k ∈ Generated.MLDSA44.Native.V2QParams.Names.names.aGadgetSourcePreds, heldPred k ∈
       embedData.sources := by decide +kernel
   exact fun k hk => holds.sources _ (hl k hk)
 
@@ -108,10 +108,10 @@ theorem chalPhase : ∀ j, (program.challenge (σ.chal j)).phase = (nat.challeng
 /-- **The ring program at the V2Q parameters holds the native program's parts.** -/
 instance : MldsaRingEmbed program where
   nat := nat
-  natNames := Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.Names.names
-  natFacts := Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.Names.facts
-  natRoleSlots := Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.Names.roleSlots
-  natRoleSlotsFacts := Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.Names.roleSlotsFacts
+  natNames := Generated.MLDSA44.Native.V2QParams.Names.names
+  natFacts := Generated.MLDSA44.Native.V2QParams.Names.facts
+  natRoleSlots := Generated.MLDSA44.Native.V2QParams.Names.roleSlots
+  natRoleSlotsFacts := Generated.MLDSA44.Native.V2QParams.Names.roleSlotsFacts
   σ := σ
   V := embedData.V
   R := embedData.R

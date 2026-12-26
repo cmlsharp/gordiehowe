@@ -40,13 +40,15 @@ template <class P, class S, class Fn>
 void with_system(const bench::Flags &f, Fn fn) {
   const std::string which = ablation::from_flag(f.str("ablation"));
   const PackingAblation pk = ablation::packing(f);
-  Env<P> env;
   const auto &ex = support::benchmark_example<S>();
   const Existing<S> old{ex};
   const auto sig = old.signature();
+  const auto start = hook::Clock::now();
+  Env<P> env;
   const std::string config = ablation::config(
       std::string(S::kConfigStem) + "-native" + packing_suffix(pk), which);
   hook::Setup su{config.c_str(), P::kId};
+  su.load_start = start;
   auto t0 = hook::Clock::now();
   const auto tp = ablation::build(
       [&](const BuildOptions &o) {
@@ -65,6 +67,29 @@ auto systems(const bench::Flags &f) {
   return [&f](auto p, auto fn) {
     with_param_set_flag(f, [&](auto s) {
       with_system<decltype(p), decltype(s)>(f, fn);
+    });
+  };
+}
+// The verifier's system at the parameter set S (its domains only, as the
+// relation declares them), handed to FN with its compile profile and
+// setup record.
+template <class P, class S, class Fn>
+void with_verifier(const bench::Flags &f, Fn fn) {
+  const std::string which = ablation::from_flag(f.str("ablation"));
+  const PackingAblation pk = ablation::packing(f);
+  Env<P> env;
+  const std::string config = ablation::config(
+      std::string(S::kConfigStem) + "-native" + packing_suffix(pk), which);
+  hook::Setup su{config.c_str(), P::kId};
+  typename Env<P>::Sys s(mldsa_native_name<S>());
+  mldsa_native_domains<P>(s, env, pk);
+  fn(s, ablation::verifier_options(which).profile(compile_profile<P, S>(pk)),
+     su);
+}
+auto verifiers(const bench::Flags &f) {
+  return [&f](auto p, auto fn) {
+    with_param_set_flag(f, [&](auto s) {
+      with_verifier<decltype(p), decltype(s)>(f, fn);
     });
   };
 }
@@ -148,7 +173,8 @@ int main(int argc, char **argv) {
              ablation::add_packing_flag(f);
              app::add_param_set_flag(f);
            },
-           [](const Flags &f) { return app::systems(f); }))
+           [](const Flags &f) { return app::systems(f); },
+           [](const Flags &f) { return app::verifiers(f); }))
     commands.push_back(std::move(c));
   return proofs::bench::run_commands(
       argc, argv, "The ML-DSA native proof of possession's benches.", commands);

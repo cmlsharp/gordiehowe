@@ -336,7 +336,8 @@ TEST(Sumcheck, BinaryEvaluationFullField) {
     Prover<FF>::inputs inputs;
     auto result = prover.eval_circuit(&inputs, &circuit, witness->clone(), field);
     ASSERT_NE(result, nullptr);
-    EXPECT_EQ(result->v_, expected);
+    EXPECT_EQ(std::vector<FF::Elt>(result->v_.begin(), result->v_.end()),
+              expected);
   }
 }
 
@@ -609,9 +610,9 @@ TEST(Sumcheck, ParallelProverBinary) {
 // terms of g of v W[r, c] W[l, c], over fields that batch
 // (algebra/mul_batch.h; the NativeWide fields stage the evaluation's
 // products, Fp24_6 does not) and a prime field: unit, scaled and
-// assertion terms, one and three copies, serially and (at more terms
-// than ProverLayers' parallel threshold) under a runner, with and without
-// the unit shortcut; a failing assertion makes the evaluation fail.
+// assertion terms, one and three copies, serially and under a runner,
+// with and without the unit shortcut; a failing assertion makes the
+// evaluation fail.
 template <class FF, class Sample>
 void check_evaluation_definition(const FF& field, Sample sample, size_t copies,
                                  size_t terms) {
@@ -661,7 +662,8 @@ void check_evaluation_definition(const FF& field, Sample sample, size_t copies,
       auto result =
           prover.eval_circuit(&inputs, &circuit, witness->clone(), field);
       ASSERT_NE(result, nullptr);
-      EXPECT_EQ(result->v_, expected);
+      EXPECT_TRUE(std::equal(result->v_.begin(), result->v_.end(),
+                             expected.begin(), expected.end()));
       // Nonzero values on the zero wire break the assertions (every
       // fourth term is one).
       if (terms < 4) continue;

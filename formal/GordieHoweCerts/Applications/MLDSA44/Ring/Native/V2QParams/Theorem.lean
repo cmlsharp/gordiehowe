@@ -9,7 +9,7 @@ public import GordieHowe.ProofSystem.Program.Headlines
 public import GordieHowe.Applications.Configuration.Certified
 public import GordieHoweCerts.Applications.MLDSA44.Native.HonestFull
 public import GordieHowe.Applications.MLDSA44.Ring.Tableaux
-public import GordieHoweCerts.Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.NameFacts
+public import GordieHoweCerts.Generated.MLDSA44.Native.V2QParams.NameFacts
 
 @[expose] public section
 
@@ -74,26 +74,26 @@ theorem sourceEps_le (j : ℕ) (hj : program.IsSourceChal j) :
     norm_num
   · have hn := (MldsaRingFront.chalIff j).1 hj
     replace hn : nat.IsSourceChal j := hn
-    rw [Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.NameFacts.isSourceChal_iff] at hn
-    simp only [Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.Names.sourceChallenges_val, List.map_cons,
+    rw [Generated.MLDSA44.Native.V2QParams.NameFacts.isSourceChal_iff] at hn
+    simp only [Generated.MLDSA44.Native.V2QParams.Names.sourceChallenges_val, List.map_cons,
       List.map_nil, List.mem_cons,
       List.not_mem_nil, or_false] at hn
     rcases hn with rfl | rfl
-    · change MLDSA44.sampleEpsOf Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.Names.names.sampleSelectDelta
-        Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.Names.names.sampleMemDelta 256
-        Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.Names.names.sampleSelectDelta ≤ _
+    · change MLDSA44.sampleEpsOf Generated.MLDSA44.Native.V2QParams.Names.names.sampleSelectDelta
+        Generated.MLDSA44.Native.V2QParams.Names.names.sampleMemDelta 256
+        Generated.MLDSA44.Native.V2QParams.Names.names.sampleSelectDelta ≤ _
       norm_num [MLDSA44.sampleEpsOf,
-        Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.Names.sampleSelectDelta_val,
-        Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.Names.sampleMemDelta_val,
+        Generated.MLDSA44.Native.V2QParams.Names.sampleSelectDelta_val,
+        Generated.MLDSA44.Native.V2QParams.Names.sampleMemDelta_val,
         Generated.MLDSA44.Ring.Native.V2QParams.Names.nativeChallenges_val, FigureChoices.src,
         choices,
         List.getD_cons_zero, List.getD_cons_succ]
-    · change MLDSA44.sampleEpsOf Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.Names.names.sampleSelectDelta
-        Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.Names.names.sampleMemDelta 256
-        Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.Names.names.sampleMemDelta ≤ _
+    · change MLDSA44.sampleEpsOf Generated.MLDSA44.Native.V2QParams.Names.names.sampleSelectDelta
+        Generated.MLDSA44.Native.V2QParams.Names.names.sampleMemDelta 256
+        Generated.MLDSA44.Native.V2QParams.Names.names.sampleMemDelta ≤ _
       norm_num [MLDSA44.sampleEpsOf,
-        Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.Names.sampleSelectDelta_val,
-        Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.Names.sampleMemDelta_val,
+        Generated.MLDSA44.Native.V2QParams.Names.sampleSelectDelta_val,
+        Generated.MLDSA44.Native.V2QParams.Names.sampleMemDelta_val,
         Generated.MLDSA44.Ring.Native.V2QParams.Names.nativeChallenges_val, FigureChoices.src,
         choices,
         List.getD_cons_zero, List.getD_cons_succ]

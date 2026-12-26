@@ -193,11 +193,11 @@ class Lowering {
   static const std::shared_ptr<Bound> &logup_tmax(Domain<F> &d) {
     return d.logup_tmax_;
   }
-  // Sets the sampler of challenge C of D (Node::sampler).
+  // Sets the sampler of challenge C of D (NodeExtras::sampler).
   template <class F, class T, class P>
   static void set_sampler(Domain<F> &d, const Ref<F, T, P> &c,
                           std::string sampler) {
-    d.g_->nodes.at(c.id).sampler = std::move(sampler);
+    d.g_->nodes.at(c.id).set_extras().sampler = std::move(sampler);
   }
   // The predicate NM, E = 0, under the pin PIN (a lowering's own
   // assert_zero that keeps the pin of the declaration it realizes).
@@ -323,7 +323,7 @@ class Lowering {
     return d.pub_exprs_;
   }
   template <class F>
-  static const std::map<size_t, std::vector<std::pair<size_t, size_t>>> &
+  static const std::map<size_t, ViewSource> &
   wiring_views(const Domain<F> &d) {
     return d.wiring_;
   }
@@ -332,7 +332,7 @@ class Lowering {
     return d.bound_;
   }
   template <class F>
-  static const std::map<size_t, std::vector<size_t>> &bit_views(
+  static const std::map<size_t, WordSelect> &bit_views(
       const Domain<F> &d) {
     return d.views_;
   }
@@ -360,7 +360,9 @@ class Lowering {
   template <class Sys, class F, class T, class... A>
   static auto pub(Sys &s, const F &f, T t, const std::string &nm, A &&...a) {
     auto r = s.bare_field(f).pub_in(s, t, nm, std::forward<A>(a)...);
-    static_cast<SystemCore &>(s).mutable_graph().nodes.at(r.id).origin =
+    static_cast<SystemCore &>(s).mutable_graph().nodes.at(r.id)
+        .set_extras()
+        .origin =
         "lowering";
     return r;
   }
@@ -412,9 +414,9 @@ struct PhasePlan {
   }
 };
 
-inline std::string phase_cycle(const std::vector<Node> &N,
+inline std::string phase_cycle(const NodeList &N,
                                const PhasePlan &pp);
-inline PhasePlan infer_phases(const std::vector<Node> &N,
+inline PhasePlan infer_phases(const NodeList &N,
                               const std::vector<std::vector<size_t>> &reads) {
   const size_t n0 = N.size();
   PhasePlan pp;
@@ -442,7 +444,7 @@ inline PhasePlan infer_phases(const std::vector<Node> &N,
   pp.tests.resize(n0);
   for (size_t c = 0; c < n0; ++c) {
     if (N[c].kind != Kind::kChallenge) continue;
-    std::set<size_t> t(N[c].tests.begin(), N[c].tests.end());
+    std::set<size_t> t(N[c].extras().tests.begin(), N[c].extras().tests.end());
     for (const auto &roots : reads) {
       bool reads_c = false;
       std::set<size_t> cand, seen;
@@ -509,7 +511,7 @@ inline PhasePlan infer_phases(const std::vector<Node> &N,
 // A cycle among the challenges of PP: "c tests t (computed from c'); ...",
 // each step a challenge, a value it tests and the challenge that value is
 // computed from, back to the first challenge.
-inline std::string phase_cycle(const std::vector<Node> &N,
+inline std::string phase_cycle(const NodeList &N,
                                const PhasePlan &pp) {
   // Edge c -> (t, c'): c tests t, and t is computed from the challenge c'.
   std::map<size_t, std::vector<std::pair<size_t, size_t>>> next;

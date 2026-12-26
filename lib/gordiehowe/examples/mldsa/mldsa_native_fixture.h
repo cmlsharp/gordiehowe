@@ -128,7 +128,7 @@ void prove_verify_matches_host_witness() {
   EXPECT_EQ(av("hint.slack"), hint.slack);
   // The z digits: the shifted coefficient and its complement, in the
   // planner's table.
-  const auto &rz = f.c->realization("norm.z");
+  const auto &rz = f.t.cs.realization("norm.z");
   EXPECT_EQ(support::realized_digits(av, "norm.z", "d", rz.k),
             f.old.z_limbs(false, uint64_t(rz.table), rz.k));
   EXPECT_EQ(support::realized_digits(av, "norm.z", "h", rz.k),
@@ -196,7 +196,7 @@ void tamper_rejected() {
   }
   // Norm: the digits of z + (bound - 1) with a low digit out of the table
   // (the value unchanged).
-  const int64_t Tz = int64_t(f.c->realization("norm.z").table);
+  const int64_t Tz = int64_t(f.t.cs.realization("norm.z").table);
   EXPECT_TRUE(f.rejects(both(add_a("range.norm.z.d0", 3, Tz),
                              add_a("range.norm.z.d1", 3, -1))));
   // Norm: a coefficient at the bound, every value from the honest

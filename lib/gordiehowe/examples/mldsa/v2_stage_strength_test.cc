@@ -31,6 +31,7 @@
 #include "gordiehowe/compiler/v2_export.h"
 #include "gordiehowe/examples/shared/proof_layout_testing.h"
 #include "gordiehowe/examples/shared/v2_stage_profiles.h"
+#include "gordiehowe/tests/scratch_dir.h"
 
 namespace proofs::gordiehowe::examples::mldsa::emulated {
 namespace {
@@ -103,14 +104,14 @@ TEST(V2StageStrength, IndependentMacKeys) {
 TEST(V2StageStrength, OwnTarget) {
   using P = param_sets::V2StageAStrength;
   const std::string root =
-      env_or("GH_V2_EXPORT_DIR", ::testing::TempDir() + "gh_v2_export");
+      env_or("GH_V2_EXPORT_DIR", scratch_dir() + "gh_v2_export");
   std::filesystem::remove_all(root + "/" + P::kId);
   const std::string commit = env_or("GH_V2_EXPORT_COMMIT", "test");
   const std::string run = env_or("GH_V2_EXPORT_RUN", "test");
   // The native statement's full export at P, the embedding claims' source,
   // staged until this export is written.
   const mldsa::support::StagedNativeExport source = mldsa::support::export_native_staged<P>(
-      ::testing::TempDir() + "gh_v2_native_staging_" + P::kId + "_" + std::to_string(::getpid()),
+      scratch_dir() + "gh_v2_native_staging_" + P::kId + "_" + std::to_string(::getpid()),
       commit, run);
   const ir::Program plain_program =
       support::with_export_system<param_sets::V2StageA>(
@@ -214,7 +215,7 @@ template <class P>
 void full_format() {
   static_assert(P::kFormat.mac_modular_tail && P::kFormat.seal);
   const std::string root =
-      env_or("GH_V2_EXPORT_DIR", ::testing::TempDir() + "gh_v2_export");
+      env_or("GH_V2_EXPORT_DIR", scratch_dir() + "gh_v2_export");
   // The profile's root also holds the other applications' exports at the
   // profile: only this application's files are replaced.
   std::filesystem::remove_all(root + "/" + P::kId +
@@ -224,7 +225,7 @@ void full_format() {
   // The native statement's full export at P, the embedding claims' source,
   // staged until this export is written.
   const mldsa::support::StagedNativeExport source = mldsa::support::export_native_staged<P>(
-      ::testing::TempDir() + "gh_v2_native_staging_" + P::kId + "_" + std::to_string(::getpid()),
+      scratch_dir() + "gh_v2_native_staging_" + P::kId + "_" + std::to_string(::getpid()),
       commit, run);
   compiler::ExportMeta meta;
   compiler::SystemPlan sp;

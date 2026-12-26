@@ -33,6 +33,9 @@ TYPED_TEST(FalconEmulatedLiveRows, SameProof) {
 }
 
 TYPED_TEST(FalconEmulatedLiveRows, AdjointPaths) {
+  // It sets each adjoint path, which a loaded map (one form per template)
+  // refuses: compiled, not loaded.
+  const compiler::RuntimeRoundtripOff compiled;
   Fixture<TypeParam> x;
   auto prep = x.c->prepare(x.t.statement(x.in.hhat));
   gordiehowe::threads_testing::expect_adjoint_paths_same_proof(prep,

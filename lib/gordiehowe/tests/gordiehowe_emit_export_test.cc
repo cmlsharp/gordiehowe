@@ -103,10 +103,14 @@
 #include "gordiehowe/lib/table.h"
 #include "gordiehowe/ops/spectral.h"
 #include "gordiehowe/system.h"
+#include "gordiehowe/tests/compiled_test.h"
 #include "gtest/gtest.h"
 
 namespace proofs::gordiehowe {
 namespace {
+
+// The suite's tests export or read the realized program.
+using GordieHoweEmitExport = CompiledTest;
 
 using AF = Fp64G4;
 using AElt = AF::Elt;
@@ -506,7 +510,7 @@ Decoded decode(const compiler::EmitExport &x) {
   return d;
 }
 
-TEST(GordieHoweEmitExport, Leb128) {
+TEST_F(GordieHoweEmitExport, Leb128) {
   auto enc = [](auto f) {
     ghc::Bytes o;
     f(o);
@@ -567,7 +571,7 @@ TEST(GordieHoweEmitExport, Leb128) {
   EXPECT_EQ(ghc::fnv1a({'a'}), 0xaf63dc4c8601ec8cull);
 }
 
-TEST(GordieHoweEmitExport, Plan) {
+TEST_F(GordieHoweEmitExport, Plan) {
   using PN = ex::PlanNode;
   // Blocks of COUNT cuts, each one wire (FREE) or reading LEAVES wires and
   // SCALES scales.
@@ -680,7 +684,7 @@ TEST(GordieHoweEmitExport, Plan) {
   for (double x : ls.leaves) EXPECT_LE(x, 2 * ex::kLeafBudgetMs + 0.25 * ex::kLeafBudgetMs);
 }
 
-TEST(GordieHoweEmitExport, HeaderPlan) {
+TEST_F(GordieHoweEmitExport, HeaderPlan) {
   // Leaves in Load.lean's order: six header parts; a layer of 100,000 gates in 49 slices (each its
   // check and counts, all but the last its next tail's equation); a layer of 60,000 gates in 30
   // slices after its previous layer's length; a small layer's check and counts; the last suffix
@@ -700,7 +704,7 @@ TEST(GordieHoweEmitExport, HeaderPlan) {
   EXPECT_TRUE(ex::plan_header({10, 5}, 3, 20).modules.empty());
 }
 
-TEST(GordieHoweEmitExport, ModuleBudget) {
+TEST_F(GordieHoweEmitExport, ModuleBudget) {
   auto cs = system();
   auto c = compile(*cs, table_profile());
   const auto def = tables(*c);
@@ -730,7 +734,7 @@ TEST(GordieHoweEmitExport, ModuleBudget) {
   EXPECT_GE(header_parts, 2u);
 }
 
-TEST(GordieHoweEmitExport, RoundTrip) {
+TEST_F(GordieHoweEmitExport, RoundTrip) {
   auto cs = system();
   auto c = compile(*cs, table_profile());
   const auto out = tables(*c);
@@ -887,7 +891,7 @@ TEST(GordieHoweEmitExport, RoundTrip) {
 }
 
 // The mirrors refuse each mutation.
-TEST(GordieHoweEmitExport, MirrorRejects) {
+TEST_F(GordieHoweEmitExport, MirrorRejects) {
   auto cs = system();
   auto c = compile(*cs, table_profile());
   using T = ex::EmitTable<AF>;
@@ -1123,7 +1127,7 @@ TEST(GordieHoweEmitExport, MirrorRejects) {
 // A MAC H half whose operand only the circuit reads: its record decodes
 // and checks, and the mirror refuses its pointers moved and a wrong
 // generator power.
-TEST(GordieHoweEmitExport, MacFamily) {
+TEST_F(GordieHoweEmitExport, MacFamily) {
   auto cs = mac_system();
   CompileProfile prof = table_profile();
   prof.mac_bases = {MacBasis{128, {7, 2, 1, 0}}};
@@ -1193,7 +1197,7 @@ TEST(GordieHoweEmitExport, MacFamily) {
 // domain's constant of ones of the view's length: printed for a negation
 // of that length (with NOT), else added by the printer after every other
 // value (without NOT), so the circuit exports either way.
-TEST(GordieHoweEmitExport, BooleanStepsChar2) {
+TEST_F(GordieHoweEmitExport, BooleanStepsChar2) {
   for (const bool with_not : {false, true}) {
   auto cs = std::make_unique<Sys>("gh-emit-char2");
   auto &G = cs->domain(env().g_profile(), "G");
@@ -1266,7 +1270,7 @@ std::unique_ptr<Sys> spectral_system() {
 // selection's copies share and then its one copy's (its challenge, gamma,
 // the powers, the digests, the predicate); a record naming no predicate is
 // refused.
-TEST(GordieHoweEmitExport, TableSelectionCert) {
+TEST_F(GordieHoweEmitExport, TableSelectionCert) {
   auto cs = spectral_system();
   auto c = compile(*cs, table_profile());
   const ir::Program &p = c->program();
@@ -1323,7 +1327,7 @@ TEST(GordieHoweEmitExport, TableSelectionCert) {
   EXPECT_THROW(compiler::table_selection_certs(p, bad), std::runtime_error);
 }
 
-TEST(GordieHoweEmitExport, UncutOperandRejected) {
+TEST_F(GordieHoweEmitExport, UncutOperandRejected) {
   auto cs = spectral_system();
   auto c = compile(*cs, table_profile());
   using T = ex::EmitTable<AF>;
@@ -1383,7 +1387,7 @@ TEST(GordieHoweEmitExport, UncutOperandRejected) {
   }));
 }
 
-TEST(GordieHoweEmitExport, Walk) {
+TEST_F(GordieHoweEmitExport, Walk) {
   auto cs = system();
   auto c = compile(*cs, table_profile());
   const auto *W =
@@ -1437,7 +1441,7 @@ TEST(GordieHoweEmitExport, Walk) {
 // A circuit reads a wiring view of two values with a zero coordinate
 // (gather): the program prints the view as its wiring, the form the
 // circuit reads, so the export covers and checks the circuit.
-TEST(GordieHoweEmitExport, WiringView) {
+TEST_F(GordieHoweEmitExport, WiringView) {
   auto cs = std::make_unique<Sys>("gh-emit-wiring");
   auto &A = cs->domain(env().a_profile(), "A");
   auto a = A.priv(Subfield{}, "a", 4);
@@ -1456,7 +1460,7 @@ TEST(GordieHoweEmitExport, WiringView) {
 // A domain emits its first circuit; a link circuit of the domain (a cross
 // equal's LinkRealization::circuit) follows it, and one that comes first is
 // refused.
-TEST(GordieHoweEmitExport, EmittedCircuit) {
+TEST_F(GordieHoweEmitExport, EmittedCircuit) {
   ir::Program p;
   p.circuits.resize(2);
   p.circuits[0].domain = 0;

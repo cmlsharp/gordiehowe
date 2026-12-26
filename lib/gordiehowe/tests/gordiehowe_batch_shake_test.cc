@@ -374,16 +374,18 @@ TEST(GordieHoweBatch, ReusedScratchKeepsVerdicts) {
 }
 
 
-// ------------------------------------------------- concurrent expansion --
+// ------------------------------------------------------- loaded forms --
 
-// A system loaded from its runtime file expands its bit views' templates
-// (BitViewMap::expand_all) on the calling thread, or concurrently under a
-// runner: either way its fixed-seed proof is the fresh compile's bytes,
-// and each verifies the other's.
-TEST(GordieHoweBatch, ConcurrentExpansionKeepsProofs) {
+// A system loaded from its runtime file, whose bit views' templates hold the
+// adjoint form their instances take (BitViewMap::save), loaded on the
+// calling thread or under a runner: either way its fixed-seed proof is the
+// fresh compile's bytes, and each verifies the other's.
+TEST(GordieHoweBatch, LoadedFormsKeepProofs) {
+  // It writes a runtime file of its own: compiled, not loaded.
+  const compiler::RuntimeRoundtripOff compiled;
   ShakeSystem t(150, 64, 4, 64);
   const auto fresh = compile(t.cs);
-  // More than one template, so that the runner's tasks differ.
+  // More than one template.
   const std::string r = fresh->report();
   const size_t at = r.find(" templates, ");
   ASSERT_NE(at, std::string::npos) << r;

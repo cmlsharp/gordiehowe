@@ -127,6 +127,37 @@ class ReedSolomonExtensionNFactory {
         n, m, base_field_, enable_subfield_encoding_, enable_native_ntt_);
   }
 
+  // The points of positions [0, M) are pairwise distinct for every M that
+  // points and make accept: the base field's i for i below its
+  // max_rs_domain(), at most its characteristic, which both check (make
+  // through its ReedSolomon encoder).
+  static constexpr bool kDistinctPoints = true;
+  // Points Y_i = i 1 (LigeroCommon::consecutive_points): the base
+  // encoders are ReedSolomon over the base field, whose points are i 1
+  // (ReedSolomonFactory::kConsecutivePoints), in component zero, which is
+  // i 1 of the extension; points checks M against the base field's
+  // max_rs_domain(), at most its characteristic, the extension's.
+  static constexpr bool kConsecutivePoints =
+      ReedSolomonFactory<BaseField, CrtConvolutionFactory<CRT<1, BaseField>,
+                                                          BaseField>>::
+          kConsecutivePoints &&
+      ReedSolomonFactory<BaseField, PrimeNTTConvolutionFactory<BaseField>>::
+          kConsecutivePoints;
+
+  // Y[i] for i < M: the base field's i (the sum of i ones), the point at
+  // which the base encoders evaluate position i, in component zero.
+  void points(typename ExtField::Elt y[/*m*/], size_t m) const {
+    using Elt = typename BaseField::Elt;
+    const BaseField &f = base_field_;
+    check(m <= f.max_rs_domain(), "Reed-Solomon length exceeds field domain");
+    Elt x = f.zero();
+    for (size_t i = 0; i < m; ++i) {
+      if (i > 0) f.add(x, f.one());
+      y[i].e[0] = x;
+      for (size_t d = 1; d < ExtField::kDegree; ++d) y[i].e[d] = Elt{0};
+    }
+  }
+
  private:
   const BaseField& base_field_;
   const bool enable_subfield_encoding_;

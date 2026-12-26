@@ -98,8 +98,7 @@ inline std::string runtime_path(const std::string &dir, const std::string &name)
 
 struct CompileOptions {
   // A runtime file (compiler/runtime_file.h) to load the system from in
-  // place of compiling it (system.h's load): the domains are built from its
-  // stored state and the system takes its digest. Null: compile.
+  // place of lowering and compiling it (system.h's load). Null: compile.
   std::shared_ptr<const compiler::RuntimeFile> runtime;
 
   // Measurement: pins what the placement rule would choose, so that a

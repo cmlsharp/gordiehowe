@@ -94,7 +94,8 @@ public:
     for (auto &x : batch)
       x = challenge(ts);
     Eqs<Field> weights(logn, n, batch.data(), f);
-    std::vector<Elt> e = std::move(static_cast<Dense<Field> &>(weights).v_);
+    const auto &ev = static_cast<Dense<Field> &>(weights).v_;
+    std::vector<Elt> e(ev.begin(), ev.end());
     stats.weights = elapsed(start);
     Proof proof;
     start = now();

@@ -38,6 +38,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -120,64 +121,178 @@ constexpr bool marks_bits_v =
     is_bit_v<T> ||
     (F::kCharacteristicTwo && std::is_same_v<T, Subfield<GF<1>>>);
 
-// An immutable index array, shared by every view with the same entries: a
-// loop of rounds builds the same rotations and index maps once per round,
-// and each copy would hold its own entries.
+// A view's immutable index array. A compile makes its entries and shares it
+// with every view of equal entries: a loop of rounds builds the same
+// rotations and index maps once per round. A load (a witness pass, or a
+// recipe read from a runtime file) drops most of the views it builds, so it
+// holds the view's map and shares it only when a generator keeps the view
+// (keep).
 class IndexArray {
  public:
   IndexArray() : p_(empty()) {}
+  IndexArray(ViewIndex m)  // NOLINT
+      : p_(in_witness_pass() ? held(std::move(m))
+           : m.regular()     ? intern(m.entries())
+                             : intern(std::move(m.list))) {}
   IndexArray(std::vector<size_t> v)  // NOLINT
-      : p_(intern(std::move(v))) {}
-  size_t size() const { return p_->v.size(); }
-  size_t operator[](size_t i) const { return p_->v[i]; }
-  size_t at(size_t i) const { return p_->v.at(i); }
-  auto begin() const { return p_->v.begin(); }
-  auto end() const { return p_->v.end(); }
-  const std::vector<size_t> &vec() const { return p_->v; }
-  // The entries' SHA-256, which a description writes in place of them.
+      : IndexArray(list_map(std::move(v))) {}
+  // The array of M as a load holds it.
+  static IndexArray loaded(ViewIndex m) {
+    IndexArray a;
+    if (m.size() != 0) a.p_ = held(std::move(m));
+    return a;
+  }
+  size_t size() const { return p_->n; }
+  size_t operator[](size_t i) const { return p_->entries()[i]; }
+  size_t at(size_t i) const { return p_->entries().at(i); }
+  auto begin() const { return p_->entries().begin(); }
+  auto end() const { return p_->entries().end(); }
+  const std::vector<size_t> &vec() const { return p_->entries(); }
+  // Entry 0 of a nonempty array, without making the entries.
+  size_t front() const { return p_->map ? p_->map->front() : p_->v[0]; }
+  // The entries' SHA-256, which a description writes in place of them (zero
+  // in a load, which describes nothing).
   const std::array<uint8_t, kSHA256DigestSize> &digest() const {
     return p_->digest;
   }
-  // Equal arrays share one object.
+  // Equal arrays of a compile share one object.
   const void *id() const { return p_.get(); }
+  // Makes a held array's entries, and shares it with an equal one kept
+  // before. Single-thread only: it replaces p_ and reads Rep::shared with no
+  // lock, so a declaration or a load calls it before another thread reads
+  // the array.
+  void keep() const {
+    if (!p_->shared) p_ = kept(std::move(p_));
+    p_->entries();
+  }
 
  private:
   struct Rep {
-    std::vector<size_t> v;
+    size_t n = 0;
+    // The entries; with MAP, made from it at the first read, by one thread.
+    mutable std::vector<size_t> v;
+    // A regular map a load holds.
+    std::unique_ptr<const ViewIndex> map;
+    mutable std::atomic<bool> made{true};
+    mutable std::mutex mu;
+    // Whether a cache holds it (intern, kept).
+    mutable bool shared = false;
     std::array<uint8_t, kSHA256DigestSize> digest{};
+    const std::vector<size_t> &entries() const {
+      if (!made.load(std::memory_order_acquire)) {
+        std::lock_guard<std::mutex> lock(mu);
+        if (!made.load(std::memory_order_relaxed)) {
+          v = map->entries();
+          made.store(true, std::memory_order_release);
+        }
+      }
+      return v;
+    }
+    // Equal maps, or equal lists.
+    bool same(const Rep &o) const {
+      if (n != o.n || (map == nullptr) != (o.map == nullptr)) return false;
+      return map ? *map == *o.map : v == o.v;
+    }
+    // A hash of what same() compares (splitmix64 steps).
+    uint64_t key() const {
+      uint64_t h = n;
+      auto mix = [&h](uint64_t x) {
+        uint64_t z = (h += 0x9e3779b97f4a7c15ull) ^ x;
+        z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ull;
+        z = (z ^ (z >> 27)) * 0x94d049bb133111ebull;
+        h = z ^ (z >> 31);
+      };
+      if (map == nullptr) {
+        for (size_t x : v) mix(x);
+        return h;
+      }
+      mix(map->first);
+      for (const AxisMap &a : map->axes) {
+        mix(a.count);
+        mix(a.step);
+        for (size_t x : a.at) mix(x);
+      }
+      for (const ViewIndex::Strip &t : map->strips) {
+        mix(t.len);
+        mix(t.first);
+      }
+      return h;
+    }
   };
+  static ViewIndex list_map(std::vector<size_t> v) {
+    ViewIndex m;
+    m.list = std::move(v);
+    return m;
+  }
+  static std::shared_ptr<const Rep> held(ViewIndex m) {
+    auto r = std::make_shared<Rep>();
+    r->n = m.size();
+    if (m.regular()) {
+      r->map = std::make_unique<const ViewIndex>(std::move(m));
+      r->made = false;
+    } else {
+      r->v = std::move(m.list);
+    }
+    return r;
+  }
   static std::shared_ptr<const Rep> empty() {
-    static const std::shared_ptr<const Rep> e = make({});
+    static const std::shared_ptr<const Rep> e = intern({});
     return e;
   }
-  static std::shared_ptr<const Rep> make(std::vector<size_t> v) {
+  // Arrays by key, held weakly, and the size past which find drops the
+  // expired ones.
+  template <class Map>
+  struct Cache {
+    Map map;
+    size_t sweep = 4096;
+  };
+  // The array in the cache C equal to R (SAME) under the key K, or R, which
+  // C then holds.
+  template <class Map, class K, class Same>
+  static std::shared_ptr<const Rep> find(Cache<Map> &cache, const K &k,
+                                         std::shared_ptr<const Rep> r,
+                                         Same same) {
+    Map &c = cache.map;
+    auto it = c.find(k);
+    if (it != c.end()) {
+      if (auto old = it->second.lock(); old && same(*old)) return old;
+    }
+    // Expired entries go once the cache doubles past its size after the last
+    // sweep, so a sweep costs amortized O(1) per insert.
+    if (c.size() > cache.sweep) {
+      for (auto i = c.begin(); i != c.end();)
+        i = i->second.expired() ? c.erase(i) : std::next(i);
+      cache.sweep = std::max<size_t>(4096, 2 * c.size());
+    }
+    r->shared = true;
+    c[k] = r;
+    return r;
+  }
+  static std::shared_ptr<const Rep> kept(std::shared_ptr<const Rep> r) {
+    static std::mutex mu;
+    static Cache<std::unordered_map<uint64_t, std::weak_ptr<const Rep>>> cache;
+    const uint64_t k = r->key();
+    std::lock_guard<std::mutex> lock(mu);
+    return find(cache, k, r, [&r](const Rep &old) { return old.same(*r); });
+  }
+  static std::shared_ptr<const Rep> intern(std::vector<size_t> v) {
+    static std::mutex mu;
+    static Cache<std::map<std::array<uint8_t, kSHA256DigestSize>,
+                          std::weak_ptr<const Rep>>>
+        cache;
     auto r = std::make_shared<Rep>();
+    r->n = v.size();
     r->v = std::move(v);
     SHA256 sha;
     sha.Update8(r->v.size());
     for (size_t x : r->v) sha.Update8(x);
     sha.DigestData(r->digest.data());
-    return r;
-  }
-  static std::shared_ptr<const Rep> intern(std::vector<size_t> v) {
-    static std::mutex mu;
-    static std::map<std::array<uint8_t, kSHA256DigestSize>,
-                    std::weak_ptr<const Rep>>
-        cache;
-    auto r = make(std::move(v));
     std::lock_guard<std::mutex> lock(mu);
-    auto it = cache.find(r->digest);
-    if (it != cache.end()) {
-      if (auto old = it->second.lock(); old && old->v == r->v) return old;
-    }
-    // Drop expired entries now and then, so the cache stays small.
-    if (cache.size() > 4096)
-      for (auto i = cache.begin(); i != cache.end();)
-        i = i->second.expired() ? cache.erase(i) : std::next(i);
-    cache[r->digest] = r;
-    return r;
+    return find(cache, r->digest, r,
+                [&r](const Rep &old) { return old.v == r->v; });
   }
-  std::shared_ptr<const Rep> p_;
+  // keep replaces it by an equal array.
+  mutable std::shared_ptr<const Rep> p_;
 };
 
 template <class F>
@@ -394,10 +509,12 @@ ExprPtr<F> constant(const F *f, std::vector<typename F::Elt> c,
 }
 // C, a kConst of at least kSharedConstant coordinates, as the node of an
 // equal constant lifted before, if one is alive: a loop of rounds lifts its
-// round constants once per round.
+// round constants once per round. A witness pass, which describes no node,
+// shares none.
 template <class F>
 ExprPtr<F> shared_constant(ExprPtr<F> c) {
-  if (c->op != ExprOp::kConst || c->n < kSharedConstant) return c;
+  if (c->op != ExprOp::kConst || c->n < kSharedConstant || in_witness_pass())
+    return c;
   auto d = std::make_shared<ExprNode<F>>(*c);
   {
     SHA256 sha;
@@ -436,7 +553,7 @@ ExprPtr<F> shared_constant(ExprPtr<F> c) {
   return out;
 }
 template <class F>
-ExprPtr<F> gather_node(std::vector<ExprPtr<F>> kids, std::vector<size_t> idx,
+ExprPtr<F> gather_node(std::vector<ExprPtr<F>> kids, ViewIndex idx,
                        std::vector<size_t> dims);
 // A broadcast to DIMS (NumPy's rule): a scalar repeated (kBroadcast), or a
 // view of A whose length-1 and missing axes repeat (kGather).
@@ -444,7 +561,7 @@ template <class F>
 ExprPtr<F> broadcast(ExprPtr<F> a, const std::vector<size_t> &dims,
                      const char *what = "broadcast") {
   if (a->n != 1) {
-    auto idx = broadcast_map(dims, a->dims(), what);
+    auto idx = broadcast_axes(dims, a->dims(), what);
     return gather_node<F>({std::move(a)}, std::move(idx), dims);
   }
   size_t n = 1;
@@ -845,26 +962,31 @@ ExprPtr<F> lift_array(const F &f, const K &values,
 template <class F, class K>
 ExprPtr<F> lift_bits(const F &f, const K &values, std::vector<size_t> dims,
                      const char *what) {
-  std::vector<uint64_t> v;
+  std::vector<typename F::Elt> c;
   std::vector<size_t> own;
-  if constexpr (std::is_integral_v<K>) {
-    if (values != 0 && values != 1)
-      fail(std::string(what) + ": the constant " + std::to_string(values) +
+  auto push = [&](const auto &b) {
+    if (b != 0 && b != 1)
+      fail(std::string(what) + ": the constant " + std::to_string(b) +
            " is not a bit");
-    v.push_back(uint64_t(values));
+    c.push_back(b != 0 ? f.one() : f.zero());
+  };
+  if constexpr (std::is_integral_v<K>) {
+    push(values);
     own = {1};
   } else {
     std::vector<ConstLeafType<K>> x;
     const_flatten(values, 0, own, x);
-    for (const auto &b : x) {
-      if (b != 0 && b != 1)
-        fail(std::string(what) + ": the constant " + std::to_string(b) +
-             " is not a bit");
-      v.push_back(uint64_t(b));
-    }
+    c.reserve(x.size());
+    for (const auto &b : x) push(b);
   }
-  if (dims.empty()) dims = own;
-  auto e = std::make_shared<ExprNode<F>>(*lift_array(f, v, dims));
+  if (dims.empty()) dims = std::move(own);
+  size_t n = 1;
+  for (size_t d : dims) n *= d;
+  if (n != c.size())
+    fail("constant: " + std::to_string(c.size()) + " values for a shape of " +
+         std::to_string(n));
+  auto e = node<F>(ExprOp::kConst, &f, c.size(), std::move(dims));
+  e->c = std::move(c);
   e->bit = true;
   return shared_constant<F>(std::move(e));
 }
@@ -1419,7 +1541,7 @@ inline size_t count_of(const std::vector<size_t> &d) {
 // A view of KIDS with dims DIMS: coordinate i is coordinate IDX[i] of the
 // kids' coordinates, concatenated in order.
 template <class F>
-ExprPtr<F> gather_node(std::vector<ExprPtr<F>> kids, std::vector<size_t> idx,
+ExprPtr<F> gather_node(std::vector<ExprPtr<F>> kids, ViewIndex idx,
                        std::vector<size_t> dims) {
   size_t total = 0;
   bool bit = true;
@@ -1427,20 +1549,19 @@ ExprPtr<F> gather_node(std::vector<ExprPtr<F>> kids, std::vector<size_t> idx,
     total += k->n;
     bit = bit && k->bit;
   }
-  for (size_t j : idx)
-    if (j >= total)
-      fail("gather: index " + std::to_string(j) + " past the " +
-           std::to_string(total) + " coordinates");
+  if (idx.size() != 0 && idx.max() >= total)
+    fail("gather: index " + std::to_string(idx.max()) + " past the " +
+         std::to_string(total) + " coordinates");
   if (count_of(dims) != idx.size())
     fail("a view of " + std::to_string(idx.size()) +
          " coordinates has a shape of another size");
   auto e = node<F>(ExprOp::kGather, kids.at(0)->f, idx.size(), std::move(dims));
   e->bit = bit;
   e->kids = std::move(kids);
+  e->consecutive = idx.consecutive();
+  if (e->consecutive && idx.size() != 0)
+    idx = ViewIndex::run(idx.front(), idx.size());
   e->idx = std::move(idx);
-  e->consecutive = true;
-  for (size_t i = 1; i < e->idx.size() && e->consecutive; ++i)
-    e->consecutive = e->idx[i] == e->idx[0] + i;
   inherit(*e);
   return e;
 }
@@ -1620,10 +1741,27 @@ auto Expr<F, T>::reshape(const Shape &s) const {
     throw CompileError("reshape: " + std::to_string(s.size()) +
                        " coordinates, the expression has " +
                        std::to_string(node->n));
-  ViewMap v{s.dims, std::vector<size_t>(node->n)};
-  for (size_t i = 0; i < node->n; ++i) v.idx[i] = i;
-  return Expr<F, T>(expr_internal::view(node, std::move(v)));
+  return Expr<F, T>(
+      expr_internal::view(node, ViewMap{s.dims, ViewIndex::run(0, node->n)}));
 }
+namespace expr_internal {
+// X read along AXES from coordinate FIRST: coordinate (i_0, i_1, ...) of the
+// result, whose shape is the axes' counts, is X's flat coordinate FIRST plus
+// each axis's term (AxisMap). A transpose, a repeat along a new axis and an
+// order within a word are such views; none lists its coordinates.
+template <class F, class T>
+Expr<F, T> along_axes(const Expr<F, T> &x, std::vector<AxisMap> axes,
+                      size_t first = 0) {
+  std::vector<size_t> dims;
+  for (const AxisMap &a : axes) dims.push_back(a.count);
+  ViewMap v;
+  v.idx.axes = std::move(axes);
+  v.idx.first = first;
+  v.dims = {v.idx.size()};
+  return Expr<F, T>(view(x.node, std::move(v)))
+      .reshape(Shape(std::move(dims)));
+}
+}  // namespace expr_internal
 template <class F, class T>
 auto Expr<F, T>::flat() const {
   return reshape(Shape(node->n));
@@ -2540,19 +2678,45 @@ class DirectEval {
     if (out.size() != e->n) fail("an expression node has the wrong length");
     return memo_.emplace(e, std::move(out)).first->second;
   }
+  // The values of node E, the last this evaluator computes: they are moved
+  // out of the memo.
+  std::vector<Elt> take(const ExprNode<F> *e) && {
+    (*this)(e);
+    return std::move(memo_.find(e)->second);
+  }
 
  private:
-  // A plain leaf's stored values (one term of scale 1), read in place.
-  const std::vector<Elt> *plain(const ExprNode<F> &e) const {
+  // A plain leaf's node (one term of scale 1) of E's length, or null.
+  const Term<F> *plain_term(const ExprNode<F> &e) const {
     if (e.op != ExprOp::kLin || e.lin.terms.size() != 1) return nullptr;
     const Term<F> &t = e.lin.terms[0];
     if (!t.chain.empty() || !(t.scale == f_.one())) return nullptr;
-    const auto &x = v_.template get<F>(t.node);
+    return &t;
+  }
+  // A plain leaf's stored values, read in place.
+  const std::vector<Elt> *plain(const ExprNode<F> &e) const {
+    const Term<F> *t = plain_term(e);
+    if (t == nullptr || v_.sole_bits(t->node) != nullptr) return nullptr;
+    const auto &x = v_.template get<F>(t->node);
     return x.size() == e.n ? &x : nullptr;
+  }
+  // A plain leaf's packed bits, when they are its node's sole value (a bit
+  // view's), read in place.
+  const std::vector<uint64_t> *plain_bits(const ExprNode<F> &e) const {
+    const Term<F> *t = plain_term(e);
+    if (t == nullptr) return nullptr;
+    const std::vector<uint64_t> *b = v_.sole_bits(t->node);
+    return b != nullptr && v_.packed_bits.sole_per(t->node) == 1 &&
+                   v_.packed_bits.sole_size(t->node) == e.n
+               ? b
+               : nullptr;
+  }
+  Elt bit_at(const std::vector<uint64_t> &b, size_t i) const {
+    return ct::bit_elt(f_, b[i / 64] >> (i % 64));
   }
   // Coordinate I of node E: through views and broadcasts to a plain leaf's
   // stored value or a computed node's.
-  const Elt &at(const ExprNode<F> *e, size_t i) {
+  Elt at(const ExprNode<F> *e, size_t i) {
     for (;;) {
       if (e->op == ExprOp::kGather) {
         size_t j = e->idx[i];
@@ -2575,6 +2739,7 @@ class DirectEval {
         continue;
       }
       if (const std::vector<Elt> *x = plain(*e)) return (*x)[i];
+      if (const std::vector<uint64_t> *b = plain_bits(*e)) return bit_at(*b, i);
       return (*this)(e)[i];
     }
   }
@@ -2585,9 +2750,10 @@ class DirectEval {
       case ExprOp::kLin: {
         out.assign(e.n, f.zero());
         for (const auto &t : e.lin.terms) {
-          const auto &x = v_.template get<F>(t.node);
-          if (x.size() != e.n) fail("an expression term has the wrong length");
-          for (size_t i = 0; i < e.n; ++i) f.add(out[i], f.mulf(t.scale, x[i]));
+          const NodeElements<F> x(v_, f, t.node);
+          if (x->size() != e.n) fail("an expression term has the wrong length");
+          for (size_t i = 0; i < e.n; ++i)
+            f.add(out[i], f.mulf(t.scale, (*x)[i]));
         }
         break;
       }
@@ -2650,7 +2816,8 @@ class DirectEval {
         std::vector<Run> runs{{&e, 0, e.n}};
         const ExprNode<F> *last = nullptr;
         const std::vector<Elt> *last_src = nullptr;
-        out.reserve(e.n);
+        const std::vector<uint64_t> *last_bits = nullptr;
+        parallel::reserve_large(out, e.n);
         while (!runs.empty()) {
           Run r = runs.back();
           runs.pop_back();
@@ -2666,7 +2833,7 @@ class DirectEval {
               size_t lo = 0, hi = x->n;
               int64_t d = 0;
               while (y->op == ExprOp::kGather && y->consecutive) {
-                const size_t first = y->idx[0];
+                const size_t first = y->idx.front();
                 const size_t j = size_t(int64_t(r.i) + d) + first;
                 size_t klo = 0;
                 const ExprNode<F> *k = nullptr;
@@ -2720,7 +2887,14 @@ class DirectEval {
           if (x != last) {
             last = x;
             last_src = plain(*x);
-            if (last_src == nullptr) last_src = &(*this)(x);
+            last_bits = last_src == nullptr ? plain_bits(*x) : nullptr;
+            if (last_src == nullptr && last_bits == nullptr)
+              last_src = &(*this)(x);
+          }
+          if (last_bits != nullptr) {
+            for (size_t i = r.i; i < r.i + r.len; ++i)
+              out.push_back(bit_at(*last_bits, i));
+            continue;
           }
           out.insert(out.end(), last_src->begin() + r.i,
                      last_src->begin() + r.i + r.len);
@@ -2778,8 +2952,7 @@ template <class F>
 std::vector<typename F::Elt> eval_expr(const ExprPtr<F> &e,
                                        const ValueReader &v) {
   if (DirectEval<F>::admits(*e)) {
-    DirectEval<F> d(*e->f, v);
-    return d(e.get());
+    return DirectEval<F>(*e->f, v).take(e.get());
   }
   using EB = EvaluationBackend<F>;
   using EL = Logic<F, EB>;
@@ -2787,7 +2960,7 @@ std::vector<typename F::Elt> eval_expr(const ExprPtr<F> &e,
   const EB eb(f, /*panic_on_assertion_failure=*/false);
   const EL el(&eb, f);
   ExprEmitter<F, EL> em(el, [&](const Term<F> &t) {
-    std::vector<typename F::Elt> x = v.template get<F>(t.node);
+    std::vector<typename F::Elt> x = *NodeElements<F>(v, f, t.node);
     for (const auto &spec : t.chain) {
       std::vector<typename F::Elt> y(spec->rows);
       instantiate(*spec, v)->apply(x.data(), y.data());
@@ -2855,6 +3028,22 @@ std::vector<size_t> expr_deps(const ExprPtr<F> &e) {
   out.erase(std::unique(out.begin(), out.end()), out.end());
   return out;
 }
+// Keeps the views that evaluating E reads (IndexArray::keep): a declaration
+// or a loaded recipe whose generator evaluates E (eval_expr) calls this, so
+// a load makes their entries, once for equal views. A consecutive view is
+// read by its first entry.
+template <class F>
+void keep_views(const ExprPtr<F> &e) {
+  std::vector<const ExprNode<F> *> stack = {e.get()};
+  std::set<const ExprNode<F> *> seen;
+  while (!stack.empty()) {
+    const ExprNode<F> *x = stack.back();
+    stack.pop_back();
+    if (!seen.insert(x).second) continue;
+    if (x->op == ExprOp::kGather && !x->consecutive) x->idx.keep();
+    for (const auto &k : x->kids) stack.push_back(k.get());
+  }
+}
 // The graph of the first handle E reads (a leaf's affine expression), or
 // null when E reads none: a predicate finds its system through it.
 template <class F>
@@ -2893,12 +3082,14 @@ struct DepEntry<R, std::enable_if_t<kIsPoly<R> && !IsRef<R>::value>> {
   using type = ExprDep<PolyField<R>, PolyType<R>>;
   static type of(const R &r) {
     const auto e = expr_node(r);
+    keep_views(e);
     return type{e, e->f};
   }
 };
 // The values of a depends_on entry R of a field: a handle's node, or an
 // expression's values, evaluated once per run and kept in the store's
-// records.
+// records; a node's sole packed bits (a bit view's, stored words') as
+// elements, formed once per run and kept there too, under its bits.
 template <class R>
 const std::vector<typename R::field_type::Elt> &dep_values(
     const ValueReader &v, const R &r) {
@@ -2909,6 +3100,11 @@ const std::vector<typename R::field_type::Elt> &dep_values(
     if (!cell) cell = std::make_shared<V>(eval_expr(r.node, v));
     return *std::static_pointer_cast<V>(cell);
   } else {
+    if (const std::vector<uint64_t> *b = v.sole_bits(r.id)) {
+      auto &cell = v.records[b];
+      if (!cell) cell = std::make_shared<V>(sole_elements(*r.f, v, r.id));
+      return *std::static_pointer_cast<V>(cell);
+    }
     return v.template get<G>(r.id);
   }
 }
@@ -3365,19 +3561,19 @@ size_t expr_degree(const ExprPtr<F> &e) {
       [](const OpSpec<F> &) -> size_t { return 0; });
 }
 
-// deg_c of a node's value at each coordinate, for the challenge C: 1 for C; the
-// recorded degrees of a public expression or a public view
-// (Node::challenge_degrees), each coordinate's its own; at every coordinate the
-// largest of its sources' for a derived view; and 0 for a statement value, a
-// constant, a value the prover chooses or a message. A public closure that
-// reads C has no known degree (kCircuitDegree); (Pub-chal) leaves only the core
-// realizations' closures, over their own challenges.
-inline CoordDegrees node_coord_degrees(const std::vector<Node> &N, size_t id,
+// deg_c of a node's value at each coordinate, for the challenge C: 1 for C;
+// the recorded degrees of a public expression or a public view
+// (NodeExtras::challenge_degrees), each coordinate's its own; at every
+// coordinate the largest of its sources' for a derived view; and 0 for a
+// statement value, a constant, a value the prover chooses or a message. A
+// public closure that reads C has no known degree (kCircuitDegree); (Pub-chal)
+// leaves only the core realizations' closures, over their own challenges.
+inline CoordDegrees node_coord_degrees(const NodeList &N, size_t id,
                                        size_t c) {
   const Node &n = N.at(id);
   if (id == c) return CoordDegrees::uniform(n.n, 1);
   if (n.kind == Kind::kPublicCompute && (n.expression || public_view(n))) {
-    for (const auto &[ch, deg] : n.challenge_degrees)
+    for (const auto &[ch, deg] : n.extras().challenge_degrees)
       if (ch == c) return deg;
     return CoordDegrees::uniform(n.n, 0);
   }
@@ -3399,21 +3595,20 @@ inline CoordDegrees node_coord_degrees(const std::vector<Node> &N, size_t id,
 // index), or zero for kZeroCoordinate, in each challenge its sources read:
 // each coordinate the degree of the coordinate it reads.
 inline std::vector<std::pair<size_t, CoordDegrees>> view_coord_degrees(
-    const std::vector<Node> &N,
-    const std::vector<std::pair<size_t, size_t>> &src,
-    const std::vector<size_t> &deps) {
+    const NodeList &N,
+    const ViewSource &src, const std::vector<size_t> &deps) {
   std::vector<std::pair<size_t, CoordDegrees>> out;
   for (size_t c : challenges_read(N, deps)) {
     std::map<size_t, CoordDegrees> of;
     std::vector<size_t> v(src.size(), 0);
-    for (size_t i = 0; i < src.size(); ++i) {
-      const auto [id, k] = src[i];
-      if (id == kZeroCoordinate) continue;
+    src.each([&](size_t i, size_t id, size_t at, size_t n, ptrdiff_t step) {
+      if (id == kZeroCoordinate) return;
       auto it = of.find(id);
       if (it == of.end())
         it = of.emplace(id, node_coord_degrees(N, id, c)).first;
-      v[i] = it->second.at(k);
-    }
+      for (size_t k = 0; k < n; ++k)
+        v[i + k] = it->second.at(at + k * size_t(step));
+    });
     out.push_back({c, CoordDegrees::of(std::move(v))});
   }
   return out;
@@ -3430,7 +3625,7 @@ inline std::vector<std::pair<size_t, CoordDegrees>> view_coord_degrees(
 // comparison, any or all of an operand of nonzero degree has kCircuitDegree.
 template <class F>
 CoordDegrees challenge_coord_degrees(const ExprPtr<F> &e, size_t c,
-                                     const std::vector<Node> &N) {
+                                     const NodeList &N) {
   auto plus = [](size_t a, size_t b) {
     return a > kCircuitDegree - b ? kCircuitDegree : a + b;
   };
@@ -3583,7 +3778,7 @@ CoordDegrees challenge_coord_degrees(const ExprPtr<F> &e, size_t c,
 // deg_c(E), the largest degree among E's coordinates.
 template <class F>
 size_t challenge_degree(const ExprPtr<F> &e, size_t c,
-                        const std::vector<Node> &N) {
+                        const NodeList &N) {
   return challenge_coord_degrees(e, c, N).max();
 }
 
@@ -3592,7 +3787,7 @@ size_t challenge_degree(const ExprPtr<F> &e, size_t c,
 // challenge order.
 template <class F>
 std::vector<std::pair<size_t, CoordDegrees>> challenge_coord_degrees(
-    const ExprPtr<F> &e, const std::vector<Node> &N) {
+    const ExprPtr<F> &e, const NodeList &N) {
   std::vector<std::pair<size_t, CoordDegrees>> out;
   for (size_t c : challenges_read(N, expr_deps(e)))
     out.push_back({c, challenge_coord_degrees(e, c, N)});
@@ -3603,7 +3798,7 @@ std::vector<std::pair<size_t, CoordDegrees>> challenge_coord_degrees(
 // public computations and derived views, in increasing challenge order.
 template <class F>
 std::vector<std::pair<size_t, size_t>> challenge_degrees(
-    const ExprPtr<F> &e, const std::vector<Node> &N) {
+    const ExprPtr<F> &e, const NodeList &N) {
   std::vector<std::pair<size_t, size_t>> out;
   for (size_t c : challenges_read(N, expr_deps(e)))
     out.push_back({c, challenge_degree(e, c, N)});

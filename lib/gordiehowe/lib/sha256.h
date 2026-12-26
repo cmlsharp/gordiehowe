@@ -353,6 +353,87 @@ inline uint8_t length_byte(size_t j, size_t o) {
   return uint8_t((uint64_t(j) * 8) >> (8 * (7 - o)));
 }
 
+// The padding's and the digest's predicates of sha256_varlen (below), over
+// the chaining values h after every block.
+template <class F, class PF>
+void varlen_constraints(const Domain<F> &H, const std::string &name,
+                        const Expr<F, Bit> &bits,
+                        const Ref<F, Bit, PF> &in_message, size_t min_blocks,
+                        const Expr<F, Bit> &h,
+                        const Ref<F, Bit, Committed> &digest) {
+  using Elt = typename F::Elt;
+  const F *pf = &H.field();
+  const size_t n = in_message.n, N = n / 64;
+  // The padding's predicates (above), over the buffer's byte values and the
+  // flags, each pinned to the GKR circuit but the digest's.
+  const Expr<F, Bit> fw = in_message;
+  const auto one = H.constant(Bit{}, std::vector<uint64_t>{1});
+  const auto zero = H.constant(Bit{}, std::vector<uint64_t>{0});
+  std::vector<Elt> beta8(8);
+  for (size_t c = 0; c < 8; ++c) beta8[c] = pf->beta(c);
+  // Byte values: sum_t beta_t bit_t.
+  const Expr<F> B =
+      (Expr<F>(bits.reshape({n, 8})) *
+       H.constant(beta8))
+          .sum(1);
+  const Expr<F, Bit> fprev = one.concat(fw.slice(0, n - 1));
+  // Monotone, and room for the 0x80 byte and the length.
+  assert_zero(fw.slice(1, n) & (fw.slice(0, n - 1) ^ 1),
+              Name(name + ".padding.monotone"))
+      .pin(Placement::kCircuit);
+  assert_zero(fw.slice(n - 9, n - 8), Name(name + ".padding.room"))
+      .pin(Placement::kCircuit);
+  const Expr<F, Bit> g = fprev ^ fw;
+  // The 0x80 byte at L.
+  assert_zero(g * (B + pf->of_scalar(0x80)), Name(name + ".padding.end"))
+      .pin(Placement::kCircuit);
+  // The block flags and the selector.
+  std::vector<size_t> gi;
+  for (size_t bk = 1; bk < N; ++bk) gi.push_back(64 * bk - 9);
+  const Expr<F, Bit> G =
+      N > 1 ? Expr<F, Bit>(one.concat(fw.reindex(gi)).concat(zero))
+            : Expr<F, Bit>(one.concat(zero));
+  if (min_blocks >= 2)
+    assert_zero(G.slice(min_blocks - 1, min_blocks) ^ 1,
+                Name(name + ".padding.min_blocks"))
+        .pin(Placement::kCircuit);
+  const Expr<F, Bit> sigma = G.slice(0, N) ^ G.slice(1, N + 1);
+  // The length field's bytes, linear in g: LB_o = sum_j byte_o(8 j) g_j.
+  std::vector<Elt> lc(8 * (n - 8));
+  for (size_t o = 0; o < 8; ++o)
+    for (size_t j = 0; j + 9 <= n; ++j)
+      lc[o * (n - 8) + j] = pf->of_scalar(length_byte(j, o));
+  const Expr<F> LB = (Expr<F>(g.slice(0, n - 8).reshape({1, n - 8})) *
+                      H.constant(lc, Shape{8, n - 8}))
+                         .sum(1);
+  // Zeros past the 0x80 byte; the length in block nb - 1: byte i of block
+  // bk at offset o >= 56 is sigma_bk LB_(o - 56).
+  const Expr<F> P =
+      (Expr<F>(sigma.reshape({N, 1})) * LB.reshape({1, 8})).flat();
+  std::vector<size_t> ti(n);
+  for (size_t i = 0; i < n; ++i)
+    ti[i] = i % 64 < 56 ? 8 * N : 8 * (i / 64) + (i % 64 - 56);
+  const Expr<F> T =
+      P.concat(H.constant(std::vector<Elt>{pf->zero()})).reindex(ti);
+  assert_zero((fprev ^ 1) * (B + T), Name(name + ".padding.zeros"))
+      .pin(Placement::kCircuit);
+  // The digest is the chaining value after block nb - 1: for every block b,
+  // sigma_b (digest + H'_b) = 0 bit by bit, H'_b in digest order (sigma is
+  // one-hot), one degree-2 predicate over the committed bits of every
+  // block, [N, 256], which placement batches with the blocks' relations.
+  std::vector<size_t> at, row, bit;
+  for (size_t bk = 0; bk < N; ++bk) {
+    const auto order = digest_order(bk);
+    for (size_t q = 0; q < 256; ++q) {
+      at.push_back(order[q]);
+      row.push_back(bk);
+      bit.push_back(q);
+    }
+  }
+  assert_zero(sigma.reindex(row) &
+                  (Expr<F, Bit>(digest).reindex(bit) ^ h.reindex(at)),
+              Name(name + ".padding.digest"));
+}
 }  // namespace sha256_internal
 
 // SHA-256 of a message of private length L in a buffer of N blocks. BUF holds
@@ -434,74 +515,9 @@ Ref<F, Bit, Committed> sha256_varlen(const Sha256Batch<F> &b,
         return out;
       });
 
-  // The padding's predicates (above), over the buffer's byte values and the
-  // flags, each pinned to the GKR circuit but the digest's.
-  const Expr<F, Bit> fw = in_message;
-  const auto one = H.constant(Bit{}, std::vector<uint64_t>{1});
-  const auto zero = H.constant(Bit{}, std::vector<uint64_t>{0});
-  std::vector<Elt> beta8(8);
-  for (size_t c = 0; c < 8; ++c) beta8[c] = pf->beta(c);
-  // Byte values: sum_t beta_t bit_t.
-  const Expr<F> B =
-      (Expr<F>(bits.reshape({n, 8})) *
-       H.constant(beta8))
-          .sum(1);
-  const Expr<F, Bit> fprev = one.concat(fw.slice(0, n - 1));
-  // Monotone, and room for the 0x80 byte and the length.
-  assert_zero(fw.slice(1, n) & (fw.slice(0, n - 1) ^ 1),
-              Name(name + ".padding.monotone"))
-      .pin(Placement::kCircuit);
-  assert_zero(fw.slice(n - 9, n - 8), Name(name + ".padding.room"))
-      .pin(Placement::kCircuit);
-  const Expr<F, Bit> g = fprev ^ fw;
-  // The 0x80 byte at L.
-  assert_zero(g * (B + pf->of_scalar(0x80)), Name(name + ".padding.end"))
-      .pin(Placement::kCircuit);
-  // The block flags and the selector.
-  std::vector<size_t> gi;
-  for (size_t bk = 1; bk < N; ++bk) gi.push_back(64 * bk - 9);
-  const Expr<F, Bit> G =
-      N > 1 ? Expr<F, Bit>(one.concat(fw.reindex(gi)).concat(zero))
-            : Expr<F, Bit>(one.concat(zero));
-  if (min_blocks >= 2)
-    assert_zero(G.slice(min_blocks - 1, min_blocks) ^ 1,
-                Name(name + ".padding.min_blocks"))
-        .pin(Placement::kCircuit);
-  const Expr<F, Bit> sigma = G.slice(0, N) ^ G.slice(1, N + 1);
-  // The length field's bytes, linear in g: LB_o = sum_j byte_o(8 j) g_j.
-  std::vector<Elt> lc(8 * (n - 8));
-  for (size_t o = 0; o < 8; ++o)
-    for (size_t j = 0; j + 9 <= n; ++j)
-      lc[o * (n - 8) + j] = pf->of_scalar(si::length_byte(j, o));
-  const Expr<F> LB = (Expr<F>(g.slice(0, n - 8).reshape({1, n - 8})) *
-                      H.constant(lc, Shape{8, n - 8}))
-                         .sum(1);
-  // Zeros past the 0x80 byte; the length in block nb - 1: byte i of block
-  // bk at offset o >= 56 is sigma_bk LB_(o - 56).
-  const Expr<F> P =
-      (Expr<F>(sigma.reshape({N, 1})) * LB.reshape({1, 8})).flat();
-  std::vector<size_t> ti(n);
-  for (size_t i = 0; i < n; ++i)
-    ti[i] = i % 64 < 56 ? 8 * N : 8 * (i / 64) + (i % 64 - 56);
-  const Expr<F> T = P.concat(H.constant(std::vector<Elt>{pf->zero()})).reindex(ti);
-  assert_zero((fprev ^ 1) * (B + T), Name(name + ".padding.zeros"))
-      .pin(Placement::kCircuit);
-  // The digest is the chaining value after block nb - 1: for every block b,
-  // sigma_b (digest + H'_b) = 0 bit by bit, H'_b in digest order (sigma is
-  // one-hot), one degree-2 predicate over the committed bits of every
-  // block, [N, 256], which placement batches with the blocks' relations.
-  std::vector<size_t> at, row, bit;
-  for (size_t bk = 0; bk < N; ++bk) {
-    const auto order = si::digest_order(bk);
-    for (size_t q = 0; q < 256; ++q) {
-      at.push_back(order[q]);
-      row.push_back(bk);
-      bit.push_back(q);
-    }
-  }
-  assert_zero(sigma.reindex(row) &
-                  (Expr<F, Bit>(digest).reindex(bit) ^ h.reindex(at)),
-              Name(name + ".padding.digest"));
+  internal::assertion(
+      H, [](const auto &...in) { si::varlen_constraints(in...); }, H, name,
+      bits, in_message, min_blocks, h, digest);
   // The plan export: the buffer's blocks and bytes, the least block count
   // and the length field's bits (FIPS 180-4's 64-bit big-endian 8 L).
   internal::predicate_scope(internal::operand_graph(digest), Name(),

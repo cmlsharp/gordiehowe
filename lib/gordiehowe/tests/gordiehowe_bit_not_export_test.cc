@@ -44,12 +44,17 @@
 #include "gordiehowe/examples/shared/domain_profile.h"
 #include "gordiehowe/examples/shared/program_testing.h"
 #include "gordiehowe/examples/shared/setup.h"
+#include "gordiehowe/tests/compiled_test.h"
+#include "gordiehowe/tests/scratch_dir.h"
 #include "gtest/gtest.h"
 #include "params/param_sets.h"
 #include "random/secure_random_engine.h"
 
 namespace proofs::gordiehowe::examples {
 namespace {
+
+// The suite's tests export or read the realized program.
+using BitNotExport = CompiledTest;
 
 using ParamSet = param_sets::QROMParams;
 using Env = HashEnv<ParamSet>;
@@ -172,7 +177,7 @@ void exports_bit_not(const BitNot &m, const std::vector<std::string> &edges,
             std::string::npos)
       << desc;
   const std::string root =
-      env_or("GH_V2_EXPORT_DIR", ::testing::TempDir() + "gh_bit_not_export") + "/" + sub;
+      env_or("GH_V2_EXPORT_DIR", scratch_dir() + "gh_bit_not_export") + "/" + sub;
   std::string path, why;
   try {
     path = write_plan(*m.c, root, meta);
@@ -182,12 +187,12 @@ void exports_bit_not(const BitNot &m, const std::vector<std::string> &edges,
   EXPECT_EQ(why, "");
 }
 
-TEST(BitNotExport, Default) {
+TEST_F(BitNotExport, Default) {
   const BitNot m{CompileOptions{}};
   exports_bit_not(m, {"1:16:s", "16:16:m"}, "bit-not", "qrom-bit-not");
 }
 
-TEST(BitNotExport, Tower) {
+TEST_F(BitNotExport, Tower) {
   CompileOptions o;
   o.forced_chains = {{{1, 256}, {1, 16, 32, 256}}, {{16, 256}, {16, 32, 256}}};
   const BitNot m{o};
@@ -206,16 +211,16 @@ void exports_chain(size_t b) {
                   "bit-not-chain" + s, "qrom-bit-not-chain" + s);
 }
 
-TEST(BitNotExport, Chain2) { exports_chain(2); }
-TEST(BitNotExport, Chain4) { exports_chain(4); }
-TEST(BitNotExport, Chain8) { exports_chain(8); }
+TEST_F(BitNotExport, Chain2) { exports_chain(2); }
+TEST_F(BitNotExport, Chain4) { exports_chain(4); }
+TEST_F(BitNotExport, Chain8) { exports_chain(8); }
 
-TEST(BitNotExport, Byte) {
+TEST_F(BitNotExport, Byte) {
   const BitNot m{CompileOptions{}, /*sub=*/8};
   exports_bit_not(m, {"1:8:s", "8:4:s", "32:8:m"}, "bit-not-byte", "qrom-bit-not-byte");
 }
 
-TEST(BitNotExport, Nibble) {
+TEST_F(BitNotExport, Nibble) {
   const BitNot m{CompileOptions{}, /*sub=*/4};
   exports_bit_not(m, {"1:4:s", "4:8:s", "32:8:m"}, "bit-not-nibble", "qrom-bit-not-nibble");
 }

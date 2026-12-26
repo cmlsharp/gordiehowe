@@ -76,16 +76,14 @@ struct FalconHashDomain {
   Ref<F, Bit, Committed> c_H;
 };
 
-// Domain H of profile H_PROFILE in system CS, the Witness members NONCE
-// (kNonceBytes bytes) and MESSAGE (falcon_layout(MAX)'s part) committed in
-// it as bits, the in-message flags from the Witness member LENGTH, and
-// HashToPoint of set S.
-template <class S, class Sys, class HP, class NM, class MM, class LM>
-auto falcon_hash_domain(Sys &cs, const HP &h_profile, const In<NM> &nonce,
-                      const In<MM> &message, const In<LM> &length,
-                      size_t max) {
-  auto &H = cs.domain(h_profile, "H");
-  using D = std::decay_t<decltype(H)>;
+// In domain H of system CS, the Witness members NONCE (kNonceBytes bytes)
+// and MESSAGE (falcon_layout(MAX)'s part) committed as bits, the
+// in-message flags from the Witness member LENGTH, and HashToPoint of set
+// S.
+template <class S, class Sys, class D, class NM, class MM, class LM>
+auto falcon_hash_domain(Sys &cs, D &H, const In<NM> &nonce,
+                        const In<MM> &message, const In<LM> &length,
+                        size_t max) {
   using F = std::decay_t<decltype(H.field())>;
   const lib::message::Layout layout = falcon_layout(max);
   const auto nonce_bits = H.priv(nonce).flat();

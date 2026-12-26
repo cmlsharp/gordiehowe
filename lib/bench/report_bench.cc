@@ -14,8 +14,8 @@
 // the profiles with an ECDSA domain, and the ablations at the ROM
 // parameters only.
 //   --only LIST          run only the named cases (comma-separated); the
-//                        case outside the full report (gh-mdoc-1920) runs
-//                        only when --only is given
+//                        cases outside the full report (gh-mdoc-1920,
+//                        gh-slh-sha2 and gh-slh-shake) run only when --only is given
 //   --trials N           measured rounds after the warm-ups (default 9)
 //   --warmups N          unreported proofs per case before the measured
 //                        rounds (default 2)
@@ -370,6 +370,13 @@ int main(int argc, char** argv) {
           tag + "-native", {o.flag, o.value});
       add(o.mldsa ? "mldsa_emulated_bench" : "falcon_emulated_bench",
           tag + "-emulated", {o.flag, o.value});
+    }
+    // The proofs of possession of SLH-DSA-SHA2-128s and SLH-DSA-SHAKE-128s.
+    // They run only when --only names them, so the full report leaves them
+    // out.
+    if (only) {
+      add("slh_dsa_bench", "gh-slh-sha2", {"--variant", "SLH-DSA-SHA2-128s"});
+      add("slh_dsa_bench", "gh-slh-shake", {"--variant", "SLH-DSA-SHAKE-128s"});
     }
     // The rings of every set, both arms, at each ring size: gh-<set>-ring-
     // <arm>-<R>, <set> as above (ml, ml65, ml87, fn, fn1024).

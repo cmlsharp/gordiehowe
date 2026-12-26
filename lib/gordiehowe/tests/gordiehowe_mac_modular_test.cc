@@ -445,8 +445,8 @@ struct SmallPrime {
   size_t len;
   std::unique_ptr<typename Sys::Compiled> c;
   explicit SmallPrime(size_t n) : len(n) {
-    auto &H = cs.domain(examples::domain_profile<P>(env.hf, env.rsh), "H");
-    auto &A = cs.domain(examples::domain_profile<P>(env.af, env.rsa), "A");
+    auto &H = cs.domain(examples::published_profile<P>(env.hf, env.rsh), "H");
+    auto &A = cs.domain(examples::published_profile<P>(env.af, env.rsa), "A");
     xh = H.priv(Bit{}, "xh", n);
     const AF *pa = &env.af;
     const HF *ph = &env.hf;

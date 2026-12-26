@@ -28,6 +28,7 @@
 #include <vector>
 
 #include "gordiehowe/compiler/plan_export.h"
+#include "gordiehowe/compiler/test_switches.h"
 #include "gordiehowe/examples/falcon/falcon_builders.h"
 #include "gordiehowe/examples/falcon/falcon_emulated.h"
 #include "gordiehowe/examples/shared/program_testing.h"
@@ -82,6 +83,8 @@ size_t node_id(const S &s, const std::string &name) {
 template <class P, class S = Falcon512>
 std::string export_plan(const std::string &dir, const std::string &commit,
                         const std::string &run_id, size_t msg_len) {
+  // It reads the realized program: compiled, not loaded.
+  const compiler::RuntimeRoundtripOff compiled;
   const Env<P> env;
   FalconEmulatedSystem<P, S> t(env, msg_len);
   const auto c = t.compile();

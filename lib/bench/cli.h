@@ -18,6 +18,8 @@
 //                        their field names, comma-separated
 //   --rate-requests FILE the placement rule's rate requests
 //                        (diagnostics::Options::rate_requests)
+//   --unsealed-ablation  accept a system at a V2 set compiled without the
+//                        set's seal or label (bench_hook.h's require_set)
 // GH_THREADS (gordiehowe/threads.h) stays the threading knob.
 
 #ifndef PRIVACY_PROOFS_ZK_LIB_BENCH_CLI_H_
@@ -255,6 +257,13 @@ inline const std::vector<std::pair<const char *, bool diagnostics::Options::*>>
   return names;
 }
 
+// Whether this invocation measures a system at a V2 set without the set's
+// seal or label (--unsealed-ablation).
+inline bool &unsealed_ablation() {
+  static bool on = false;
+  return on;
+}
+
 // The flags every GordieHowe bench command takes (see the header).
 inline void add_common_flags(Flags &f) {
   std::string names;
@@ -267,7 +276,9 @@ inline void add_common_flags(Flags &f) {
               "the commitments in domain order on the calling thread")
       .flag("diagnostics", "", "diagnostic switches, comma-separated, of " + names)
       .flag("rate-requests", "", "append the placement rule's rate requests "
-                                 "to this file");
+                                 "to this file")
+      .toggle("unsealed-ablation",
+              "accept a system at a V2 set without the set's seal or label");
 }
 
 // Applies the common flags' process-wide options (the diagnostic switches
@@ -290,6 +301,7 @@ inline std::string apply_common_flags(const Flags &f) {
   if (f.given("seed")) s.fixed_seed = f.num("seed");
   s.serial_commitments = f.on("serial-commitments");
   gordiehowe::set_prove_seam_defaults(s);
+  unsealed_ablation() = f.on("unsealed-ablation");
   return f.str("profile");
 }
 
@@ -299,7 +311,8 @@ inline std::vector<std::string> common_args(const Flags &f) {
   std::vector<std::string> out;
   for (const char *k : {"seed", "diagnostics", "rate-requests"})
     if (f.given(k)) out.insert(out.end(), {std::string("--") + k, f.str(k)});
-  if (f.on("serial-commitments")) out.push_back("--serial-commitments");
+  for (const char *k : {"serial-commitments", "unsealed-ablation"})
+    if (f.on(k)) out.push_back(std::string("--") + k);
   return out;
 }
 

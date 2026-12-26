@@ -100,19 +100,29 @@ struct MLDSAEmuArm {
 //   baseline_bits       the per-round target, in bits, of the Longfellow
 //                       baseline columns the hash comparisons run beside
 //                       the profile
+//   named_only          every domain's application names its own target
+//                       (DomainRounds): a domain that names none is an error
+//                       (examples/shared/domain_profile.h), and LIGERO_HALF
+//                       is only the number published_rounds names
 struct Targets {
   uint16_t ligero_half;
   bool own_round_fallback;
   unsigned baseline_bits;
+  bool named_only = false;
 };
 // The classical targets, 2^-113.5 per round, and the post-quantum ones,
 // 2^-236.
 inline constexpr Targets kClassicalTargets{227, true, 108};
 inline constexpr Targets kPostQuantumTargets{472, false, 236};
+// The V2 parameter sets': the same numbers, without a fallback. No domain
+// takes them unless its application names them.
+inline constexpr Targets kV2ClassicalTargets{227, false, 108, true};
+inline constexpr Targets kV2PostQuantumTargets{472, false, 236, true};
 
 // One domain's per-round target and strengthening policy where its
 // application names them:
-//   target_half     the target in half bits (0: the set's)
+//   target_half     the target in half bits (0: the set's; an error where the
+//                   set has Targets::named_only)
 //   min_skip_width  the narrowest skip width a batch of this domain may take
 //                   (0: the set's)
 struct DomainRounds {
@@ -175,16 +185,17 @@ struct ApplicationRounds {
 //                      (Targets::ligero_half; 0: the set's). An explicit
 //                      number: no target is searched for
 //   falcon_native_field_target_half
-//                      the per-round target of a domain over the set's
-//                      Falcon native field whose application names none, in
-//                      half bits (0: the set's), where that field is too
-//                      small for the set's target under the policy
+//                      the number published_rounds names for a domain over
+//                      the set's Falcon native field, in half bits (0: the
+//                      set's), where that field is too small for the set's
+//                      target under the policy
 //   lattice_emulated, mldsa_native, falcon_native, mldsa_ring_native,
 //   falcon_ring_native, mldsa_ring_carrier, falcon_ring_carrier
 //                      the lattice applications' per-round targets and
 //                      strengthening policies, per domain
 //                      (ApplicationRounds; a zero entry is the set's
-//                      target and policy), explicit as the mDL's: the
+//                      target and policy, and no target at the V2 sets),
+//                      explicit as the mDL's: the
 //                      emulated ML-DSA and Falcon proofs of possession of
 //                      every parameter set; the native ML-DSA ones; the
 //                      native Falcon ones (Falcon-512, Falcon-1024); the
@@ -258,6 +269,10 @@ struct ProofFormat {
   // (chunks) / |K|. The V2 formats' key form; the published formats keep
   // the powers.
   bool independent_mac_keys = false;
+  // The SLH-DSA proof of possession's one domain, the hash domain.
+  DomainRounds slh_dsa = {};
+  // The hash comparisons' one domain (bench/hash_comparisons).
+  DomainRounds hash_comparison = {};
 };
 // The V2 parameters' leaf salts: two digests (64 bytes with SHA-256, 96 with
 // SHA-384), the published length, at which the statistical leaf-hiding bound
@@ -278,48 +293,43 @@ inline constexpr ProofFormat kPublishedFormat{false, false, false, 2,
                                               false, false, false};
 // The V2 parameters' strengthening policy: no second lookup draw and no
 // narrower skip, but where an application's domain names its own
-// (DomainRounds). Their targets, every one an explicit number without a
-// fallback. ROM-sized: the set's 2^-113.5 (kV2ClassicalTargets); the mDL at
-// 2^-123, the highest half-bit target it reaches under the policy (its
-// bit-sliced batch's skip at width 16 is 30 / |K|, within the target's
-// 32 / |K|). QROM-sized: the set's 2^-236.
-// The lattice proofs of possession at 2^-123 (ROM-sized) and 2^-251
-// (QROM-sized), the highest half-bit targets at which the hash domain's
-// bit-sliced batch keeps its skip of width 16 (30 / |K| within 32 / |K|).
+// (DomainRounds). The targets are per application, every one an explicit
+// number without a fallback. The set's own are 2^-113.5 (ROM-sized,
+// kV2ClassicalTargets) and 2^-236 (QROM-sized).
+// The knee is 2^-123 (ROM-sized) and 2^-251 (QROM-sized), set by the hash
+// domain's skip round: these are the highest half-bit targets at which the
+// hash domain's bit-sliced batch keeps its skip of width 16 (30 / |K|
+// within the target's 32 / |K|). The ECDSA mDL (mdoc_target_half), the
+// ML-DSA and Falcon proofs of possession, emulated and native, the SLH-DSA
+// proof of possession and the hash comparisons are at the knee, as
+// are the native ML-DSA-44 ring, the carrier ML-DSA-44 ring and the
+// carrier Falcon-512 ring at both sizes, the native ML-DSA-65 ring,
+// ROM-sized, and the native Falcon rings, QROM-sized. Each domain of these
+// is at the knee, except Falcon native's odd domain below. The composite
+// signature and the post-quantum mdoc's two arms take their base
+// statements' targets (mldsa_native, lattice_emulated).
 // A phase whose challenges' sum in a field exceeds the target's numerator
 // is ground (compiler/round_target.h: the least w with the sum at most the
-// numerator times 2^w), the emulated ones' lookup phase among them (its
-// numerator, 7305 to 29697, is above the target's 31). Each application's
-// skip policy is the least that reaches the target:
-//   - ML-DSA native, QROM-sized: in the odd domain, over F_q^11 of 2^252.98
-//     elements (the target's numerator is 3), the Boolean batch's skip at
-//     width 2 with its zerocheck point by coordinates (width 4 is 6 / |K|);
-//     the hash domain keeps the set's policy;
+// numerator times 2^w, w at most kMaxGrindBits). Each application's skip
+// policy is the least that reaches its target:
+//   - ML-DSA native and the native ML-DSA-44 ring, QROM-sized: in the odd
+//     domain, over F_q^11 of 2^252.98 elements (the target's numerator is
+//     3), the Boolean batch's skip at width 2 with its zerocheck point by
+//     coordinates (width 4 is 6 / |K|); the hash domain keeps the set's
+//     policy;
 //   - every other: the set's policy.
-// A domain over a field too small for the common target takes the highest
-// half-bit target it reaches with the choices it has at the set's policy
-// and no costlier tableau: Falcon native's odd domain, ROM-sized, over F_q^9
-// of 2^122.3 elements, at 2^-108 (Falcon-512, lookup challenge 16449) and
-// 2^-107 (Falcon-1024, 32627); its hash domain is at 2^-123.
-// The other lattice applications take the common target where they reach it
-// under their base statement's policy: the composite signature and the
-// post-quantum mdoc's two arms (through mldsa_native and lattice_emulated);
-// the native ML-DSA-44 and ML-DSA-65 rings, ROM-sized; the native Falcon
-// rings, QROM-sized. The native Falcon rings, ROM-sized, are at the highest
-// half-bit target their odd domain (F_q^9, as above) reaches: 2^-108
-// (Falcon-512, lookup challenge 15611) and 2^-107 (Falcon-1024). The
-// ML-DSA-44 and Falcon-512 rings at the set's policy are each at the highest
-// half-bit target they reach, every domain at it: QROM-sized, the native
-// ML-DSA-44 ring at 2^-239 (F_q^11, lookup challenge 8705), the carrier
-// ML-DSA-44 ring at 2^-241 (Goldilocks^4, 17409) and the carrier Falcon-512
-// ring at 2^-242.5 (Goldilocks^4, 7305); ROM-sized, the carrier Falcon-512
-// ring at 2^-114.5 (Goldilocks^2, 7305), and the carrier ML-DSA-44 ring at
-// the set's 2^-113.5, its reach (Goldilocks^2, 15237). The rest keep the
-// set's 2^-113.5 and 2^-236: the native ML-DSA-87 ring, ROM-sized, the native
-// ML-DSA-65 and ML-DSA-87 rings, QROM-sized (member.table.gamma has no second
-// draw), and the other carrier rings. A domain over F_q^9 whose application
-// names no target is at 2^-106. The reachable targets are read from the
-// compile report's line (report only; compiled_domain.h's reach).
+// Falcon native's odd field, ROM-sized, is too small for the knee. Over
+// F_q^9, of 2^122.3 elements, Falcon-512 native's odd domain reaches
+// 2^-118.5 (its Boolean batch's point round, 12 / |K|) and the native
+// Falcon-512 ring 2^-119 (a norm batch's point round, 9 / |K|). No grind
+// moves these rounds. Both are at 2^-118.5. Falcon-1024 native's odd
+// domain and the native Falcon-1024 ring are at 2^-107. Falcon native's
+// hash domain is at the knee.
+// The rest name the set's 2^-113.5 and 2^-236: the native ML-DSA-87 ring,
+// ROM-sized, the native ML-DSA-65 and ML-DSA-87 rings, QROM-sized, and the
+// carrier ML-DSA-65, ML-DSA-87 and Falcon-1024 rings. The reachable targets
+// are read from the compile report's line (report only; compiled_domain.h's
+// reach).
 constexpr ProofFormat v2_format() {
   ProofFormat f{true, true, true, kV2LeafSaltDigests, true, true, true};
   f.evaluation_test = true;
@@ -333,13 +343,19 @@ constexpr ProofFormat v2_format() {
   f.column_grind_gain = kV2ColumnGrindGain;
   f.lattice_emulated = {{246}, {246}};
   f.mldsa_native = {{246}, {246}};
-  f.falcon_native[0] = {{246}, {216}};
+  f.falcon_native[0] = {{246}, {237}};
   f.falcon_native[1] = {{246}, {214}};
+  f.slh_dsa = {246};
+  f.hash_comparison = {246};
   f.mldsa_ring_native[0] = {{246}, {246}};
   f.mldsa_ring_native[1] = {{246}, {246}};
-  f.falcon_ring_native[0] = {{}, {216}};
+  f.mldsa_ring_native[2] = {{227}, {227}};
+  f.falcon_ring_native[0] = {{}, {237}};
   f.falcon_ring_native[1] = {{}, {214}};
-  f.falcon_ring_carrier[0] = {{}, {229}};
+  for (auto &r : f.mldsa_ring_carrier) r = {{227}, {227}};
+  f.mldsa_ring_carrier[0] = {{246}, {246}};
+  f.falcon_ring_carrier[0] = {{}, {246}};
+  f.falcon_ring_carrier[1] = {{}, {227}};
   return f;
 }
 constexpr ProofFormat v2q_format() {
@@ -354,16 +370,22 @@ constexpr ProofFormat v2q_format() {
   f.mldsa_native = {{502}, {502, 2}};
   f.falcon_native[0] = {{502}, {502}};
   f.falcon_native[1] = {{502}, {502}};
-  f.mldsa_ring_native[0] = {{478}, {478}};
+  f.slh_dsa = {502};
+  f.hash_comparison = {502};
+  f.mldsa_ring_native[0] = {{502}, {502, 2}};
+  f.mldsa_ring_native[1] = {{472}, {472}};
+  f.mldsa_ring_native[2] = {{472}, {472}};
   f.falcon_ring_native[0] = {{}, {502}};
   f.falcon_ring_native[1] = {{}, {502}};
-  f.mldsa_ring_carrier[0] = {{482}, {482}};
-  f.falcon_ring_carrier[0] = {{}, {485}};
+  f.mldsa_ring_carrier[0] = {{502}, {502}};
+  f.mldsa_ring_carrier[1] = {{472}, {472}};
+  f.mldsa_ring_carrier[2] = {{472}, {472}};
+  f.falcon_ring_carrier[0] = {{}, {502}};
+  f.falcon_ring_carrier[1] = {{}, {472}};
   return f;
 }
 inline constexpr ProofFormat kV2Format = v2_format();
 inline constexpr ProofFormat kV2QFormat = v2q_format();
-inline constexpr Targets kV2ClassicalTargets{227, false, 108};
 static_assert(kV2LeafSaltDigests == 1 || kV2LeafSaltDigests == 2);
 
 // A profile's inverse code rates by field family: per field, the largest
@@ -559,7 +581,7 @@ struct V2QParams {
   static constexpr char kName[] = "pq-v2q-sha384-gf256-gold4-native20-11";
   static constexpr char kLeanParamSet[] = "V2QParams";
   static constexpr char kDigestLabel[] = "v2q";
-  static constexpr Targets kTargets = kPostQuantumTargets;
+  static constexpr Targets kTargets = kV2PostQuantumTargets;
   static constexpr ProofFormat kFormat = kV2QFormat;
   static constexpr TableauSearch kTableauSearch = kV2TableauSearch;
   static constexpr Rates kRates{12, 6, 9, 12, 6, 4};

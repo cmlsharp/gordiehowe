@@ -65,9 +65,11 @@
 #ifndef PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_LIB_SHA2_H_
 #define PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_LIB_SHA2_H_
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <type_traits>
@@ -411,13 +413,12 @@ Expr<F, Bit> padded_words(const Domain<F> &H, const Variant &v,
     for (size_t i = 0; i < 8; ++i) tail.push_back((pad[m].constant >> i) & 1);
   const Expr<F, Bit> all =
       tail.empty() ? bits : Expr<F, Bit>(bits.concat(H.constant(Bit{}, tail)));
-  std::vector<size_t> idx;
-  idx.reserve(8 * n);
-  for (size_t j = 0; j < nb; ++j)
-    for (size_t t = 0; t < 16; ++t)
-      for (size_t p = 0; p < v.word; ++p)
-        idx.push_back(8 * (B * j + wb * t + (wb - 1 - p / 8)) + p % 8);
-  return all.reindex(idx).reshape({nb, 16, v.word});
+  std::vector<size_t> in_word(v.word);
+  for (size_t p = 0; p < v.word; ++p)
+    in_word[p] = 8 * (wb - 1 - p / 8) + p % 8;
+  return expr_internal::along_axes(
+      all,
+      {{nb, 8 * B, {}}, {16, 8 * wb, {}}, {v.word, 0, std::move(in_word)}});
 }
 
 // The bit functions on words [..., w] (least significant bit first):
@@ -486,10 +487,13 @@ Expr<F, Bit> stack(const std::vector<Expr<F, Bit>> &x) {
 // The word X ([w]) in every one of NB blocks, [nb, w].
 template <class F>
 Expr<F, Bit> every_block(const Expr<F, Bit> &x, size_t nb) {
-  const size_t w = x.size();
-  std::vector<size_t> idx(w * nb);
-  for (size_t i = 0; i < idx.size(); ++i) idx[i] = i % w;
-  return x.reindex(idx).reshape({nb, w});
+  return expr_internal::along_axes(x, {{nb, 0, {}}, {x.size(), 1, {}}});
+}
+// The words X ([nb, 8, w]) of each block by word, [8, nb, w].
+template <class F>
+Expr<F, Bit> by_word(const Expr<F, Bit> &x, size_t nb, size_t w) {
+  return expr_internal::along_axes(
+      x, {{8, w, {}}, {nb, 8 * w, {}}, {w, 1, {}}});
 }
 
 // Where a compression of NB blocks starts. VALUE: the chaining value, [8,
@@ -556,46 +560,82 @@ struct Families {
 
 namespace sha2_internal {
 
-// Family K's words (PER per block) of blocks J0 .. J1 - 1 of trace T,
-// packed (PackedBits) at word width W: row-major (word q of block j at
-// position q nb + j) when ALL, else block-major ((j - j0) per + q).
+// The committed words of NB blocks (host_trace's), packed as the
+// families' values hold them (PackedBits), W bits to a slot, slot s at bit
+// W (s % (64 / W)) of word s / (64 / W): family K's word q of block j at
+// slot q nb + j (row-major), H's at 8 j + q (block-major).
 template <class Word>
-PackedBits pack_family(const std::vector<Word> &w, size_t per, size_t nb,
-                       size_t j0, size_t j1, bool all) {
+struct PackedTrace {
+  std::vector<uint64_t> fam[kNumTraceFamilies];
+};
+template <class Word>
+PackedTrace<Word> packed_trace(const uint8_t *padded, size_t nb,
+                               const Word *start, bool chained, bool shared) {
   constexpr size_t wbits = Words<Word>::kBits, per64 = 64 / wbits;
-  const size_t slots = per * (j1 - j0), nw = (slots + per64 - 1) / per64;
-  // The packed words in chunks under a runner (util/parallel.h), each chunk
-  // writing its own words. Raw pointers: a store may alias the vectors' own
-  // members.
-  PackedBits bits{std::vector<uint64_t>(nw)};
-  uint64_t *const out = bits.w.data();
-  const Word *const in = w.data();
-  parallel::for_chunks(
-      nw, parallel::grain_for(nw, parallel::kChunks),
-      [out, in, per, nb, j0, all, slots](size_t u0, size_t u1) {
-        // The block and word of position per64 u0, then of each next
-        // position (no division per position).
-        const size_t span = all ? nb : per;
-        size_t at = per64 * u0, hi = at / span, lo = at % span;
-        auto next = [&]() -> uint64_t {
-          if (at >= slots) return 0;
-          const size_t j = all ? lo : j0 + hi;
-          const size_t q = all ? hi : lo;
-          const uint64_t x = in[per * j + q];
-          ++at;
-          if (++lo == span) {
-            lo = 0;
-            ++hi;
-          }
-          return x;
-        };
-        for (size_t u = u0; u < u1; ++u) {
-          uint64_t x = next();
-          for (size_t k = 1; k < per64; ++k) x |= next() << (wbits * k);
-          out[u] = x;
-        }
-      });
-  return bits;
+  constexpr size_t B = 16 * wbits / 8;
+  // Blocks are compressed a tile at a time, their words kept block-major in
+  // a buffer of the tile's (some 190 KB of SHA-256's), then written to the
+  // packed words: each family word's slots of the tile's blocks lie in one
+  // run (q nb + j for j in the tile), so the writes go in order.
+  constexpr size_t kTile = 64;
+  // Each family's words per block, and its words' place in the buffer.
+  size_t per[kNumTraceFamilies] = {}, off[kNumTraceFamilies + 1] = {};
+  for (const FamilyInfo &fi : family_infos(Words<Word>::kRounds))
+    per[size_t(fi.f)] = fi.rows * fi.parts;
+  for (size_t k = 0; k < kNumTraceFamilies; ++k)
+    off[k + 1] = off[k] + per[k] * kTile;
+  PackedTrace<Word> T;
+  for (size_t k = 0; k < kNumTraceFamilies; ++k)
+    T.fam[k].assign((per[k] * nb + per64 - 1) / per64, 0);
+  std::vector<Word> buf(off[kNumTraceFamilies]);
+  // The block within the tile, and each family's words so far in it.
+  size_t t = 0, q[kNumTraceFamilies] = {};
+  auto put = [&](Family f, Word v) {
+    const size_t k = size_t(f);
+    buf[off[k] + per[k] * t + q[k]++] = v;
+  };
+  auto slot = [&](std::vector<uint64_t> &w, size_t s, Word v) {
+    w[s / per64] |= uint64_t(v) << (wbits * (s % per64));
+  };
+  Word H[8];
+  for (size_t i = 0; i < 8; ++i) H[i] = start[i];
+  for (size_t j0 = 0; j0 < nb; j0 += kTile) {
+    const size_t m = std::min(kTile, nb - j0);
+    for (t = 0; t < m; ++t) {
+      const size_t j = j0 + t;
+      if (j > 0 && !chained)
+        for (size_t i = 0; i < 8; ++i) H[i] = start[(shared ? 0 : 8 * j) + i];
+      for (size_t &c : q) c = 0;
+      host_block(H, &padded[B * j], put);
+    }
+    for (size_t k = 0; k < kNumTraceFamilies; ++k) {
+      const Word *b = &buf[off[k]];
+      if (Family(k) == Family::kH) {
+        for (size_t u = 0; u < m * per[k]; ++u)
+          slot(T.fam[k], per[k] * j0 + u, b[u]);
+        continue;
+      }
+      for (size_t w = 0; w < per[k]; ++w)
+        for (size_t u = 0; u < m; ++u)
+          slot(T.fam[k], w * nb + j0 + u, b[per[k] * u + w]);
+    }
+  }
+  return T;
+}
+
+// Family K's value (PER words per block) of blocks J0 .. J1 - 1 of T: every
+// block's (ALL) moves out of T; H's blocks copy their whole words.
+template <class Word>
+PackedBits take_family(PackedTrace<Word> &T, size_t k, size_t per, size_t nb,
+                       size_t j0, size_t j1, bool all) {
+  constexpr size_t per64 = 64 / Words<Word>::kBits;
+  if (all) return PackedBits{std::move(T.fam[k])};
+  const size_t s0 = per * j0, slots = per * (j1 - j0);
+  if (s0 % per64 != 0 || (j1 != nb && slots % per64 != 0))
+    fail("SHA-2: a family's blocks start and end at whole words");
+  const auto from = T.fam[k].begin() + std::ptrdiff_t(s0 / per64);
+  return PackedBits{std::vector<uint64_t>(
+      from, from + std::ptrdiff_t((slots + per64 - 1) / per64))};
 }
 
 // The bytes of the NB blocks of message words MV ([nb, 16, w] bits): word
@@ -635,38 +675,25 @@ std::vector<Word> chaining_words(const F &f,
   return out;
 }
 
-// A witness run's trace, shared by a call's family closures: the first
-// computes it, the others find it under the run, the message's address and
-// size, NB and the start's words.
+// A witness run's packed trace, shared by a call's family closures
+// (WitnessRun::memos): the first computes it, the others find it under the
+// message's address and size, NB and the start's words. TAKEN: the
+// families moved out (take_family), which a second read recomputes.
 template <class Word>
 struct Memo {
-  uint64_t run = 0;
   const void *at = nullptr;
   size_t n = 0, nb = 0;
   std::vector<Word> start;
-  HostTrace<Word> trace;
+  PackedTrace<Word> trace;
+  uint32_t taken = 0;
 };
-template <class Word, class Compute>
-const HostTrace<Word> &memo_trace(const void *at, size_t n, size_t nb,
-                                  const std::vector<Word> &start,
-                                  Compute &&compute) {
-  static thread_local Memo<Word> memo;
-  if (witness_run == 0 || memo.run != witness_run || memo.at != at ||
-      memo.n != n || memo.nb != nb || memo.start != start) {
-    memo.trace = compute();
-    memo.run = witness_run;
-    memo.at = at;
-    memo.n = n;
-    memo.nb = nb;
-    memo.start = start;
-  }
-  return memo.trace;
-}
+template <class Word>
+inline constexpr char kMemoKey = 0;
 
 // The families of compressing the message words M ([nb, 16, w]) of call
 // NAME in H from START, each a Bit value NAME.<family> of its shape, which
 // the honest prover computes on the host (host_trace): one closure per
-// family, each finding the run's trace (memo_trace). From the IV a closure
+// family, each finding the run's packed trace (Memo). From the IV a closure
 // reads M only; from a chaining value it reads M and the value.
 template <class F, class Word>
 Families<F> families(Domain<F> &H, const Variant &v, const std::string &name,
@@ -696,13 +723,27 @@ Families<F> families(Domain<F> &H, const Variant &v, const std::string &name,
     auto family = [pf, k, per, nb, j0, j1, all, chained, shared](
                       const std::vector<Elt> &mv,
                       const std::vector<Word> &start) {
-      const HostTrace<Word> &T =
-          memo_trace<Word>(mv.data(), mv.size(), nb, start, [&] {
-            const auto padded = block_bytes<Word>(*pf, mv, nb);
-            return host_trace<Word>(padded.data(), nb, start.data(), chained,
-                                    shared);
-          });
-      return pack_family<Word>(T.fam[k], per, nb, j0, j1, all);
+      auto compute = [&] {
+        const auto padded = block_bytes<Word>(*pf, mv, nb);
+        return packed_trace<Word>(padded.data(), nb, start.data(), chained,
+                                  shared);
+      };
+      auto *memos = WitnessRun::memos();
+      if (memos == nullptr) {
+        auto T = compute();
+        return take_family<Word>(T, k, per, nb, j0, j1, all);
+      }
+      auto &slot = (*memos)[&kMemoKey<Word>];
+      auto *mo = static_cast<Memo<Word> *>(slot.get());
+      if (mo == nullptr || mo->at != mv.data() || mo->n != mv.size() ||
+          mo->nb != nb || mo->start != start ||
+          (all && ((mo->taken >> k) & 1) != 0)) {
+        slot = std::make_shared<Memo<Word>>(
+            Memo<Word>{mv.data(), mv.size(), nb, start, compute(), 0});
+        mo = static_cast<Memo<Word> *>(slot.get());
+      }
+      if (all) mo->taken |= uint32_t(1) << k;
+      return take_family<Word>(mo->trace, k, per, nb, j0, j1, all);
     };
     const std::string nm = name + "." + fi.name;
     const auto value =
@@ -725,29 +766,14 @@ Families<F> families(Domain<F> &H, const Variant &v, const std::string &name,
   return out;
 }
 
-}  // namespace sha2_internal
-
-// The compression of every block of call NAME in H under V: the message
-// words M ([nb, 16, w]), the round constants K ([R, w]), from START. Its
-// families and its predicates, named NAME.*, each over every block (a
-// working variable is a word [nb, w]); block j's input chaining value
-// Hin_j is START's (the IV when it has none) or, chained, block j - 1's
-// output for j > 0. Returns the families; the outputs are their h ([nb, 8,
-// w]).
+// compress's predicates over its families C.
 template <class F>
-Families<F> compress(Domain<F> &H, const std::string &name, const Variant &v,
-                     const Expr<F, Bit> &m, const Expr<F, Bit> &K,
-                     const Start<F> &start = {}) {
+void constraints(const Domain<F> &H, const std::string &name, const Variant &v,
+                 const Expr<F, Bit> &m, const Expr<F, Bit> &K,
+                 const Start<F> &start, const Families<F> &C) {
   using lib::arith::assert_sum;
-  static_assert(F::kCharacteristicTwo, "sha2: a binary field");
   const size_t nb = m.dims().at(0), w = v.word, R = v.rounds();
   const Rotations &r = v.rotations();
-  if (m.dims() != std::vector<size_t>{nb, 16, w})
-    fail(std::string(v.name) + " '" + name + "': message words [nb, 16, " +
-         std::to_string(w) + "]");
-  const Families<F> C =
-      w == 32 ? sha2_internal::families<F, uint32_t>(H, v, name, m, start)
-              : sha2_internal::families<F, uint64_t>(H, v, name, m, start);
   // The start, [8, 1, w] (every block's, or block 0's) or [8, nb, w].
   Expr<F, Bit> s0;
   if (!start.value) {
@@ -755,31 +781,20 @@ Families<F> compress(Domain<F> &H, const std::string &name, const Variant &v,
   } else if (start.value->size() == 8 * w) {
     s0 = start.value->reshape({8, 1, w});
   } else if (!start.chained && start.value->size() == 8 * w * nb) {
-    std::vector<size_t> idx;
-    for (size_t q = 0; q < 8; ++q)
-      for (size_t j = 0; j < nb; ++j)
-        for (size_t b = 0; b < w; ++b) idx.push_back(w * (8 * j + q) + b);
-    s0 = start.value->reindex(idx).reshape({8, nb, w});
+    s0 = by_word(*start.value, nb, w);
   } else {
     fail(std::string(v.name) + " '" + name +
          "': a start of [8, w] or, independent, [nb, 8, w] bits");
   }
   // The outputs by word, [8, nb, w] (a view of h).
-  std::vector<size_t> by_word;
-  for (size_t q = 0; q < 8; ++q)
-    for (size_t j = 0; j < nb; ++j)
-      for (size_t b = 0; b < w; ++b) by_word.push_back(w * (8 * j + q) + b);
-  const Expr<F, Bit> hw = C.h.reindex(by_word).reshape({8, nb, w});
+  const Expr<F, Bit> hw = by_word(C.h, nb, w);
   Expr<F, Bit> hin = s0;
   if (nb > 1 && s0.dims()[1] == 1) {
     if (start.chained) {
       hin = s0.concat(hw.slice(0, nb - 1, 1), 1);
     } else {
-      std::vector<size_t> idx;
-      for (size_t q = 0; q < 8; ++q)
-        for (size_t j = 0; j < nb; ++j)
-          for (size_t b = 0; b < w; ++b) idx.push_back(w * q + b);
-      hin = s0.reindex(idx).reshape({8, nb, w});
+      hin = expr_internal::along_axes(
+          s0, {{8, w, {}}, {nb, 0, {}}, {w, 1, {}}});
     }
   }
   std::vector<Expr<F, Bit>> W;
@@ -811,6 +826,32 @@ Families<F> compress(Domain<F> &H, const std::string &name, const Variant &v,
   }
   assert_sum(hw, {hin, stack<F>({s.a, s.b, s.c, s.d, s.e, s.f, s.g, s.h})},
              Name(name + ".h"));
+}
+
+}  // namespace sha2_internal
+
+// The compression of every block of call NAME in H under V: the message
+// words M ([nb, 16, w]), the round constants K ([R, w]), from START. Its
+// families and its predicates, named NAME.*, each over every block (a
+// working variable is a word [nb, w]); block j's input chaining value
+// Hin_j is START's (the IV when it has none) or, chained, block j - 1's
+// output for j > 0. Returns the families; the outputs are their h ([nb, 8,
+// w]).
+template <class F>
+Families<F> compress(Domain<F> &H, const std::string &name, const Variant &v,
+                     const Expr<F, Bit> &m, const Expr<F, Bit> &K,
+                     const Start<F> &start = {}) {
+  static_assert(F::kCharacteristicTwo, "sha2: a binary field");
+  const size_t nb = m.dims().at(0), w = v.word;
+  if (m.dims() != std::vector<size_t>{nb, 16, w})
+    fail(std::string(v.name) + " '" + name + "': message words [nb, 16, " +
+         std::to_string(w) + "]");
+  const Families<F> C =
+      w == 32 ? sha2_internal::families<F, uint32_t>(H, v, name, m, start)
+              : sha2_internal::families<F, uint64_t>(H, v, name, m, start);
+  internal::assertion(
+      H, [](const auto &...in) { sha2_internal::constraints(in...); }, H, name,
+      v, m, K, start, C);
   return C;
 }
 

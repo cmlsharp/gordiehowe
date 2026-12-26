@@ -449,7 +449,7 @@ TEST(GordieHoweOperators, TransposeRunAccumulateMatchesRun) {
   for (size_t i = 0; i < n; ++i)
     idx[i] = i % 5 == 3 ? kGatherNone : (7 * i + 2) % m;
   using Ops = ops::TransposeRun<F>::Ops;
-  auto gather = std::make_shared<GatherOperator<F>>(f, idx, m);
+  auto gather = std::make_shared<GatherOperator<F>>(f, gather_index(idx, m), m);
   auto diag = std::make_shared<DiagonalOperator<F>>(f, random_full<F>(n));
   auto sum = std::make_shared<SumOperator<F>>(f, n);
   auto zext = std::make_shared<ZeroExtendOperator<F>>(f, n, m);
@@ -461,7 +461,7 @@ TEST(GordieHoweOperators, TransposeRunAccumulateMatchesRun) {
       {gather},
       {gather, diag, sum},
       {diag, sum},
-      {zext, std::make_shared<GatherOperator<F>>(f, idx, m)},
+      {zext, std::make_shared<GatherOperator<F>>(f, gather_index(idx, m), m)},
       {conv},
   };
   const Elt scale = random_full<F>(1)[0];
@@ -479,6 +479,81 @@ TEST(GordieHoweOperators, TransposeRunAccumulateMatchesRun) {
     got_run.accumulate(f, ops, lam.data(), out_n, scale, got.data());
     EXPECT_TRUE(got == want) << "chain " << c;
   }
+}
+
+// A gather's stored form (compiler/op_table.h), alone and batched: the
+// loaded operator applies as the declared one, writes the same table, and
+// holds no parameters; a repeated index's bytes do not grow with it; an
+// index past the input, or a cut one, is refused.
+TEST(GordieHoweOperators, GatherStoredForm) {
+  using F = Fp24_6;
+  using Table = compiler::OpTable<F>;
+  const F &f = field<F>();
+  const typename Table::Nodes none{[](size_t) { return size_t(0); },
+                                   [](size_t) { return nullptr; }};
+  auto apply = [&](const OpSpec<F> &s) {
+    const auto op = s.make(OpArgs{});
+    std::vector<F::Elt> x, y(op->rows());
+    for (size_t i = 0; i < op->cols(); ++i) x.push_back(f.of_scalar(i + 1));
+    op->apply(x.data(), y.data());
+    return y;
+  };
+  auto table = [&](size_t n) {
+    std::vector<size_t> idx(n);
+    for (size_t i = 0; i < n; ++i)
+      idx[i] = i < n / 2 ? 3 * i + 1 : i % 8 == 0 ? kGatherNone : i;
+    return idx;
+  };
+  std::vector<size_t> periodic(4096), plain(4096);
+  for (size_t i = 0; i < 4096; ++i) plain[i] = (i * i) % 4099;
+  for (size_t i = 0; i < 4096; ++i) periodic[i] = i < 2048 ? 2 * i : kGatherNone;
+  for (const auto &idx : {table(64), plain, periodic}) {
+    const auto g = Gather(f, idx, 4099).spec;
+    Table t;
+    t.add(batched<F>(g, 3));
+    std::vector<uint8_t> bytes, again;
+    t.save(bytes);
+    if (idx == periodic) EXPECT_LT(bytes.size(), 200u);
+    Table u;
+    compiler::ByteReader in(bytes);
+    u.load(f, in, none);
+    EXPECT_TRUE(in.done());
+    EXPECT_TRUE(apply(*u.at(0)) == apply(*g));
+    EXPECT_TRUE(apply(*u.at(1)) == apply(*t.at(1)));
+    EXPECT_TRUE(u.at(0)->params.empty());
+    Table v;
+    v.add(u.at(1));
+    v.save(again);
+    EXPECT_EQ(again, bytes);
+  }
+  // The same table with the operator's stored index changed.
+  auto refused = [&](const std::vector<uint8_t> &rebuild) {
+    auto s = std::make_shared<OpSpec<F>>(*Gather(f, table(64), 4099).spec);
+    s->rebuild = rebuild;
+    Table t;
+    t.add(s);
+    std::vector<uint8_t> bytes;
+    t.save(bytes);
+    compiler::ByteReader in(bytes);
+    try {
+      Table().load(f, in, none);
+    } catch (const CompileError &) {
+      return true;
+    }
+    return false;
+  };
+  auto index = [](uint32_t start, size_t n, int32_t step) {
+    compiler::IndexMap m;
+    m.push(start, n, step);
+    return m.bytes();
+  };
+  EXPECT_FALSE(refused(index(0, 64, 1)));
+  EXPECT_TRUE(refused(index(4036, 64, 1)));   // past the input
+  EXPECT_TRUE(refused(index(4099, 64, -1)));
+  EXPECT_TRUE(refused(index(0, 65, 1)));      // another length
+  auto cut = index(0, 64, 1);
+  cut.pop_back();
+  EXPECT_TRUE(refused(cut));
 }
 
 // An operator that counts its transposes (TransposeRunSharesSuffix).
@@ -516,7 +591,7 @@ TEST(GordieHoweOperators, TransposeRunSharesSuffix) {
     std::vector<size_t> idx(n);
     for (size_t i = 0; i < n; ++i)
       idx[i] = (i + s) % 7 == 3 ? kGatherNone : (5 * i + 3 * s) % m;
-    return std::make_shared<GatherOperator<F>>(f, idx, m);
+    return std::make_shared<GatherOperator<F>>(f, gather_index(idx, m), m);
   };
   auto diag = std::make_shared<DiagonalOperator<F>>(f, random_full<F>(n));
   auto diag2 = std::make_shared<DiagonalOperator<F>>(f, random_full<F>(n));

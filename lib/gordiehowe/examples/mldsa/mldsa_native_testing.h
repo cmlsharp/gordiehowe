@@ -247,6 +247,8 @@ inline DomainSize domain_size(const std::string &report, const std::string &d) {
 // example's message and context lengths.
 template <class P, class Fn>
 auto with_export_system(Fn fn) {
+  // An export reads the realized program: compiled, not loaded.
+  const compiler::RuntimeRoundtripOff compiled;
   const auto &ex = ml_dsa::GetMlDsa44BenchmarkExample();
   const Env<P> env;
   MLDSANativeSystem<P, MLDSA44> t(env, ex.msg.size(), ex.ctx.size());

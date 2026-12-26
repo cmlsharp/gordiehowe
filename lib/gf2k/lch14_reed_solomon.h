@@ -43,7 +43,9 @@ class LCH14ReedSolomon {
   // but we require N and M for compatibility of the interface with
   // the ReedSolomon class over prime fields.
   LCH14ReedSolomon(size_t n, size_t m, const Field& F)
-      : f_(F), n_(n), m_(m), fft_(F) {}
+      : f_(F), n_(n), m_(m), fft_(F) {
+    check(m <= F.max_rs_domain(), "Reed-Solomon length exceeds field domain");
+  }
 
   // Y[i] is expected to be defined for 0 <= i < N, and this
   // routine fills it for 0 <= i < M
@@ -118,6 +120,26 @@ class LCH14ReedSolomonFactory {
 
   std::unique_ptr<LCH14ReedSolomon<Field>> make(size_t n, size_t m) const {
     return std::make_unique<LCH14ReedSolomon<Field>>(n, m, f_);
+  }
+
+  // The points of positions [0, M) are pairwise distinct for every M that
+  // points and make accept: of_scalar decomposes i against a basis of the
+  // subfield, so it is injective on [0, max_rs_domain()), the subfield's
+  // size, and both check M against it.
+  static constexpr bool kDistinctPoints = true;
+
+  // Y[i] = of_scalar(i) for i < M, the point at which every encoder made
+  // here evaluates position i. of_scalar is additive in the bits of i (the
+  // sum of the basis elements of its set bits), so Y[i] is Y[i] without
+  // its lowest set bit, plus that bit's of_scalar: one addition a point.
+  void points(typename Field::Elt y[/*m*/], size_t m) const {
+    check(m <= f_.max_rs_domain(), "Reed-Solomon length exceeds field domain");
+    if (m == 0) return;
+    y[0] = f_.zero();
+    std::vector<typename Field::Elt> bit;
+    for (size_t b = 1; b < m; b <<= 1) bit.push_back(f_.of_scalar(b));
+    for (size_t i = 1; i < m; ++i)
+      y[i] = f_.addf(y[i & (i - 1)], bit[__builtin_ctzll(i)]);
   }
 
  private:

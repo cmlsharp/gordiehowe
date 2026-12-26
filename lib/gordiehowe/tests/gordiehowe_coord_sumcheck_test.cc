@@ -5,6 +5,7 @@
 // (compiler/coord_sumcheck.h) on packing stages' claims, and the bit
 // phase's product claim (compiler/bit_phase.h) as its instance.
 
+#include <algorithm>
 #include <cstring>
 #include <random>
 #include <string>
@@ -143,7 +144,8 @@ void coord_sumcheck_on_stage(const F &f, size_t base, size_t want_d) {
     EXPECT_EQ(prover.alpha(g), alpha[g]) << "alpha of word " << g;
 
   // The product forms against the stage's forms, and their opening.
-  const auto pc = compiler::product_claim(f, st, alpha, eq);
+  const auto pc = compiler::product_claim(
+      f, st, parallel::Buffer<Elt>(alpha.begin(), alpha.end()), eq);
   EXPECT_EQ(pc.base, st.b);
   const auto pf = compiler::product_forms(f, pc);
   std::vector<Elt> ce(ng * d);
@@ -268,8 +270,9 @@ void bit_product_claim_instance(const F &f) {
   for (auto &v : rho) v = random_elt(f, rng);
   for (auto &v : alpha) v = random_elt(f, rng);
   const auto eq = compiler::coord_eq(f, kShape, rho);
-  const auto pc = compiler::bit_product_claim(f, alpha, eq, st.dual);
-  const auto gc = compiler::product_claim(f, st, alpha, eq);
+  const parallel::Buffer<Elt> wa(alpha.begin(), alpha.end());
+  const auto pc = compiler::bit_product_claim(f, wa, eq, st.dual);
+  const auto gc = compiler::product_claim(f, st, wa, eq);
   EXPECT_EQ(pc.d, gc.d);
   EXPECT_EQ(pc.base, 1u);
   for (size_t k = 0; k < kShape.d; ++k) {
@@ -284,7 +287,8 @@ void bit_product_claim_instance(const F &f) {
       ce[g * kShape.d + j] = f.mulf(alpha[g], eq[j]);
   std::vector<Elt> a;
   st.add_forms(f, ce.data(), ce.size(), ng, a);
-  EXPECT_EQ(compiler::product_forms(f, pc).a, a);
+  const auto pf = compiler::product_forms(f, pc);
+  EXPECT_TRUE(std::equal(pf.a.begin(), pf.a.end(), a.begin(), a.end()));
 }
 TEST(GordieHowe, BitProductClaimInstance128) {
   bit_product_claim_instance(GF2_128<>());

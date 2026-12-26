@@ -41,6 +41,7 @@
 // The benches, the plan export and the compile report are
 // mldsa_native_bench's commands (mldsa_native_bench.cc).
 
+#include "gordiehowe/compiler/test_switches.h"
 #include "gordiehowe/examples/mldsa/mldsa_native_fixture.h"
 
 #include <memory>
@@ -48,6 +49,8 @@
 #include "gordiehowe/examples/shared/ablation_testing.h"
 #include "gordiehowe/examples/shared/bit_phase_testing.h"
 #include "gordiehowe/examples/shared/proof_layout_testing.h"
+#include "gordiehowe/examples/shared/verify_workspace_testing.h"
+#include "gordiehowe/tests/scratch_dir.h"
 
 namespace proofs::gordiehowe::examples::mldsa {
 namespace {
@@ -403,7 +406,7 @@ TYPED_TEST(MLDSANative, SubfieldRowsProveVerifyAndTamper) {
     sig.z[5] = (sig.z[5] + 1) % kQ;
     EXPECT_TRUE(f.rejects(none, f.t.witness(f.ex.msg, sig)));
   }
-  const int64_t Tz = int64_t(f.c->realization("norm.z").table);
+  const int64_t Tz = int64_t(f.t.cs.realization("norm.z").table);
   EXPECT_TRUE(f.rejects(both(add_a("range.norm.z.d0", 3, Tz),
                              add_a("range.norm.z.d1", 3, -1))));
   EXPECT_TRUE(f.rejects(add_h("w1", 100, hf.one())));
@@ -451,6 +454,8 @@ TYPED_TEST(MLDSANative, BitPhaseProveVerifyAndTamper) {
 // The realized program (plan_program.h) of the benchmark example's
 // system: its structural checks and index maps (program_testing.h).
 TYPED_TEST(MLDSANative, ProgramExport) {
+  // It reads the realized program: compiled, not loaded.
+  const compiler::RuntimeRoundtripOff compiled;
   using P = TypeParam;
   const auto &ex = ml_dsa::GetMlDsa44BenchmarkExample();
   const Env<P> env;
@@ -564,7 +569,7 @@ void shipped_profile_export(const std::string &dir) {
   const char *e = std::getenv("GH_V2_EXPORT_DIR");
   const std::string root =
       (e != nullptr && *e != 0 ? std::string(e)
-                               : ::testing::TempDir() + "gh_v2_export") +
+                               : scratch_dir() + "gh_v2_export") +
       "/" + dir;
   auto env_or = [](const char *name) {
     const char *x = std::getenv(name);
@@ -618,6 +623,17 @@ TEST(MLDSANativeV2, ShippedProfileLayout) {
 }
 TEST(MLDSANativeV2, ShippedProfileLayoutV2Q) {
   shipped_profile_layout<param_sets::V2QParams>();
+}
+// The verification's workspace holds its arrays at the shipped V2 profile
+// (examples/shared/verify_workspace_testing.h).
+TEST(MLDSANativeV2, VerifyWorkspaceHoldsArrays) {
+  const Fixture<param_sets::V2Params> f;
+  expect_workspace_holds_arrays(f.c->prepare(f.statement()), f.witness());
+}
+
+TEST(MLDSANativeV2, ConcurrentVerifications) {
+  const Fixture<param_sets::V2Params> f;
+  expect_concurrent_verifications(f.c->prepare(f.statement()), f.witness());
 }
 
 }  // namespace

@@ -192,9 +192,24 @@ std::vector<uint8_t> sig_bytes(const Signature &sg) {
 
 // ------------------------------------------------------------------ host --
 
+// The generator's table is constant data (scripts/p256_generator_table.py)
+// and holds what fb_table computes at the base G.
+TEST(MdocSignatures, GeneratorTableEqualsComputed) {
+  static_assert(host::kGeneratorTable.t.size() == pe::kTable);
+  const host::GeneratorTable &have = host::g_table();
+  const host::FbTable want = host::fb_table(p256.gx_, p256.gy_);
+  ASSERT_EQ(want.t.size(), have.t.size());
+  for (size_t i = 0; i < have.t.size(); ++i) {
+    EXPECT_EQ(have.t[i].x, want.t[i].x) << i;
+    EXPECT_EQ(have.t[i].y, want.t[i].y) << i;
+  }
+  EXPECT_EQ(have.k.x, want.k.x);
+  EXPECT_EQ(have.k.y, want.k.y);
+}
+
 TEST(MdocSignatures, HostChains) {
   std::mt19937_64 g(3);
-  const host::FbTable &tg = host::g_table();
+  const host::GeneratorTable &tg = host::g_table();
   // u = 0 mod n has [u] G = O, which has no affine form.
   std::vector<Limbs> us = {{1, 0, 0, 0}, order_plus(1), order_plus(5),
                            {~0ull, ~0ull, ~0ull, ~0ull}};
@@ -290,7 +305,7 @@ TEST(MdocSignatures, FixedBase) {
     const Instance in = fb_instance(*h, u);
     EXPECT_TRUE(proves(*c, in.statement, in.witness, ProveOptions{})) << u[0];
   }
-  const host::FbTable &tg = host::g_table();
+  const host::GeneratorTable &tg = host::g_table();
   for (const char *x : {kFbEqual, kFbOpposite}) {
     const Limbs u = of_hex(x);
     // The host chain meets the exception at window 63.

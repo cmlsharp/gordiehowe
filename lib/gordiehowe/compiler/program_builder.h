@@ -326,7 +326,7 @@ class ProgramBuilder : Lowering {
     out.shapes = resolve_shape_inputs(notes.shapes, values, predicates, exprs);
     std::vector<std::string> embeddings;
     for (const auto &e : notes.shapes.embeddings) embeddings.push_back(e.name);
-    out.naming = resolve_naming(p, notes.shapes.naming, values, predicates, exprs, embeddings);
+    out.naming = resolve_naming(p, naming_schema(notes), values, predicates, exprs, embeddings);
     auto add_role = [&](const std::string &name, size_t id, SourceRole role, size_t slot) {
       if (id == SIZE_MAX || id >= p.values.size())
         export_fail("source role names a node that is not a value");
@@ -346,7 +346,7 @@ class ProgramBuilder : Lowering {
       if (out.roles[i - 1].value == out.roles[i].value)
         export_fail("duplicate source role for value " + std::to_string(out.roles[i].value));
     if (!out.naming.cls.empty())
-      resolve_role_slots(notes.shapes.naming.role_slots, out.roles, values, out.naming);
+      resolve_role_slots(out.naming.schema.role_slots, out.roles, values, out.naming);
     return out;
   }
 
@@ -607,9 +607,10 @@ class ProgramBuilder : Lowering {
   // coordinate's node, ~0 for a zero, and index), or false.
   static bool public_wiring(const Node &n,
                             std::vector<std::pair<size_t, size_t>> &src) {
-    Params p{n.descr};
-    if (n.descr.size() < 14 ||
-        std::string(n.descr.begin() + 8, n.descr.begin() + 14) != "wiring")
+    const std::vector<uint8_t> &d = n.extras().descr;
+    Params p{d};
+    if (d.size() < 14 ||
+        std::string(d.begin() + 8, d.begin() + 14) != "wiring")
       return false;
     if (p.str() != "wiring") return false;
     p.u64();
@@ -700,9 +701,10 @@ class ProgramBuilder : Lowering {
       // chunk_keys), of the key's length.
       static const std::string kLabel = "chunk_keys";
       const Node &pw = N.at(m.powers);
+      const std::vector<uint8_t> &d = pw.extras().descr;
       const bool labelled =
-          std::search(pw.descr.begin(), pw.descr.end(), kLabel.begin(),
-                      kLabel.end()) != pw.descr.end();
+          std::search(d.begin(), d.end(), kLabel.begin(), kLabel.end()) !=
+          d.end();
       if (pw.kind != Kind::kPublicCompute || !labelled ||
           pw.n != N.at(m.key).n || pw.deps != std::vector<size_t>{m.key}) {
         gap("MAC '" + m.name + "' records independent chunk keys and its "
@@ -777,8 +779,7 @@ class ProgramBuilder : Lowering {
             for (size_t dep : op->deps) sources[id].push_back(canon(dep));
         }
       for (const auto &[id, w] : wiring_views(d))
-        for (const auto &[nd, i] : w)
-          if (nd != kZeroCoordinate) sources[id].push_back(canon(nd));
+        for (size_t nd : w.nodes()) sources[id].push_back(canon(nd));
     });
     for (size_t id = 0; id < N.size(); ++id) {
       if (cls_[id] != kDerivedNode || N[id].kind != Kind::kDerived) continue;
@@ -1010,7 +1011,7 @@ class ProgramBuilder : Lowering {
             v.node_name.clear();
             v.type_pred = L.name + ".equal";
           }
-      v.bound = n.stmt_bound;
+      v.bound = n.extras().stmt_bound;
       // A member check's bound, where it lies within the field (Lean
       // `leafIvl` reads a bound N <= p).
       if (v.bound == 0) {
@@ -1051,7 +1052,7 @@ class ProgramBuilder : Lowering {
           if (it == views.end())
             v.unmodeled = "bit view '" + n.name + "' has no words";
           else
-            v.select = index_map(it->second);
+            v.select = index_map(it->second.indices());
           break;
         }
         case Kind::kPadCopy: {
@@ -1369,7 +1370,7 @@ class ProgramBuilder : Lowering {
               [&](const auto &x) {
                 using T = std::decay_t<decltype(x)>;
                 if constexpr (std::is_same_v<T, Wiring>) {
-                  out = wiring(d, x.srcs);
+                  out = wiring(d, x.srcs.list());
                 } else if constexpr (std::is_same_v<T, Affine<G>>) {
                   out = lin(d, x.lin);
                 } else {
@@ -4425,23 +4426,23 @@ class ProgramBuilder : Lowering {
       ch.field = Id(field_of_domain_.at(d));
       ch.phase = cs_.phase(chals_[c]);
       ch.size = n.n;
-      if (bare_place(d) && n.sampler != "field")
+      if (bare_place(d) && n.extras().sampler != "field")
         gap("challenge '" + n.name + "' of a field no domain commits is not "
             "drawn from the whole field");
-      if (n.sampler == "subfield")
+      if (n.extras().sampler == "subfield")
         with_domain(d, [&](const auto &dm) {
           using F = std::decay_t<decltype(dm.field())>;
           ch.sampler = ir::Challenge::Sampler::kNode;
           ch.node = tree_node(dm, designated_degree_of<F>());
         });
-      if (n.sampler == "field-minus-tables") {
+      if (n.extras().sampler == "field-minus-tables") {
         ch.sampler = ir::Challenge::Sampler::kMinusRange;
         ch.tmax = excluded_range(n.name);
       }
       // assert_in's alpha with no range table of its domain: uniform in the
       // field minus the empty range [0, 0) (Lean's fieldMinusTables).
       for (const auto &t : cs_.records().in_lookups)
-        if (t.alpha == chals_[c] && n.sampler == "field") {
+        if (t.alpha == chals_[c] && n.extras().sampler == "field") {
           ch.sampler = ir::Challenge::Sampler::kMinusRange;
           ch.tmax = "0";
         }

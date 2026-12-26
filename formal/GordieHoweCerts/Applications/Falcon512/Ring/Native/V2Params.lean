@@ -40,8 +40,8 @@ The configurations are `GordieHowe.Configuration.ofCertifiedWith` at the generat
 (`source`) and the frontend (`frontend`).
 
 The figures (`GordieHowe.Generated.Falcon512.Ring.Native.V2Params.figures`): at most `658` rounds,
-trees of at most `1638` leaves, `39` queried leaves, `1790` verifier queries, round errors at most
-`3737982985 / 2^140`, `1638` positions and `32`-byte digests; the loads are
+trees of at most `1456` leaves, `40` queried leaves, `1802` verifier queries, round errors at most
+`1962425 / 2^140`, `1456` positions and `32`-byte digests; the loads are
 checked with granted points, and the argument is sealed.
 
 The honest strategy (`honestStrategy`): `GordieHowe.RealizedProgram.HonestStrategy.ofCompletionReady`

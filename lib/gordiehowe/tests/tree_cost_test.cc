@@ -252,7 +252,7 @@ void same_proofs_profile() {
   const std::string pid = P::kId;
   {
     const mldsa::Env<P> env;
-    auto p = domain_profile<P>(env.hf, env.rsh);
+    auto p = published_profile<P>(env.hf, env.rsh);
     const size_t k = env.hf.kBits;
     same_proofs<typename mldsa::Env<P>::Sys>(
         (pid + ".hash").c_str(), env.hf, p,
@@ -260,13 +260,13 @@ void same_proofs_profile() {
   }
   if (pid == "narrow") {
     const mldsa::Env<P> env;
-    auto p = domain_profile<P>(env.af, env.rsa);
+    auto p = published_profile<P>(env.af, env.rsa);
     same_proofs<typename mldsa::Env<P>::Sys>((pid + ".ml-dsa").c_str(), env.af,
                                              p, {{1, 6}, {1, 2, 6}, {1, 3, 6}});
   }
   {
     const falcon::native::Env<P> env;
-    auto p = domain_profile<P>(env.af, env.rsa);
+    auto p = published_profile<P>(env.af, env.rsa);
     std::vector<std::vector<size_t>> ch;
     if (pid == "narrow")
       ch = {{1, 9}, {1, 3, 9}};
@@ -285,7 +285,7 @@ TEST(TreeCost, OptimizationsKeepProofs) {
 TEST(TreeCost, ForcedChain) {
   using P = param_sets::ROMParams;
   const mldsa::Env<P> env;
-  auto p = domain_profile<P>(env.hf, env.rsh);
+  auto p = published_profile<P>(env.hf, env.rsh);
   using Sys = typename mldsa::Env<P>::Sys;
   for (const std::vector<size_t> &ch :
        {std::vector<size_t>{16, 128}, std::vector<size_t>{16, 32, 128},
@@ -412,7 +412,7 @@ TEST(TreeCost, DISABLED_Rates) {
     if (selected("hash")) {
       const mldsa::Env<P> env;
       using F = typename mldsa::Env<P>::HF;
-      auto p = domain_profile<P>(env.hf, env.rsh);
+      auto p = published_profile<P>(env.hf, env.rsh);
       const size_t k = env.hf.kBits;
       const auto ch = requested(field_type<F>(), 16, k,
                                 {{16, k}, {16, 32, k}, {16, 64, k}});
@@ -423,7 +423,7 @@ TEST(TreeCost, DISABLED_Rates) {
     if (selected("ml-dsa")) {
       const mldsa::Env<P> env;
       using F = typename mldsa::Env<P>::AF;
-      auto p = domain_profile<P>(env.af, env.rsa);
+      auto p = published_profile<P>(env.af, env.rsa);
       const size_t k = field_degree<F>();
       const auto ch = requested(field_type<F>(), 1, k,
                                 pid == "narrow"
@@ -437,7 +437,7 @@ TEST(TreeCost, DISABLED_Rates) {
     if (selected("falcon")) {
       const falcon::native::Env<P> env;
       using F = typename falcon::native::Env<P>::AF;
-      auto p = domain_profile<P>(env.af, env.rsa);
+      auto p = published_profile<P>(env.af, env.rsa);
       const size_t k = field_degree<F>();
       std::vector<std::vector<size_t>> dflt;
       if (pid == "narrow")
@@ -452,7 +452,7 @@ TEST(TreeCost, DISABLED_Rates) {
     if (selected("emulated")) {
       const falcon::emulated::Env<P> env;
       using F = typename falcon::emulated::Env<P>::AF;
-      auto p = domain_profile<P>(env.af, env.rsa.factory());
+      auto p = published_profile<P>(env.af, env.rsa.factory());
       const size_t k = field_degree<F>();
       const auto ch = requested(field_type<F>(), 1, k, {});
       if (!ch.empty())

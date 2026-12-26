@@ -19,7 +19,6 @@ import GordieHoweCerts.Generated.Falcon512.Ring.Native.V2Params.Plan
 import GordieHoweCerts.Generated.Falcon512.Ring.Native.V2QParams.Plan
 import GordieHoweCerts.Generated.MLDSA44.Ring.Native.V2Params.Plan
 import GordieHoweCerts.Generated.MLDSA44.Ring.Native.V2QParams.Plan
-import GordieHoweCerts.Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.Plan
 import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.V2Params.Plan
 import GordieHoweCerts.Generated.Falcon512.Ring.Carrier.V2QParams.Plan
 import GordieHoweCerts.Generated.MDL.ECDSA.V2Params.Plan
@@ -66,7 +65,6 @@ open GordieHowe.RealizedProgram.Export
 #guard GordieHowe.Generated.Falcon512.Ring.Native.V2QParams.Plan.plan.formatValidB
 #guard GordieHowe.Generated.MLDSA44.Ring.Native.V2Params.Plan.plan.formatValidB
 #guard GordieHowe.Generated.MLDSA44.Ring.Native.V2QParams.Plan.plan.formatValidB
-#guard GordieHowe.Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.Plan.plan.formatValidB
 #guard GordieHowe.Generated.Falcon512.Ring.Carrier.V2Params.Plan.plan.formatValidB
 #guard GordieHowe.Generated.Falcon512.Ring.Carrier.V2QParams.Plan.plan.formatValidB
 #guard GordieHowe.Generated.MDL.ECDSA.V2Params.Plan.plan.formatValidB
@@ -96,7 +94,6 @@ def linearDegreeTwoB (P : Plan) : Bool :=
 #guard linearDegreeTwoB GordieHowe.Generated.Falcon512.Ring.Native.V2QParams.Plan.plan
 #guard linearDegreeTwoB GordieHowe.Generated.MLDSA44.Ring.Native.V2Params.Plan.plan
 #guard linearDegreeTwoB GordieHowe.Generated.MLDSA44.Ring.Native.V2QParams.Plan.plan
-#guard linearDegreeTwoB GordieHowe.Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.Plan.plan
 #guard linearDegreeTwoB GordieHowe.Generated.Falcon512.Ring.Carrier.V2Params.Plan.plan
 #guard linearDegreeTwoB GordieHowe.Generated.Falcon512.Ring.Carrier.V2QParams.Plan.plan
 #guard linearDegreeTwoB GordieHowe.Generated.MDL.ECDSA.V2Params.Plan.plan

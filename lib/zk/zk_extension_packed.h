@@ -74,6 +74,8 @@ struct ExtensionTraits<NativeWide<B, D, Beta, Linear, Delayed, Kernel, Tower>> {
 template <class F> struct ExtensionBasis {
   using E = typename F::Elt;
   static constexpr size_t D = ExtensionTraits<F>::degree;
+  static constexpr bool Binary =
+      std::is_same_v<F, GF2_128<>> || std::is_same_v<F, GF2_256<>>;
   static constexpr bool Native =
       std::is_same_v<F, Fp24_6> || std::is_same_v<F, Fp14_9> ||
       std::is_same_v<F, Fp64G4> || NativeWideTraits<F>::monomial;
@@ -114,9 +116,21 @@ template <class F> struct ExtensionBasis {
     return y;
   }
   explicit ExtensionBasis(const F &f) {
+    if constexpr (Binary) fill_binary_phi(f);
+    // The map phi, by its tables when the field has them.
+    auto phi = [&](const E &x, size_t k) {
+      if constexpr (Binary)
+        return phi_public(x, k, f);
+      else
+        return slow_phi(x, k, f);
+    };
+    auto relative_trace = [&](const E &x) {
+      E y = x;
+      for (size_t j = 1; j < D; ++j) f.add(y, phi(x, j));
+      return y;
+    };
     E generator = f.one();
-    if constexpr ((std::is_same_v<F, GF2_128<>> ||
-                   std::is_same_v<F, GF2_256<>>))
+    if constexpr (Binary)
       generator = f.of_scalar_field(2);
     if constexpr (Native || NativeWideTraits<F>::value) {
       generator = f.zero();
@@ -136,11 +150,11 @@ template <class F> struct ExtensionBasis {
     }
     for (size_t k = 0; k < D; ++k)
       for (size_t i = 0; i < D; ++i)
-        beta_phi[k][i] = slow_phi(beta[i], k, f);
+        beta_phi[k][i] = phi(beta[i], k);
     std::array<std::array<E, 2 * D>, D> m;
     for (size_t i = 0; i < D; ++i)
       for (size_t j = 0; j < D; ++j) {
-        m[i][j] = trace(f.mulf(beta[i], beta[j]), f);
+        m[i][j] = relative_trace(f.mulf(beta[i], beta[j]));
         m[i][j + D] = i == j ? f.one() : f.zero();
       }
     for (size_t c = 0; c < D; ++c) {
@@ -200,23 +214,6 @@ template <class F> struct ExtensionBasis {
           dual_dest[h][j] = dst;
         }
     }
-    if constexpr ((std::is_same_v<F, GF2_128<>> ||
-                   std::is_same_v<F, GF2_256<>>)) {
-      binary_phi.resize(D * (F::kBits / 4) * 16, f.zero());
-      for (size_t k = 1; k < D; ++k)
-        for (size_t nib = 0; nib < F::kBits / 4; ++nib) {
-          std::array<E, 4> bits;
-          for (size_t b = 0; b < 4; ++b) {
-            std::array<uint64_t, F::kBits / 64> raw{};
-            raw[nib / 16] = uint64_t{1} << (4 * (nib % 16) + b);
-            bits[b] = slow_phi(f.of_scalar_field(raw), k, f);
-          }
-          for (size_t v = 1; v < 16; ++v)
-            for (size_t b = 0; b < 4; ++b)
-              if ((v >> b) & 1)
-                f.add(binary_phi[(k * (F::kBits / 4) + nib) * 16 + v], bits[b]);
-        }
-    }
   }
   // Cached arrays have no references to F; all supported field types have
   // fixed moduli/bases. Initialization is paid once per executable.
@@ -224,14 +221,34 @@ template <class F> struct ExtensionBasis {
     static const ExtensionBasis b(f);
     return b;
   }
+  // The nibble tables: phi's from the images of the memory bits by powering,
+  // each later map's from the images under the map before it, by phi's.
+  void fill_binary_phi(const F &f) {
+    constexpr size_t kNibbles = F::kBits / 4;
+    binary_phi.resize(D * kNibbles * 16, f.zero());
+    std::vector<E> image(F::kBits);
+    for (size_t b = 0; b < F::kBits; ++b) {
+      std::array<uint64_t, F::kBits / 64> raw{};
+      raw[b / 64] = uint64_t{1} << (b % 64);
+      image[b] = f.of_scalar_field(raw);
+    }
+    for (size_t k = 1; k < D; ++k) {
+      for (E &x : image) x = k == 1 ? slow_phi(x, 1, f) : phi_public(x, 1, f);
+      for (size_t nib = 0; nib < kNibbles; ++nib) {
+        E *t = &binary_phi[(k * kNibbles + nib) * 16];
+        for (size_t v = 1; v < 16; ++v)
+          t[v] = f.addf(t[v & (v - 1)],
+                        image[4 * nib + size_t(__builtin_ctz(unsigned(v)))]);
+      }
+    }
+  }
   // Table indices may depend on x: only public coefficients or transcript
   // messages already revealed to the verifier may be passed here.
   E phi_public(const E &x, size_t k, const F &f) const {
     k %= D;
     if (k == 0)
       return x;
-    if constexpr ((std::is_same_v<F, GF2_128<>> ||
-                   std::is_same_v<F, GF2_256<>>)) {
+    if constexpr (Binary) {
       uint8_t raw[F::kBytes];
       f.to_bytes_field(raw, x);
       E out = f.zero();

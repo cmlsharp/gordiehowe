@@ -513,6 +513,20 @@ class Fp64G2ReedSolomonFactory {
     return std::make_unique<Encoder>(n, m, base_.make(n, m));
   }
 
+  // The base encoders' points, distinct as theirs are.
+  static constexpr bool kDistinctPoints = BaseFactory::kDistinctPoints;
+
+  // Y[i] for i < M: the base encoders' point of position i, in the real
+  // component.
+  void points(Fp64G2::Elt y[/*m*/], size_t m) const {
+    std::vector<Fp64G::Elt> t(m);
+    base_.points(t.data(), m);
+    for (size_t i = 0; i < m; ++i) {
+      y[i].re = t[i];
+      y[i].im = Fp64G::Elt{0};
+    }
+  }
+
  private:
   const BaseFactory& base_;
 };

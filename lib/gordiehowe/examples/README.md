@@ -27,6 +27,10 @@ private message under a public key, with the same two arms as ML-DSA. Read
 as a template parameter, then `falcon_emulated.h`, which states the
 relation, then `falcon_native.h`; `falcon_hash.h` holds domain H.
 
+`slh_dsa/` proves possession of an SLH-DSA-SHA2-128s or SLH-DSA-SHAKE-128s
+signature on a private message under a public key, in one binary domain. Read `slh_dsa.h`, then
+`verification.h`; [its README](slh_dsa/README.md) describes the relation.
+
 `rings/` proves that the prover holds a signature on a message under one
 key of a public ring of ML-DSA (any of the three sets), Falcon-512 or
 Falcon-1024 keys without revealing which. Read `mldsa_ring.h` (with

@@ -29,6 +29,7 @@
 #ifndef PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_EXAMPLES_FALCON_FALCON_EMULATED_CASES_H_
 #define PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_EXAMPLES_FALCON_FALCON_EMULATED_CASES_H_
 
+#include "gordiehowe/compiler/test_switches.h"
 #include "gordiehowe/examples/falcon/falcon_emulated_fixture.h"
 #include "gordiehowe/examples/shared/v2_stage_profiles.h"
 #include "gordiehowe/threads_testing.h"
@@ -232,7 +233,7 @@ TYPED_TEST_P(FalconEmulated, TamperRejected) {
   const size_t d0 = x.id("range.signature.equation.q.d0"),
                d1 = x.id("range.signature.equation.q.d1");
   const int64_t table =
-      int64_t(x.c->realization("signature.equation.q").table);
+      int64_t(x.t.cs.realization("signature.equation.q").table);
   auto digit = [&, d0, d1, table](size_t id, Value &v) {
     if (id == d0) add_a(d0, 0, table)(id, v);
     if (id == d1) {
@@ -347,6 +348,8 @@ TYPED_TEST_P(FalconEmulated, MalformedKeyFailsVerification) {
 // The realized program (plan_program.h) of the system the bench builds:
 // its structural checks and index maps (program_testing.h).
 TYPED_TEST_P(FalconEmulated, ProgramExport) {
+  // It reads the realized program: compiled, not loaded.
+  const compiler::RuntimeRoundtripOff compiled;
   using P = typename TypeParam::Profile;
   using S = typename TypeParam::Set;
   const Env<P> env;

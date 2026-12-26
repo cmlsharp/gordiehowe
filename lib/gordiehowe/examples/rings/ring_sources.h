@@ -17,7 +17,8 @@
 //                                ML-DSA-44's entry) and the native one's
 //                                hash domain by the carrier's; the native
 //                                proof's odd domain, which the carrier does
-//                                not hold, takes the set's rounds
+//                                not hold, takes the published sets'
+//                                rounds (published_rounds)
 // Where the arm's policy is the single-signature proof's (every published
 // profile; the native ring at V2), the source is the single-signature
 // program and its embedding claims import that program's export. Elsewhere
@@ -43,9 +44,11 @@
 #include "gordiehowe/compiler/embedding.h"
 #include "gordiehowe/compiler/plan_export.h"
 #include "gordiehowe/compiler/realized_program.h"
+#include "gordiehowe/compiler/test_switches.h"
 #include "gordiehowe/examples/mldsa/mldsa_emulated_testing.h"
 #include "gordiehowe/examples/mldsa/mldsa_native_testing.h"
 #include "gordiehowe/examples/rings/mldsa_ring_testing.h"
+#include "gordiehowe/examples/shared/domain_profile.h"
 #include "gordiehowe/examples/shared/program_testing.h"
 #include "params/param_sets.h"
 
@@ -60,7 +63,8 @@ struct RingSourceProfile : P {
     if (kCarrier) {
       const param_sets::ApplicationRounds &carrier =
           P::kFormat.mldsa_ring_carrier[0];
-      x.mldsa_native = {carrier.hash, {}};
+      x.mldsa_native = {carrier.hash,
+                        published_rounds<P, typename P::MLDSANativeField>()};
       x.lattice_emulated = carrier;
     } else {
       x.mldsa_native = P::kFormat.mldsa_ring_native[0];
@@ -155,6 +159,8 @@ struct RingExport {
 template <class P>
 RingExport export_rings(const std::string &dir, const std::string &commit,
                         const std::string &run_id, size_t R) {
+  // It reads the realized program: compiled, not loaded.
+  const compiler::RuntimeRoundtripOff compiled;
   namespace fs = std::filesystem;
   using ring_sources_internal::source;
   using NP = RingSourceProfile<P, false>;

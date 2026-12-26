@@ -111,6 +111,11 @@ struct Shape {
   size_t shared = 0, mask_bits = 0, coords = 1, trees = 0, qbits = 0;
   bool exact = false;
   size_t group_bits = 0, stride = 0;
+  // The runtime file's fields (state_io.h).
+  template <class A>
+  void fields(A &a) {
+    a(shared, mask_bits, coords, trees, qbits, exact, group_bits, stride);
+  }
   size_t leaves() const { return shared + mask_bits; }
   // One tree's public values: a constant per data leaf, a constant per
   // quotient leaf, the target.

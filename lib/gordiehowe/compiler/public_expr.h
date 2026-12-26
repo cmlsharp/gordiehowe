@@ -97,7 +97,7 @@ class PublicExprLift : Lowering {
   }
 
  private:
-  const std::vector<Node> &nodes() const { return b_.system().graph().nodes; }
+  const NodeList &nodes() const { return b_.system().graph().nodes; }
 
   // What the pass knows of a node: whether its leaves read public values
   // only, whether it reads a challenge (-1: not yet known), and its
@@ -199,7 +199,7 @@ class PublicExprLift : Lowering {
     rec.kind = "public-expression";
     rec.domain = d_.name;
     rec.params = {{"n", SignedInt(x->n)}};
-    for (const auto &[c, deg] : nodes().at(r.id).challenge_degrees)
+    for (const auto &[c, deg] : nodes().at(r.id).extras().challenge_degrees)
       rec.params.push_back(
           {"degree:" + nodes().at(c).name, SignedInt(deg.max())});
     b_.records().gadgets.push_back(std::move(rec));

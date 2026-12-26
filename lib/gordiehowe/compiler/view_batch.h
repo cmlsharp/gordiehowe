@@ -83,7 +83,8 @@ class ViewBitOperands final : public BatchOperands<F> {
 
   ViewBitOperands(const F &f, FieldRelation<F> rel,
                   std::shared_ptr<const Map> map, unsigned width)
-      : f_(f), rel_(std::move(rel)), map_(std::move(map)), width_(width),
+      : f_(f), rel_(std::move(rel)), given_(rel_), map_(std::move(map)),
+        width_(width),
         bits_(SubfieldInfo<F>::get(f, W)) {
     for (const auto &m : rel_.monomials) {
       check(m.coeff == f.one(), "a bit batch's coefficients are 1");
@@ -104,14 +105,6 @@ class ViewBitOperands final : public BatchOperands<F> {
     }
     if constexpr (W == 16 && domain_subfield<F>::kBitWords)
       decode_ = std::make_unique<SubfieldDecoder<F>>(f);
-    // The bit phase's decoder of the words' bits (the basis beta_k of the
-    // first round's decode).
-    if constexpr (W == 16 && domain_subfield<F>::kBitWords &&
-                  !IsCountingField<F>::value) {
-      std::vector<Elt> beta;
-      for (size_t k = 0; k < W; ++k) beta.push_back(f.beta(k));
-      pivots_ = PivotDecoder<F>(f, beta);
-    }
   }
 
   size_t words() const override { return map_->words(); }
@@ -119,6 +112,32 @@ class ViewBitOperands final : public BatchOperands<F> {
   bool bit_operands() const override { return true; }
   size_t instances() const override { return map_->lanes() * 64; }
   FieldRelation<F> relation(const Elt &) const override { return rel_; }
+  // A runtime file's copy: the relation as given, the skip width and the
+  // map (view_map.h's save).
+  static std::string state_tag() { return "view_bit/" + std::to_string(W); }
+  void save(std::vector<uint8_t> &out) const override {
+    if constexpr (IsCountingField<F>::value) {
+      fail("counting operands are not saved");
+    } else {
+      save_state_tag<BatchOperands<F>, F, ViewBitOperands>(out);
+      StateIo<Elt> a(out);
+      a.io(const_cast<FieldRelation<F> &>(given_));
+      put_var(out, width_);
+      map_->save(out);
+    }
+  }
+  static std::shared_ptr<const BatchOperands<F>> load_state(const F &f,
+                                                            ByteReader &in) {
+    StateIo<Elt> a(in);
+    FieldRelation<F> rel;
+    a.io(rel);
+    const unsigned width = unsigned(in.var());
+    if (!in.ok()) return nullptr;
+    std::shared_ptr<const Map> map = Map::load(f, in);
+    if (map == nullptr) return nullptr;
+    return std::make_shared<ViewBitOperands>(f, std::move(rel), std::move(map),
+                                             width);
+  }
   void describe(std::vector<uint8_t> &out, unsigned width) const override {
     put_str(out, "bit-view-skip/bit-node-claim");
     put_u64(out, rel_.operands);
@@ -158,10 +177,11 @@ class ViewBitOperands final : public BatchOperands<F> {
   }
 
   std::unique_ptr<SkipOperands<F>> first_round(
-      const Skip &, const std::vector<Elt> &words,
+      const Skip &, const TableWords<F> &words,
       const BatchPublics<F> &pub, BatchScratch<F> *scratch) const override {
     // The tables, lanes and rows are SCRATCH's when given
-    // (prover_scratch.h), this call's own otherwise.
+    // (prover_scratch.h), this call's own otherwise. SCRATCH's tables stay
+    // for the bit phase (bit_phase_tables).
     BatchScratch<F> own;
     BatchScratch<F> &buf = scratch != nullptr ? *scratch : own;
     // Each table's host words as lanes. The lanes of all the table spaces
@@ -185,6 +205,7 @@ class ViewBitOperands final : public BatchOperands<F> {
       }
       const size_t nw = (sp[s].size + W - 1) / W;
       const size_t nl = (nw + Map::kChunks - 1) / Map::kChunks;
+      parallel::reserve_large(tables[s], nl);
       tables[s].assign(nl, 0);
       ts.push_back(s);
       lane0.push_back(lane0.back() + nl);
@@ -202,14 +223,15 @@ class ViewBitOperands final : public BatchOperands<F> {
           for (size_t g = g0; g < g1; ++k) {
             const size_t e = std::min(g1, lane0[k + 1]);
             const size_t nw = word0[k + 1] - word0[k];
-            const Elt *wk = words.data() + word0[k];
             uint64_t *tab = tables[ts[k]].data();
             const size_t q1 = std::min(nw, (e - lane0[k]) * Map::kChunks);
-            for (size_t q = (g - lane0[k]) * Map::kChunks; q < q1; ++q) {
-              const uint64_t h = decode_ ? uint64_t((*decode_)(wk[q]))
-                                         : bits_.bits(f_, wk[q]);
-              tab[q / Map::kChunks] |= h << (W * (q % Map::kChunks));
-            }
+            words.each(word0[k] + (g - lane0[k]) * Map::kChunks,
+                       word0[k] + q1, [&](size_t i, const Elt &x) {
+                         const size_t q = i - word0[k];
+                         const uint64_t h = decode_ ? uint64_t((*decode_)(x))
+                                                    : bits_.bits(f_, x);
+                         tab[q / Map::kChunks] |= h << (W * (q % Map::kChunks));
+                       });
             g = e;
           }
         });
@@ -221,28 +243,18 @@ class ViewBitOperands final : public BatchOperands<F> {
     // In the scratch's first proof the tables and lanes go back to the
     // allocator once the rows are made (BatchScratch::keep).
     auto done = [&buf](std::unique_ptr<SkipOperands<F>> ops) {
-      if (!buf.keep) {
-        release(buf.tables);
-        release(buf.lanes);
-      }
+      if (!buf.keep) release(buf.lanes);
       return ops;
     };
     if (chi_) {
-      // The kernel's rows straight from the lanes, in chunks under a
-      // runner (BasicBooleanSkip::rows_of).
-      const uint64_t *const ln = lanes.data();
+      // The kernel reads its rows from the lanes, each row made when read
+      // (BasicBooleanSkip::LaneRows): the lanes stay, no rows are stored.
       const std::array<unsigned, 3> ord = order_;
-      using Rows = typename BasicBooleanSkip<F, SkipChi>::Rows;
-      Rows &rows = buf.template rows<Rows>();
-      chi_skip_->rows_of_into(
-          map_->lanes(),
-          [ln, ord, K](size_t l, unsigned j) { return ln[l * K + ord[j]]; },
-          rows);
       if (scratch == nullptr)
-        return std::make_unique<BitSkipOperands<F, SkipChi>>(*chi_skip_,
-                                                             std::move(rows));
-      return done(
-          std::make_unique<BitSkipOperands<F, SkipChi>>(*chi_skip_, rows));
+        return std::make_unique<BitLaneSkipOperands<F, SkipChi>>(
+            *chi_skip_, std::move(lanes), map_->lanes(), ord, K);
+      return std::make_unique<BitLaneSkipOperands<F, SkipChi>>(
+          *chi_skip_, lanes, map_->lanes(), ord, K);
     }
     size_t n = 0;
     using Rows = typename RuntimeBooleanSkip<F>::Rows;
@@ -314,53 +326,45 @@ class ViewBitOperands final : public BatchOperands<F> {
                               public_lanes(f_, pub), eq);
   }
   void bit_phase_tables(const Skip &, const typename Skip::Context &ctx,
-                        const std::vector<Elt> &words, std::vector<Elt> &sigma,
+                        BatchScratch<F> &scratch, std::vector<Elt> &sigma,
                         std::vector<Elt> &g) const override {
     if constexpr (F::kCharacteristicTwo && !IsCountingField<F>::value) {
-      // The table words' bits, in chunks under a runner: their pivot bits
-      // g = t A (PivotDecoder, GFNI) where the target has the kernel, the
-      // classes' sums then taken back to the words' basis (t = g A^-1);
-      // elsewhere their coordinates t as the first round decodes them.
-      const bool by_pivots = pivots_.has_kernel();
-      std::vector<uint64_t> host(words.size());
+      // The table words' coordinates t, read off the first round's tables
+      // (each lane Map::kChunks words of W bits), in chunks under a runner.
+      const auto &sp = map_->spaces();
+      const auto &tables = scratch.tables;
+      check(tables.size() == sp.size(), "bit view batch: the first round's tables");
+      std::vector<size_t> ts, word0(1, 0);
+      for (size_t s = 0; s < sp.size(); ++s)
+        if (sp[s].kind == BatchSpace::kTable) {
+          ts.push_back(s);
+          word0.push_back(word0.back() + (sp[s].size + W - 1) / W);
+        }
+      const size_t n = word0.back();
+      // A Buffer (util/parallel.h): the prover's workspace storage.
+      parallel::Buffer<uint64_t> host(n);
       {
         profiling::Scope sc("batch.bitphase.decode");
-        const size_t n = words.size();
-        std::vector<uint8_t> lo, hi;
-        if (by_pivots) {
-          lo.resize(n);
-          hi.resize(n);
-        }
+        constexpr uint64_t kMask = (uint64_t(1) << W) - 1;
         parallel::for_chunks(
             n, parallel::grain_for(n, parallel::kChunks),
             [&](size_t b, size_t e) {
-              if (by_pivots) {
-                pivots_.pivots([&](size_t q) -> const Elt & { return words[q]; },
-                               b, e, lo.data(), hi.data());
-                for (size_t q = b; q < e; ++q)
-                  host[q] = uint64_t(lo[q]) | (uint64_t(hi[q]) << 8);
-                return;
+              size_t k = size_t(std::upper_bound(word0.begin(), word0.end(), b) -
+                                word0.begin()) -
+                         1;
+              for (size_t q = b; q < e; ++k) {
+                const uint64_t *tab = tables[ts[k]].data();
+                const size_t end = std::min(e, word0[k + 1]);
+                for (; q < end; ++q) {
+                  const size_t i = q - word0[k];
+                  host[q] = (tab[i / Map::kChunks] >> (W * (i % Map::kChunks))) &
+                            kMask;
+                }
               }
-              for (size_t q = b; q < e; ++q)
-                host[q] = decode_ ? uint64_t((*decode_)(words[q]))
-                                  : bits_.bits(f_, words[q]);
             });
       }
       map_->bit_phase_tables(width_, basis_at(ctx), ctx.s, map_order(ctx),
-                             host, sigma, g);
-      if (by_pivots) {
-        // G[b] = XOR over i of (A^-1)_{i,b} G'[i], per class.
-        std::array<Elt, W> gp;
-        for (size_t k = 0; k * W < g.size(); ++k) {
-          for (size_t i = 0; i < W; ++i) gp[i] = g[k * W + i];
-          for (size_t b = 0; b < W; ++b) {
-            Elt s = f_.zero();
-            for (size_t i = 0; i < W; ++i)
-              if ((pivots_.inv(i) >> b) & 1) f_.add(s, gp[i]);
-            g[k * W + b] = s;
-          }
-        }
-      }
+                             host.data(), host.size(), sigma, g);
     }
   }
   std::vector<Elt> bit_dual() const override { return map_->dual(); }
@@ -379,6 +383,8 @@ class ViewBitOperands final : public BatchOperands<F> {
   }
   const F &f_;
   FieldRelation<F> rel_;
+  // The relation as given (REL_ renumbers a chi-shaped one).
+  FieldRelation<F> given_;
   std::vector<std::vector<unsigned>> monos_;
   std::shared_ptr<const Map> map_;
   unsigned width_;
@@ -387,7 +393,6 @@ class ViewBitOperands final : public BatchOperands<F> {
   std::unique_ptr<BasicBooleanSkip<F, SkipChi>> chi_skip_;
   std::unique_ptr<RuntimeBooleanSkip<F>> run_skip_;
   std::unique_ptr<SubfieldDecoder<F>> decode_;
-  PivotDecoder<F> pivots_;
   const SubfieldInfo<F> &bits_;
 };
 
@@ -409,6 +414,36 @@ class ViewFieldOperands final : public BatchOperands<F> {
   bool bit_operands() const override { return false; }
   size_t instances() const override { return map_->instances(); }
   FieldRelation<F> relation(const Elt &) const override { return rel_; }
+  // A runtime file's copy: the relation, the word degree, the evaluator and
+  // the map (view_map.h's save).
+  static std::string state_tag() { return "view_field"; }
+  void save(std::vector<uint8_t> &out) const override {
+    if constexpr (IsCountingField<F>::value) {
+      fail("counting operands are not saved");
+    } else {
+      save_state_tag<BatchOperands<F>, F, ViewFieldOperands>(out);
+      StateIo<Elt> a(out);
+      size_t d = word_degree_;
+      BatchEval e = eval_;
+      a.io(const_cast<FieldRelation<F> &>(rel_));
+      a(d, e);
+      map_->save(out);
+    }
+  }
+  static std::shared_ptr<const BatchOperands<F>> load_state(const F &f,
+                                                            ByteReader &in) {
+    StateIo<Elt> a(in);
+    FieldRelation<F> rel;
+    size_t d = 0;
+    BatchEval e{};
+    a.io(rel);
+    a(d, e);
+    if (!in.ok()) return nullptr;
+    std::shared_ptr<const Map> map = Map::load(f, in);
+    if (map == nullptr || map->operands() != rel.operands) return nullptr;
+    return std::make_shared<ViewFieldOperands>(f, std::move(rel),
+                                               std::move(map), d, e);
+  }
   void describe(std::vector<uint8_t> &out, unsigned width) const override {
     put_str(out, "field-view-skip");
     put_u64(out, uint64_t(eval_));
@@ -453,9 +488,9 @@ class ViewFieldOperands final : public BatchOperands<F> {
     return any ? out : std::vector<size_t>{};
   }
   std::unique_ptr<SkipOperands<F>> first_round(
-      const Skip &, const std::vector<Elt> &words,
+      const Skip &, const TableWords<F> &words,
       const BatchPublics<F> &pub, BatchScratch<F> *) const override {
-    auto ops = map_->apply(words, publics(pub));
+    auto ops = map_->apply(words.vector(), publics(pub));
     return std::make_unique<FieldSkipOperands<F>>(std::move(ops));
   }
   void map_work(unsigned) const override {
@@ -466,10 +501,15 @@ class ViewFieldOperands final : public BatchOperands<F> {
           s.kind == BatchSpace::kPublic ? s.size : 0, f_.zero()));
     for (const auto &v : values) pub.push_back(&v);
     (void)map_->apply(std::vector<Elt>(map_->words(), f_.zero()), pub);
-    std::vector<Elt> a;
+    parallel::Buffer<Elt> a;
     Elt c;
-    map_->adjoint(std::vector<Elt>(map_->instances(), f_.one()),
+    map_->adjoint(parallel::Buffer<Elt>(map_->instances(), f_.one()),
                   std::vector<Elt>(rel_.operands, f_.one()), pub, a, c);
+  }
+  // The verifier's arrays: one form per word; besides, the instance
+  // weights.
+  BatchVerifyElts verify_elts(const Skip &sk, bool) const override {
+    return {words(), sk.rows};
   }
   BitForms<F> forms(const Skip &sk, const typename Skip::Context &ctx,
                     const BatchPublics<F> &pub) const override {

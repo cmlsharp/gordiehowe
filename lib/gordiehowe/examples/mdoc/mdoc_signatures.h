@@ -196,6 +196,20 @@ struct IssuerVerification {
 //   check_r    x(X) = r_int, r_int below p and not 0 or n
 // E_SRC is what r's generator reads of the digest: E itself, or the
 // digest's 32 big-endian bytes.
+// The issuer key's fixed-base table and K_I (issuer_verification's
+// q_table), a public computation of Q_I.
+inline std::vector<Elt> issuer_table_of(const Tensor<Elt> &q) {
+  const host::FbTable t = host::fb_table(q[0], q[1]);
+  std::vector<Elt> v;
+  for (const host::Point &p : t.t) host::append(v, {p.x, p.y});
+  // K_I = K_G + K_Q, projective (O when Q_I = -G).
+  const host::Point &kg = host::g_table().k;
+  const P256::ECPoint k = p256.addEf(
+      P256::ECPoint(host::to(kg.x), host::to(kg.y), fp().one()),
+      P256::ECPoint(host::to(t.k.x), host::to(t.k.y), fp().one()));
+  for (const Elt &c : host::public_point(k)) v.push_back(c);
+  return v;
+}
 template <class D, class E, class S>
 IssuerVerification issuer_verification(const Scope &s, D &A, const Pub &q_i,
                                        const Bits &e, const E &e_src,
@@ -203,18 +217,8 @@ IssuerVerification issuer_verification(const Scope &s, D &A, const Pub &q_i,
   IssuerVerification out;
   out.e = e;
   out.table = s[A].pub(Field{}, "q_table", Shape{2 * kTable + 3}, depends_on(q_i),
-      computes("p256_fixed_base_table"), [](const Tensor<Elt> &q) {
-        const host::FbTable t = host::fb_table(q[0], q[1]);
-        std::vector<Elt> v;
-        for (const host::Point &p : t.t) host::append(v, {p.x, p.y});
-        // K_I = K_G + K_Q, projective (O when Q_I = -G).
-        const host::Point &kg = host::g_table().k;
-        const P256::ECPoint k = p256.addEf(
-            P256::ECPoint(host::to(kg.x), host::to(kg.y), fp().one()),
-            P256::ECPoint(host::to(t.k.x), host::to(t.k.y), fp().one()));
-        for (const Elt &c : host::public_point(k)) v.push_back(c);
-        return v;
-      });
+      computes("p256_fixed_base_table"),
+      compiler::function<&issuer_table_of>());
   out.r = issuer_r(s, A, out.table, e_src, sig);
   out.w = sinv_digits(s, A, sig);
   out.eg = fixed_base(s.scope("eG"), A, generator_table(), out.e);
@@ -301,6 +305,11 @@ struct DeviceVerification {
 //   r            r_int's hex digits, read from x(X)
 //   bind         r' = r_int - beta n
 //   check_r      x(X) = r_int, below p, not 0 or n; r's digit ranges
+// e2 G as a public point (ecdsa_verify_private_key's e2_point), from e2's
+// two 128-bit halves.
+inline std::vector<Elt> e2_point_of(const Tensor<Elt> &h) {
+  return host::public_point(host::g_mult(of_halves(h[0], h[1])));
+}
 template <class D, class B, class S>
 DeviceVerification ecdsa_verify_private_key(const Scope &s, D &A,
                                             const B &dpk, const Pub &e2,
@@ -315,9 +324,7 @@ DeviceVerification ecdsa_verify_private_key(const Scope &s, D &A,
                       });
   out.rq = var_base(s.scope("rQ"), A, out.key, out.t);
   out.e2g = s[A].pub(Field{}, "e2_point", Shape{3}, depends_on(e2), computes("p256_g_mult"),
-      [](const Tensor<Elt> &h) {
-        return host::public_point(host::g_mult(of_halves(h[0], h[1])));
-      });
+      compiler::function<&e2_point_of>());
   const CellPoint q2 = out.rq.result();
   const PPt p3 =
       add_complete(projective(q2.pt()),
@@ -356,22 +363,26 @@ struct MdocSignatureInputs {
 // Domain A's statement values, read from the members issuer_pk and e2 of
 // the statement ST. Without DEVICE (the device-signature ablation, mdoc.h)
 // e2, which only the device's verification reads, is not read.
+// The statement members' checks: the issuer key is on the curve, and
+// each of e2's halves is below 2^128.
+inline bool on_curve(const std::vector<Elt> &v) {
+  return p256.is_on_curve(v[0], v[1]);
+}
+inline bool u128_halves(const std::vector<Elt> &v) {
+  for (const Elt &x : v) {
+    const Limbs k = host::canonical(x);
+    if ((k[2] | k[3]) != 0) return false;
+  }
+  return true;
+}
 template <class St, class D>
 MdocSignatureInputs mdoc_signature_inputs(D &A, const St &st,
                                           bool device = true) {
   const auto pk = st.issuer_pk;
-  pk.check(A, computes("p256_affine_point"), [](const std::vector<Elt> &v) {
-    return p256.is_on_curve(v[0], v[1]);
-  });
+  pk.check(A, computes("p256_affine_point"), compiler::function<&on_curve>());
   const auto e2 = st.e2;
   if (device)
-    e2.check(A, computes("u128_halves"), [](const std::vector<Elt> &v) {
-      for (const Elt &x : v) {
-        const Limbs k = host::canonical(x);
-        if ((k[2] | k[3]) != 0) return false;
-      }
-      return true;
-    });
+    e2.check(A, computes("u128_halves"), compiler::function<&u128_halves>());
   MdocSignatureInputs in;
   in.issuer_pk = pk.values(A);
   if (device) in.e2 = e2.values(A);

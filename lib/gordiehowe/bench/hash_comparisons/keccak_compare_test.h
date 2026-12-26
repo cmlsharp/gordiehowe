@@ -40,6 +40,7 @@
 #include "gordiehowe/examples/shared/domain_profile.h"
 #include "gordiehowe/examples/shared/ligero_testing.h"
 #include "gordiehowe/examples/shared/program_testing.h"
+#include "gordiehowe/examples/shared/setup.h"
 #include "gordiehowe/examples/keccak/sha3_preimage.h"
 #include "gordiehowe/lib/keccak.h"
 #include "gordiehowe/system.h"
@@ -233,14 +234,13 @@ struct Env {
   RSH rsh{hf};
 };
 
-// Domain H at the default profile of its field (domain_profile.h), the
-// profile of every application's H domain, for every preset. NO_SKIP: the
-// batches without the univariate skip (DomainProfile::no_skip, a test-only
-// ablation).
+// Domain H at its field's profile (domain_profile.h) and the parameter set's
+// hash_comparison target, for every preset. NO_SKIP: the batches without the
+// univariate skip (DomainProfile::no_skip, a test-only ablation).
 template <class P>
 DomainProfile<typename Env<P>::HF, typename Env<P>::RSH, typename Env<P>::PH>
 h_profile(const Env<P> &env, bool no_skip = false) {
-  auto p = domain_profile<P>(env.hf, env.rsh);
+  auto p = domain_profile<P>(env.hf, env.rsh, P::kFormat.hash_comparison);
   p.no_skip = no_skip;
   return p;
 }
@@ -257,7 +257,8 @@ class KeccakSystem {
   using CLogic = Logic<HF, CompilerBackend<HF>>;
   using BitW = typename CLogic::BitW;
 
-  Sys cs{"gh-keccak-compare"};
+  static constexpr const char *kName = "gh-keccak-compare";
+  Sys cs{kName};
   // A committed Keccak value for the tampering test: its node and index.
   size_t tamper_node = 0, tamper_at = 0;
   bool tamper_word = false;  // a GF(2^16) state word, else a Bit
@@ -315,7 +316,9 @@ class KeccakSystem {
       declare_gkr(H, host);
   }
 
-  std::unique_ptr<Compiled> compile() { return gordiehowe::compile(cs); }
+  std::unique_ptr<Compiled> compile() {
+    return gordiehowe::compile(cs, comparison_profile<P>(kName));
+  }
 
   Assignment statement(bool wrong = false) const {
     const auto values = segment_values(w_);

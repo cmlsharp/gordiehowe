@@ -4,16 +4,18 @@
 // GordieHowe: the host code of p256_ecdsa.h, which its generators call: the
 // fixed- and variable-base chains, the scalar field and the masked table
 // reads, without a branch on secret values (ct.h). It also holds public
-// setup both parties compute: the fixed-base tables (fb_table, g_table,
-// whose points are the generator chain's constants) and public points.
+// setup: the fixed-base tables, a public key's (fb_table, which both parties
+// compute) and the generator's (g_table, constants), and public points.
 
 #ifndef PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_EXAMPLES_P256_P256_ECDSA_WITNESS_H_
 #define PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_EXAMPLES_P256_P256_ECDSA_WITNESS_H_
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <vector>
 
 #include "algebra/fp.h"
@@ -21,6 +23,7 @@
 #include "ec/p256.h"
 #include "gordiehowe/core.h"
 #include "gordiehowe/ct.h"
+#include "gordiehowe/examples/p256/p256_generator_table.h"
 #include "gordiehowe/examples/p256/p256_scalar_mult_witness.h"
 
 namespace proofs::gordiehowe::examples::mdoc::p256_ecdsa {
@@ -178,14 +181,19 @@ inline FbTable fb_table(const Elt &bx, const Elt &by) {
   }
   return out;
 }
-// The table of the generator, computed once.
-inline const FbTable &g_table() {
-  static const FbTable *t = new FbTable(fb_table(p256.gx_, p256.gy_));
-  return *t;
-}
+// The table of the generator, fb_table(p256.gx_, p256.gy_), as constant data:
+// kGeneratorRows holds the elements' Montgomery limbs (a Point is its two
+// coordinates' limbs), so no code runs for it, at start-up or later.
+struct GeneratorTable {
+  std::array<Point, kTable> t;
+  Point k;
+};
+inline constexpr GeneratorTable kGeneratorTable =
+    std::bit_cast<GeneratorTable>(kGeneratorRows);
+inline const GeneratorTable &g_table() { return kGeneratorTable; }
 // [u] G for a public u, from the table (public data, not constant-time).
 inline P256::ECPoint g_mult(const Limbs &u) {
-  const FbTable &t = g_table();
+  const GeneratorTable &t = g_table();
   const Digits d = nibbles(u);
   P256::ECPoint acc(to(t.k.x), to(t.k.y), fp().one());
   for (size_t j = 0; j < kWindows; ++j) {
@@ -250,7 +258,7 @@ struct FbChain {
   std::array<Point, kSteps - 1> acc;
   ProjPoint result;
 };
-inline FbChain fb_chain(const std::vector<Point> &t, const Digits &d) {
+inline FbChain fb_chain(std::span<const Point> t, const Digits &d) {
   FbChain out;
   std::vector<Jacobian> js;
   js.reserve(kSteps - 1);

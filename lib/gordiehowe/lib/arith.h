@@ -152,29 +152,37 @@ Predicate assert_sum_mod(const Domain<F> &D, const Expr<F, Bit> &r,
   const auto dims = r.dims();
   const size_t N = dims.back();
   const size_t m = r.size() / N;
-  const F &f = D.field();
   if (k == 0 || s.size() != m)
     fail("assert_sum_mod: a sum of " + std::to_string(k) + " words of " +
          std::to_string(s.size()) + " coordinates for " + std::to_string(m) +
          " results");
-  const Expr<F> v = word_value(D, r, k);
-  std::vector<typename F::Elt> c(k);
-  if constexpr (F::kCharacteristicTwo) {
-    // alpha^(i 2^N): N squarings of alpha, then its powers.
-    typename F::Elt a = sum_generator(f, (unsigned __int128)(k + 1) << N);
-    for (size_t i = 0; i < N; ++i) a = f.mulf(a, a);
-    c[0] = f.one();
-    for (size_t i = 1; i < k; ++i) c[i] = f.mulf(c[i - 1], a);
-    const Expr<F> t = s.reshape({m, 1}) - v.reshape({m, 1}) * D.constant(c);
-    return assert_zero(t.prod(t.dims().size() - 1), nm);
-  } else {
-    if (Bound(k) << N >= field_characteristic(f))
-      fail("assert_sum_mod: " + std::to_string(k) + " words of " +
-           std::to_string(N) + " bits wrap modulo the characteristic");
-    for (size_t i = 0; i < k; ++i) c[i] = f.of_scalar(uint64_t(i) << N);
-    const Expr<F> t = (s - v).reshape({m, 1}) - D.constant(c);
-    return assert_zero(t.prod(t.dims().size() - 1), nm);
-  }
+  return internal::assertion(
+      D,
+      [](const Domain<F> &D, const Expr<F, Bit> &r, const Expr<F> &s, size_t k,
+         const Name &nm) {
+        const F &f = D.field();
+        const size_t N = r.dims().back(), m = r.size() / N;
+        const Expr<F> v = word_value(D, r, k);
+        std::vector<typename F::Elt> c(k);
+        if constexpr (F::kCharacteristicTwo) {
+          // alpha^(i 2^N): N squarings of alpha, then its powers.
+          typename F::Elt a = sum_generator(f, (unsigned __int128)(k + 1) << N);
+          for (size_t i = 0; i < N; ++i) a = f.mulf(a, a);
+          c[0] = f.one();
+          for (size_t i = 1; i < k; ++i) c[i] = f.mulf(c[i - 1], a);
+          const Expr<F> t =
+              s.reshape({m, 1}) - v.reshape({m, 1}) * D.constant(c);
+          return assert_zero(t.prod(t.dims().size() - 1), nm);
+        } else {
+          if (Bound(k) << N >= field_characteristic(f))
+            fail("assert_sum_mod: " + std::to_string(k) + " words of " +
+                 std::to_string(N) + " bits wrap modulo the characteristic");
+          for (size_t i = 0; i < k; ++i) c[i] = f.of_scalar(uint64_t(i) << N);
+          const Expr<F> t = (s - v).reshape({m, 1}) - D.constant(c);
+          return assert_zero(t.prod(t.dims().size() - 1), nm);
+        }
+      },
+      D, r, s, k, nm);
 }
 // The words X_1..X_K (Bit [..., N] each) sum to R modulo 2^N.
 template <class F>
@@ -182,16 +190,22 @@ Predicate assert_sum_mod(const Domain<F> &D, const Expr<F, Bit> &r,
                          const std::vector<Expr<F, Bit>> &x,
                          const Name &nm = {}) {
   if (x.empty()) fail("assert_sum_mod: no word");
-  const size_t k = x.size();
-  Expr<F> s = word_value(D, x[0], k);
-  for (size_t i = 1; i < k; ++i) {
-    if constexpr (F::kCharacteristicTwo) {
-      s = s * word_value(D, x[i], k);
-    } else {
-      s = s + word_value(D, x[i], k);
-    }
-  }
-  return assert_sum_mod(D, r, s, k, nm);
+  return internal::assertion(
+      D,
+      [](const Domain<F> &D, const Expr<F, Bit> &r,
+         const std::vector<Expr<F, Bit>> &x, const Name &nm) {
+        const size_t k = x.size();
+        Expr<F> s = word_value(D, x[0], k);
+        for (size_t i = 1; i < k; ++i) {
+          if constexpr (F::kCharacteristicTwo) {
+            s = s * word_value(D, x[i], k);
+          } else {
+            s = s + word_value(D, x[i], k);
+          }
+        }
+        return assert_sum_mod(D, r, s, k, nm);
+      },
+      D, r, x, nm);
 }
 
 // The sum of encoded values A and B (word_value): their product in
@@ -244,22 +258,28 @@ Predicate assert_add_majority(const Expr<F, Bit> &s, const Expr<F, Bit> &x,
                               const Expr<F, Bit> &y, const Name &nm = {}) {
   const auto dims = s.dims();
   const size_t w = dims.back();
-  const size_t last = dims.size() - 1;
   if (x.dims() != dims || y.dims() != dims || w < 2)
     fail("assert_add_majority: words of one shape, at least 2 bits wide");
-  std::vector<uint64_t> bits(w, 1);
-  bits[w - 1] = 0;
-  // The mask, one constant for its three uses.
   Graph *g = graph_of(s.node);
   if (g == nullptr) fail("assert_add_majority: the sum reads no value");
   Domain<F> *d = g->system->template domain_of<F>();
   if (d == nullptr)
     fail("assert_add_majority: the system has no domain of the field");
-  const Expr<F, Bit> m = d->constant(Bit{}, bits);
-  const Expr<F, Bit> cin = s ^ x ^ y;
-  return assert_zero((((s ^ y) & m) & ((s ^ x) & m)) ^ (cin & m) ^
-                         cin.rotate(-1, last),
-                     nm);
+  return internal::assertion(
+      *d,
+      [](const Domain<F> &D, const Expr<F, Bit> &s, const Expr<F, Bit> &x,
+         const Expr<F, Bit> &y, const Name &nm) {
+        const size_t last = s.dims().size() - 1;
+        // The mask, one constant for its three uses.
+        std::vector<uint64_t> bits(s.dims().back(), 1);
+        bits.back() = 0;
+        const Expr<F, Bit> m = D.constant(Bit{}, bits);
+        const Expr<F, Bit> cin = s ^ x ^ y;
+        return assert_zero((((s ^ y) & m) & ((s ^ x) & m)) ^ (cin & m) ^
+                               cin.rotate(-1, last),
+                           nm);
+      },
+      *d, s, x, y, nm);
 }
 
 // S = X_1 + ... + X_k mod 2^w (k >= 2) for Bit words of one shape, through

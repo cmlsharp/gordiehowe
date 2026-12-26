@@ -45,25 +45,26 @@ namespace proofs::param_sets {
 // F with the lattice applications at the targets the exports of the
 // stages are at: the emulated proofs of possession at
 // EMULATED half bits, the native ones at NATIVE (Falcon native's odd domain
-// at FALCON_ODD; 0: its field's), the rings at the set's.
+// at FALCON_ODD), the rings at SET (the native Falcon rings, over Falcon
+// native's field, at FALCON_RING).
 constexpr ProofFormat with_export_rounds(ProofFormat f, uint16_t emulated,
-                                         uint16_t native,
-                                         uint16_t falcon_odd) {
+                                         uint16_t native, uint16_t falcon_odd,
+                                         uint16_t set, uint16_t falcon_ring) {
   f.lattice_emulated = {{emulated}, {emulated}};
   f.mldsa_native = {{native}, {native}};
   for (auto &r : f.falcon_native) r = {{native}, {falcon_odd}};
-  for (auto &r : f.mldsa_ring_native) r = {};
-  for (auto &r : f.falcon_ring_native) r = {};
-  for (auto &r : f.mldsa_ring_carrier) r = {};
-  for (auto &r : f.falcon_ring_carrier) r = {};
+  for (auto &r : f.mldsa_ring_native) r = {{set}, {set}};
+  for (auto &r : f.falcon_ring_native) r = {{}, {falcon_ring}};
+  for (auto &r : f.mldsa_ring_carrier) r = {{set}, {set}};
+  for (auto &r : f.falcon_ring_carrier) r = {{}, {set}};
   return f;
 }
 // V2Params' and V2QParams' formats at those targets: 2^-113.5 (F_q^9 at
 // its field's 2^-106), and 2^-241 emulated and 2^-239 native.
 inline constexpr ProofFormat kV2ExportFormat =
-    with_export_rounds(kV2Format, 227, 227, 0);
+    with_export_rounds(kV2Format, 227, 227, 212, 227, 212);
 inline constexpr ProofFormat kV2QExportFormat =
-    with_export_rounds(kV2QFormat, 482, 478, 478);
+    with_export_rounds(kV2QFormat, 482, 478, 478, 472, 472);
 
 // V2Params' format with the named parts replaced.
 constexpr ProofFormat v2_format_with(bool canonical_columns, bool seal,

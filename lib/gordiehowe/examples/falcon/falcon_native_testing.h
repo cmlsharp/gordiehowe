@@ -28,6 +28,7 @@
 #include "circuits/ntt/falcon_ntt.h"
 #include "gordiehowe/compiler/plan_export.h"
 #include "gordiehowe/compiler/plan_program.h"
+#include "gordiehowe/compiler/test_switches.h"
 #include "gordiehowe/examples/falcon/falcon_builders.h"
 #include "gordiehowe/examples/falcon/falcon_hash_to_point.h"
 #include "gordiehowe/examples/falcon/falcon_instance_testing.h"
@@ -87,6 +88,8 @@ auto &a_domain(const typename Env<P>::Sys &cs) {
 template <class P, class S = Falcon512>
 std::string export_plan(const std::string &dir, const std::string &commit,
                         const std::string &run_id, size_t msg_len) {
+  // It reads the realized program: compiled, not loaded.
+  const compiler::RuntimeRoundtripOff compiled;
   const Env<P> env;
   FalconNativeSystem<P, S> t(env, msg_len);
   const auto c = t.compile();

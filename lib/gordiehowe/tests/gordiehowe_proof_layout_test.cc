@@ -38,14 +38,12 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <optional>
 #include <span>
 #include <string>
 #include <type_traits>
 #include <vector>
 
 #include "gordiehowe/proof_layout.h"
-#include "gordiehowe/single_hand_testing.h"
 #include "gordiehowe/tests/gordiehowe_proof_format_test.h"
 #include "gordiehowe/verifier_trace.h"
 #include "gtest/gtest.h"
@@ -517,28 +515,10 @@ TEST(ProofPaths, TwoDomainsV2) { check_paths(TwoDomains<V2Params>(kBits)); }
 TEST(ProofPaths, ThreeDomainsROM) {
   check_paths(ThreeDomains<ROMParams>(kBits));
 }
-// Whether domain D of M's system has built the single-hand passes into the
-// bound hand (single_hand_testing.h): D is over the field and encoder of
-// M's domain H or, with two domains, of its domain A.
-template <class M>
-bool passes_built(const M &m, size_t d) {
-  const auto &base = m.c->compiled_domain(d);
-  std::optional<bool> built = single_hand_testing::prover_passes_built<
-      typename M::HF, std::decay_t<decltype(m.env.rsh)>>(base);
-  if constexpr (requires { typename M::AF; }) {
-    if (!built.has_value())
-      built = single_hand_testing::prover_passes_built<
-          typename M::AF, std::decay_t<decltype(m.env.rsa.factory())>>(base);
-  }
-  EXPECT_TRUE(built.has_value()) << "domain " << d << " of neither H nor A";
-  return built.value_or(false);
-}
-
-// A verifier builds no prover pass (SingleHand::Index::by_l) on the GKR
-// rounds' segment path (SingleHand::replay_issued): with the rounds captured,
-// and deferred with the captured segments, a system no prover ran on (MV)
-// accepts the proof of its twin (MP) and no domain of it has built the pass,
-// which the twin's proof did.
+// The GKR rounds' segment path (SingleHand::replay_issued) on a verifier
+// alone: with the rounds captured, and deferred with the captured
+// segments, a system no prover ran on (MV) accepts the proof of its twin
+// (MP).
 template <class M>
 void check_segments_verifier_only(const M &mp, const M &mv) {
   using Hash = typename M::Hash;
@@ -546,10 +526,6 @@ void check_segments_verifier_only(const M &mp, const M &mv) {
   const auto &c = *mv.c;
   const auto prep = c.prepare({});
   const Proved p = prove(mp);
-  bool prover_built = false;
-  for (size_t d = 0; d < mp.c->num_domains(); ++d)
-    prover_built = passes_built(mp, d) || prover_built;
-  EXPECT_TRUE(prover_built);
 
   auto captured = segment_trace(c, SegmentCheck::kCapture);
   ASSERT_TRUE(accepts(prep, p.proof, &captured));
@@ -569,8 +545,6 @@ void check_segments_verifier_only(const M &mp, const M &mv) {
     t.domains[d]->gkr_rounds = captured.domains[d]->gkr_rounds;
   }
   ASSERT_TRUE(accepts(prep, proof, &t));
-  for (size_t d = 0; d < c.num_domains(); ++d)
-    EXPECT_FALSE(passes_built(mv, d)) << "domain " << d;
 }
 
 TEST(VerifierTrace, SegmentsOneDomainV2) {

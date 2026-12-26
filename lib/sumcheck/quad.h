@@ -11,7 +11,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-// Modified 2026 by Chad Sharp and Paul Grubbs: accessors and assign_all for the compressed form, a unit-coefficient shortcut option in bind_g and the bound evaluation, and bind_g and bind_gh_all in chunks from cached decoder checkpoints
+// Modified 2026 by Chad Sharp and Paul Grubbs: accessors and assign_all for the compressed form, 16- or 32-bit term indices by the delta table's size, a unit-coefficient shortcut option in bind_g and the bound evaluation, and bind_g and bind_gh_all in chunks from cached decoder checkpoints
 
 #ifndef PRIVACY_PROOFS_ZK_LIB_SUMCHECK_QUAD_H_
 #define PRIVACY_PROOFS_ZK_LIB_SUMCHECK_QUAD_H_
@@ -85,10 +85,10 @@ class Quad {
   explicit Quad(index_t n, std::shared_ptr<kvec_t> kvec,
                 std::shared_ptr<delta_table_t> delta_table)
       : n_(n),
-        vc_(n),
         delta_table_(std::move(delta_table)),
         kvec_(std::move(kvec)) {
     check(n > 0, "Quad n > 0");
+    vc16_.resize(n);
   }
 
   // no copies
@@ -99,20 +99,64 @@ class Quad {
 
   index_t size() const { return n_; }
 
+  // A builder's assignment, as its delta table grows: the indices start
+  // 16-bit and widen at the first one past 16 bits, which is the first
+  // assignment past the table's kNarrowDeltas-th entry.
   void assign(index_t i, uint32_t di) {
-    vc_[i] = di;
+    if (narrow_ && di >= kNarrowDeltas) {
+      vc32_.assign(vc16_.begin(), vc16_.end());
+      std::vector<uint16_t>().swap(vc16_);
+      narrow_ = false;
+    }
+    if (narrow_)
+      vc16_[i] = uint16_t(di);
+    else
+      vc32_[i] = di;
     reset_index();
   }
 
   // The compressed form, as built: each term's index into the delta table,
-  // the delta table and the constants (GordieHowe's runtime files store and restore it as is).
-  const std::vector<uint32_t>& delta_indices() const { return vc_; }
+  // the delta table and the constants (GordieHowe's runtime files store and
+  // restore it as is). The indices are 16-bit when the delta table has at
+  // most kNarrowDeltas entries, else 32-bit, and with_indices calls FN with
+  // a pointer to them of that width, so a loop is instantiated for both.
+  static constexpr size_t kNarrowDeltas = size_t(1) << 16;
+  bool narrow() const { return narrow_; }
+  uint32_t delta_index(index_t i) const {
+    return narrow_ ? uint32_t(vc16_[i]) : vc32_[i];
+  }
+  template <class Fn>
+  decltype(auto) with_indices(Fn&& fn) const {
+    if (narrow_) return fn(static_cast<const uint16_t*>(vc16_.data()));
+    return fn(static_cast<const uint32_t*>(vc32_.data()));
+  }
   const delta_table_t& deltas() const { return *delta_table_; }
   const kvec_t& constants() const { return *kvec_; }
-  void assign_all(std::vector<uint32_t> vc) {
-    check(vc.size() == n_, "Quad assign_all size");
-    vc_ = std::move(vc);
+  // Every term's index at once, GET(i) term i's, straight into the
+  // indices; false when one is not below the delta table's size.
+  template <class Get>
+  bool assign_all(Get get) {
+    const uint32_t nd = uint32_t(delta_table_->size());
+    uint32_t bad = 0;
+    narrow_ = nd <= kNarrowDeltas;
+    if (!narrow_) {
+      std::vector<uint16_t>().swap(vc16_);
+      vc32_.resize(n_);
+    }
+    if (narrow_)
+      for (index_t i = 0; i < n_; ++i) {
+        const uint32_t x = get(size_t(i));
+        bad |= uint32_t(x >= nd);
+        vc16_[i] = uint16_t(x);
+      }
+    else
+      for (index_t i = 0; i < n_; ++i) {
+        const uint32_t x = get(size_t(i));
+        bad |= uint32_t(x >= nd);
+        vc32_[i] = x;
+      }
     reset_index();
+    return bad == 0;
   }
 
   class const_iterator {
@@ -127,13 +171,13 @@ class Quad {
         : q_(q), i_(i), prev_g_(0), prev_h0_(0), prev_h1_(0) {}
 
     ecorner operator*() const {
-      const auto& d = (*q_->delta_table_)[q_->vc_[i_]];
+      const auto& d = (*q_->delta_table_)[q_->delta_index(i_)];
       return ecorner{prev_g_ + d.dg,
                      {prev_h0_ + d.dh[0], prev_h1_ + d.dh[1]},
                      (*q_->kvec_)[d.vi]};
     }
     const_iterator& operator++() {
-      const auto& d = (*q_->delta_table_)[q_->vc_[i_]];
+      const auto& d = (*q_->delta_table_)[q_->delta_index(i_)];
       prev_g_ += d.dg;
       prev_h0_ += d.dh[0];
       prev_h1_ += d.dh[1];
@@ -159,51 +203,6 @@ class Quad {
     quad_corner_t prev_h0_;
     quad_corner_t prev_h1_;
   };
-
-  // The terms ordered by gate (a stable counting sort of the decoded
-  // terms), cut into chunks of about kIndexChunk terms at changes of gate,
-  // for an evaluation in parallel by output (the prover's eval_quad). Built
-  // once, on first use, from the circuit alone.
-  struct GateTerm {
-    uint32_t g, h0, h1, vi;
-  };
-  struct ByGate {
-    std::vector<GateTerm> terms;
-    // Chunk K is terms [first[K], first[K + 1]).
-    std::vector<size_t> first;
-  };
-  const ByGate& by_gate() const {
-    const ByGate* bg = by_gate_ptr_.load(std::memory_order_acquire);
-    if (bg != nullptr) return *bg;
-    std::lock_guard<std::mutex> lock(index_mu_);
-    if (by_gate_ == nullptr) {
-      auto out = std::make_unique<ByGate>();
-      std::vector<GateTerm> t(n_);
-      uint32_t g = 0, h0 = 0, h1 = 0, ng = 0;
-      for (index_t i = 0; i < n_; ++i) {
-        const delta_corner& d = (*delta_table_)[vc_[i]];
-        g += uint32_t(d.dg);
-        h0 += uint32_t(d.dh[0]);
-        h1 += uint32_t(d.dh[1]);
-        t[i] = GateTerm{g, h0, h1, d.vi};
-        ng = std::max(ng, g + 1);
-      }
-      std::vector<size_t> at(size_t(ng) + 1, 0);
-      for (const auto& x : t) ++at[size_t(x.g) + 1];
-      for (size_t k = 0; k < ng; ++k) at[k + 1] += at[k];
-      out->terms.resize(n_);
-      for (const auto& x : t) out->terms[at[x.g]++] = x;
-      out->first.push_back(0);
-      for (size_t i = 1; i < n_; ++i)
-        if (i - out->first.back() >= kIndexChunk &&
-            out->terms[i].g != out->terms[i - 1].g)
-          out->first.push_back(i);
-      out->first.push_back(n_);
-      by_gate_ = std::move(out);
-    }
-    by_gate_ptr_.store(by_gate_.get(), std::memory_order_release);
-    return *by_gate_;
-  }
 
   const_iterator begin() const { return const_iterator(this, 0); }
   const_iterator end() const { return const_iterator(this, n_); }
@@ -232,6 +231,7 @@ class Quad {
     const size_t nch = ix.chunks.size() - 1;
     const delta_corner* dt = delta_table_->data();
     const Elt* kv = kvec_->data();
+    with_indices([&](const auto* vc) {
     parallel::for_chunks(
         nch, parallel::grain_for(nch, parallel::kChunks),
         [&](size_t cb, size_t ce) {
@@ -240,7 +240,7 @@ class Quad {
           index_t wr = c0.out;
           const index_t end = ix.chunks[ce].begin;
           for (index_t i = c0.begin; i < end; ++i) {
-            const delta_corner& d = dt[vc_[i]];
+            const delta_corner& d = dt[vc[i]];
             g += d.dg;
             const bool same = i > c0.begin && d.dh[0] == quad_corner_t(0) &&
                               d.dh[1] == quad_corner_t(0);
@@ -257,6 +257,7 @@ class Quad {
             }
           }
         });
+    });
 
     return s;
   }
@@ -289,13 +290,14 @@ class Quad {
     std::vector<Elt> part(parallel::chunks(nch, grain), F.zero());
     const delta_corner* dt = delta_table_->data();
     const Elt* kv = kvec_->data();
+    with_indices([&](const auto* vc) {
     parallel::for_chunks(nch, grain, [&](size_t cb, size_t ce) {
       const Checkpoint& c0 = ix.chunks[cb];
       quad_corner_t g = c0.g, h0 = c0.h0, h1 = c0.h1;
       const index_t end = ix.chunks[ce].begin;
       Accum s{};
       for (index_t i = c0.begin; i < end; ++i) {
-        const delta_corner& d = dt[vc_[i]];
+        const delta_corner& d = dt[vc[i]];
         g += d.dg;
         h0 += d.dh[0];
         h1 += d.dh[1];
@@ -305,6 +307,7 @@ class Quad {
         F.mac(s, q, eqh1.at(corner_t(h1)));
       }
       part[cb / grain] = F.reduce(s);
+    });
     });
     Elt s = F.zero();
     for (const Elt& p : part) F.add(s, p);
@@ -352,7 +355,7 @@ class Quad {
       index_t outputs = 0, last = 0;
       size_t gates = 0;
       for (index_t i = 0; i < n_; ++i) {
-        const delta_corner& d = (*delta_table_)[vc_[i]];
+        const delta_corner& d = (*delta_table_)[delta_index(i)];
         const bool same = i > 0 && d.dh[0] == quad_corner_t(0) &&
                           d.dh[1] == quad_corner_t(0);
         if (!same) {
@@ -378,8 +381,6 @@ class Quad {
   void reset_index() {
     index_ptr_.store(nullptr, std::memory_order_release);
     index_.reset();
-    by_gate_ptr_.store(nullptr, std::memory_order_release);
-    by_gate_.reset();
   }
 
   // eq[i] = EQ[G0, i] + alpha EQ[G1, i] for i < N, as Eqs::raw_eq2: under
@@ -439,14 +440,14 @@ class Quad {
   }
 
   index_t n_;
-  std::vector<uint32_t> vc_;
+  bool narrow_ = true;
+  std::vector<uint16_t> vc16_;
+  std::vector<uint32_t> vc32_;
   std::shared_ptr<delta_table_t> delta_table_;
   std::shared_ptr<kvec_t> kvec_;
   mutable std::mutex index_mu_;
   mutable std::unique_ptr<Index> index_;
   mutable std::atomic<const Index*> index_ptr_{nullptr};
-  mutable std::unique_ptr<ByGate> by_gate_;
-  mutable std::atomic<const ByGate*> by_gate_ptr_{nullptr};
 };
 }  // namespace proofs
 

@@ -50,7 +50,7 @@ mldsa_ring_native(const Env<P> &env, size_t R, size_t msg_bytes,
              typename I::template Witness<In> w) {
         mldsa_ring_native_relation<P, S>(cs, env, st, w);
       },
-      std::string(S::kName) + "-private-ring",
+      mldsa_ring_native_name<S>(),
       I::statement_shape(R, msg_bytes, ctx_bytes),
       typename I::template Witness<Value>{});
 }
@@ -109,7 +109,7 @@ mldsa_ring_carrier(const CarrierEnv<P> &env, size_t R, size_t msg_bytes,
              typename I::template Witness<In> w) {
         mldsa_ring_carrier_relation<P, S>(cs, env, st, w);
       },
-      std::string(S::kName) + "-private-ring-carrier",
+      mldsa_ring_carrier_name<S>(),
       I::statement_shape(R, msg_bytes, ctx_bytes),
       typename I::template Witness<Value>{});
 }

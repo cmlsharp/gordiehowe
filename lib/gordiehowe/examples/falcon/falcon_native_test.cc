@@ -5,12 +5,21 @@
 // the typed suite FalconNative (falcon_native_cases.h) at Falcon-512, and
 //
 //   FalconNative512.Layout              cells, needles, groups, realizations
+//   FalconNativeV2.VerifyWorkspaceHoldsArrays
+//                                       no verification array outside the
+//                                       verification's workspace
+//   FalconNativeV2.ConcurrentVerifications
+//                                       verifications at once, each with
+//                                       its verdict in its own workspace
 //
 // The benches, the plan export and the compile report are
 // falcon_native_bench's commands (falcon_native_bench.cc).
 
+#include "gordiehowe/compiler/test_switches.h"
 #include "gordiehowe/examples/falcon/falcon_native_cases.h"
 #include "gordiehowe/examples/shared/proof_layout_testing.h"
+#include "gordiehowe/examples/shared/verify_workspace_testing.h"
+#include "gordiehowe/tests/scratch_dir.h"
 
 namespace proofs::gordiehowe::examples::falcon::native {
 namespace {
@@ -60,10 +69,12 @@ TYPED_TEST(FalconNative512, Layout) {
 // export is refused, and the tails of the program's MACs.
 template <class P>
 void shipped_profile_export(const std::string &dir) {
+  // It reads the realized program: compiled, not loaded.
+  const compiler::RuntimeRoundtripOff compiled;
   const char *e = std::getenv("GH_V2_EXPORT_DIR");
   const std::string root =
       (e != nullptr && *e != 0 ? std::string(e)
-                               : ::testing::TempDir() + "gh_v2_export") +
+                               : scratch_dir() + "gh_v2_export") +
       "/" + dir;
   auto env_or = [](const char *name) {
     const char *x = std::getenv(name);
@@ -117,6 +128,21 @@ TEST(FalconNativeV2, ShippedProfileLayout) {
 }
 TEST(FalconNativeV2, ShippedProfileLayoutV2Q) {
   shipped_profile_layout<param_sets::V2QParams>();
+}
+
+// The verification's workspace holds its arrays at the shipped V2 profile
+// (examples/shared/verify_workspace_testing.h), two domains in turn with
+// one thread.
+TEST(FalconNativeV2, VerifyWorkspaceHoldsArrays) {
+  const Fixture<param_sets::V2Params> f;
+  expect_workspace_holds_arrays(f.c->prepare(f.t.statement(f.in.hhat)),
+                                f.witness());
+}
+
+TEST(FalconNativeV2, ConcurrentVerifications) {
+  const Fixture<param_sets::V2Params> f;
+  expect_concurrent_verifications(f.c->prepare(f.t.statement(f.in.hhat)),
+                                  f.witness());
 }
 
 }  // namespace

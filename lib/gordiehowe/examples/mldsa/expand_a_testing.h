@@ -83,14 +83,14 @@ struct ExpandASystem {
     using expand_a_params::kCols;
     using expand_a_params::kDegree;
     using expand_a_params::kRows;
-    auto &H = s.domain(domain_profile<P>(env.hf, env.rsh), "H");
+    auto &H = s.domain(published_profile<P>(env.hf, env.rsh), "H");
     const auto rho = H.priv(w.rho).flat();
     ea = expand_a(s.scope("expand_a"), H, rho, cfg.select);
     if (!cfg.select || cfg.cross == 0) return;
     // A's block_enc at most 8192 (domain_profile.h): the native
     // Reed-Solomon NTT's length over F_q; a longer codeword falls back to
     // CRT convolution, about twice the commit.
-    auto &A = s.domain(domain_profile<P>(env.af, env.rsa), "A");
+    auto &A = s.domain(published_profile<P>(env.af, env.rsa), "A");
     A.pin_bit_checks(cfg.bit_checks);
     auto x = ea.coefficients;
     if (cfg.cross < kRows * kCols)

@@ -43,6 +43,7 @@
 #include "gordiehowe/examples/rings/falcon_ring_testing.h"
 #include "gordiehowe/examples/rings/ring_sources.h"
 #include "gordiehowe/examples/shared/proof_layout_testing.h"
+#include "gordiehowe/tests/scratch_dir.h"
 #include "params/param_sets.h"
 #include "gtest/gtest.h"
 
@@ -60,7 +61,7 @@ std::string env_or(const char *name, const std::string &fallback) {
 // The root of profile P's ring exports.
 template <class P>
 std::string ring_root() {
-  return env_or("GH_V2_EXPORT_DIR", ::testing::TempDir() + "gh_v2_export") + "/" +
+  return env_or("GH_V2_EXPORT_DIR", scratch_dir() + "gh_v2_export") + "/" +
          P::kId + "-ring";
 }
 std::string commit() { return env_or("GH_V2_EXPORT_COMMIT", "test"); }
@@ -145,15 +146,14 @@ void mldsa_rings(const std::string &native, const std::string &carrier_native,
   }
 }
 
+// At both V2 sets the native ring's rounds are the native proof's; the
+// carrier's native source takes the set's target in its odd domain.
 TEST(RingV2Export, MLDSA44V2) {
-  // At V2 the native ring's rounds are the native proof's; the carrier
-  // takes the set's.
   mldsa_rings<param_sets::V2Params>("", "MLDSA44.Ring.Carrier.V2Params.NativeSource",
                                     "MLDSA44.Ring.Carrier.V2Params.EmulatedSource");
 }
 TEST(RingV2Export, MLDSA44V2Q) {
-  mldsa_rings<param_sets::V2QParams>("MLDSA44.Ring.Native.V2QParams.NativeSource",
-                                     "MLDSA44.Ring.Carrier.V2QParams.NativeSource",
+  mldsa_rings<param_sets::V2QParams>("", "MLDSA44.Ring.Carrier.V2QParams.NativeSource",
                                      "MLDSA44.Ring.Carrier.V2QParams.EmulatedSource");
 }
 
@@ -266,7 +266,10 @@ TEST(RingV2Export, LayoutsV2) { ring_layouts<param_sets::V2Params>(); }
 TEST(RingV2Export, LayoutsV2Q) { ring_layouts<param_sets::V2QParams>(); }
 
 // The published profiles name no ring rounds: each ring's sources are the
-// single-signature programs, whose exports the published roots hold.
+// single-signature programs, whose exports the published roots hold. At
+// the V2 sets the native ML-DSA-44 ring's rounds are ML-DSA native's, so
+// its source is the single-signature program too; the carrier's native
+// source, whose odd domain is at the set's target, is the ring's own.
 TEST(RingSources, PublishedShared) {
   static_assert(mldsa::native_source_shared<param_sets::ROMParams, false>());
   static_assert(mldsa::native_source_shared<param_sets::ROMParams, true>());
@@ -276,13 +279,20 @@ TEST(RingSources, PublishedShared) {
   static_assert(mldsa::emulated_source_shared<param_sets::QROMParams>());
   static_assert(mldsa::native_source_shared<param_sets::V2Params, false>());
   static_assert(!mldsa::native_source_shared<param_sets::V2Params, true>());
-  static_assert(!mldsa::native_source_shared<param_sets::V2QParams, false>());
+  static_assert(mldsa::native_source_shared<param_sets::V2QParams, false>());
+  static_assert(!mldsa::native_source_shared<param_sets::V2QParams, true>());
 }
 
 // Where the source is shared, its program is the single-signature one, byte
 // for byte.
 TEST(RingSources, SharedNativeAtV2) {
   using P = param_sets::V2Params;
+  EXPECT_EQ(ir::write_program(
+                mldsa::support::export_program<mldsa::RingSourceProfile<P, false>>()),
+            ir::write_program(mldsa::support::export_program<P>()));
+}
+TEST(RingSources, SharedNativeAtV2Q) {
+  using P = param_sets::V2QParams;
   EXPECT_EQ(ir::write_program(
                 mldsa::support::export_program<mldsa::RingSourceProfile<P, false>>()),
             ir::write_program(mldsa::support::export_program<P>()));

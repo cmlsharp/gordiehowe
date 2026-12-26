@@ -34,6 +34,7 @@
 #include "gordiehowe/compiler/plan_export.h"
 #include "gordiehowe/compiler/plan_program.h"
 #include "gordiehowe/compiler/structure_records.h"
+#include "gordiehowe/compiler/test_switches.h"
 #include "gordiehowe/examples/shared/program_testing.h"
 #include "gordiehowe/instances.h"
 #include "gordiehowe/system.h"
@@ -630,6 +631,8 @@ TEST(GordieHoweMod, TwoOddDomainsMacFieldFromProfile) {
 // both tails are realization parts of it. The program passes
 // check_program.
 TEST(GordieHoweMod, TwoOddDomainsExport) {
+  // It reads the realized program: compiled, not loaded.
+  const compiler::RuntimeRoundtripOff compiled;
   using OddSys = ConstraintSystem<SHA384, AF, NF>;
   OddSys cs("gh-mac-odd-export");
   auto &A = cs.domain(env().a_profile(), "A");
@@ -746,6 +749,8 @@ TEST(GordieHoweMod, TwoOddDomainsExport) {
 template <class HFld, class RS>
 void native_mac(const DomainProfile<HFld, RS, SHA384> &hp, const char *groups,
                 size_t ngroups, Bound acc_max) {
+  // It reads the realized program: compiled, not loaded.
+  const compiler::RuntimeRoundtripOff compiled;
   Sys cs("gh-mac-native");
   auto &H = cs.domain(hp, "H");
   auto &N = cs.domain(env().n_profile(), "N");
@@ -948,6 +953,8 @@ TEST(GordieHoweMod, MacCheckAtTheBound) {
 // the program's checks, and proves honestly.
 enum class MacQuot { kShared, kCapped, kCostly };
 std::string mac_quot_export(MacQuot mode) {
+  // It reads the realized program: compiled, not loaded.
+  const compiler::RuntimeRoundtripOff compiled;
   const bool capped = mode != MacQuot::kShared;
   const Bound zb = mode == MacQuot::kCostly ? 20000 : 12000;
   constexpr size_t kW = HF::kBits, kNch = 12;
@@ -1341,7 +1348,7 @@ TEST(GordieHoweRange, SortedStepsTakeRootDigits) {
   SortedSteps t;
   auto c = compile(t.cs, SortedSteps::profile());
   const std::string r = c->report();
-  const auto &x = c->realization("steps");
+  const auto &x = t.cs.realization("steps");
   EXPECT_EQ(x.kind, RealizationKind::kDigits);
   EXPECT_EQ(x.table, Bound(1) << 4);
   EXPECT_EQ(x.k, 4u);
@@ -1366,8 +1373,8 @@ TEST(GordieHoweRange, SortedStepsTableCap) {
   SortedSteps t(true);
   auto c = compile(t.cs, p);
   const std::string r = c->report();
-  EXPECT_EQ(c->realization("steps").kind, RealizationKind::kDirect);
-  EXPECT_EQ(c->realization("steps").table, Bound(SortedSteps::B));
+  EXPECT_EQ(t.cs.realization("steps").kind, RealizationKind::kDirect);
+  EXPECT_EQ(t.cs.realization("steps").table, Bound(SortedSteps::B));
   has(r, "warning: range table A.65536 has 65536 rows, above the cap 16384 "
          "(max_table: 'steps')");
   EXPECT_TRUE(honest(*c, {}, t.witness(false)));
@@ -1413,7 +1420,7 @@ TEST(GordieHoweRange, PlanIndependentOfCheckOrder) {
     for (size_t k : order) checks[k]();
     auto c = compile(cs, CompileProfile{});
     std::map<std::string, std::string> plan;
-    for (const auto &nm : names) plan[nm] = plan_entry(c->realization(nm));
+    for (const auto &nm : names) plan[nm] = plan_entry(cs.realization(nm));
     std::string tables;
     for (const auto &tb : A.range_tables())
       tables += " " + bound_str(tb.table);
@@ -1445,7 +1452,7 @@ TEST(GordieHoweRange, SmallAndLargeShareOneDirectTable) {
     if (!small_first) assert_range(a, 1 << 16, "a");
     auto c = compile(cs, CompileProfile{});
     for (const char *nm : {"a", "b"}) {
-      const auto &r = c->realization(nm);
+      const auto &r = cs.realization(nm);
       EXPECT_EQ(r.kind, RealizationKind::kDirect) << nm;
       EXPECT_EQ(r.table, Bound(1) << 16) << nm;
     }
@@ -1475,7 +1482,7 @@ size_t direct_terms(size_t n, Bound b) {
   CompileProfile p;
   p.range.kinds = {RealizationKind::kDirect};
   auto c = compile(cs, p);
-  EXPECT_EQ(c->realization("v").table, b);
+  EXPECT_EQ(cs.realization("v").table, b);
   return quad_terms(c->report());
 }
 
@@ -1504,7 +1511,7 @@ RangeRealization weighted_choice(size_t n,
   assert_range(v, 1 << 12, "v");
   auto c = compile(cs, CompileProfile{});
   report = c->report();
-  return c->realization("v");
+  return cs.realization("v");
 }
 
 // The planner weighs committed digits, needles and table rows by the

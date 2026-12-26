@@ -26,6 +26,10 @@ gordiehowe_add_test(gordiehowe_ct_test)
 # The power bases of the binary subfields of GF(2^128) and GF(2^256): every
 # proper degree's generator has that degree, and d = 16's basis is F.beta.
 gordiehowe_add_test(gordiehowe_subfield_test)
+# compiler/index_map.h's maps held by run: entries, walks and stored bytes.
+gordiehowe_add_test(gordiehowe_index_map_test)
+# compiler/chunked_list.h, which holds the nodes.
+gordiehowe_add_test(gordiehowe_chunked_list_test)
 # wide_int.h's fixed-width integers (bounds, intervals, certificates) and
 # ct.h's operations on them.
 gordiehowe_add_test(wide_int_test)
@@ -34,6 +38,9 @@ gordiehowe_add_test(gordiehowe_mac_tail_test)
 # The selector-free claim of the masked zerocheck's rounds against the
 # prefixed claim (compiler/field_skip.h), at the roots of the eq factors.
 gordiehowe_add_test(gordiehowe_selector_free_test)
+# The product terminal's pad products (compiler/field_skip.h) against their
+# definition.
+gordiehowe_add_test(gordiehowe_skip_products_test)
 # A merged batch under the linear terminal (compiler/field_skip.h) at the
 # V2 parameter sets, beside the published format.
 gordiehowe_add_test(gordiehowe_merged_terminal_test
@@ -43,6 +50,8 @@ target_link_libraries(gordiehowe_merged_terminal_test ml_dsa sha3)
 gordiehowe_add_test(gordiehowe_transcript_fork_test)
 # The task pool's nesting and its waiting callers' help (threads.h).
 gordiehowe_add_test(gordiehowe_threads_test)
+gordiehowe_add_test(gordiehowe_view_map_test)
+gordiehowe_add_test(gordiehowe_stored_fields_test)
 # Operators (native NTT plans, NTT forms, spectral circuits).
 gordiehowe_add_test(gordiehowe_operators_test
                     gordiehowe_operators_systems_test.cc
@@ -107,7 +116,8 @@ target_link_libraries(gordiehowe_proof_layout_test ml_dsa sha3)
 # ML-DSA-44 proofs of possession and the Falcon-512 emulated one.
 gordiehowe_add_test(gordiehowe_v2_profile_test
                     EXAMPLES mldsa_emulated mldsa_native falcon_emulated
-                    SETS mdoc rom_emu rom_ml_dsa qrom_emu qrom_ml_dsa)
+                    SETS mdoc rom_emu rom_ml_dsa qrom_emu qrom_ml_dsa
+                    gf128_sha256 gf256)
 target_link_libraries(gordiehowe_v2_profile_test ml_dsa sha3 flatsha util
                       OpenSSL::Crypto)
 # The V2 parameters' front end (the single-hand GKR) on the same systems

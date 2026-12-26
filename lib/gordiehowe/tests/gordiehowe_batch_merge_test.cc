@@ -18,6 +18,7 @@ using compiler::BatchKernel;
 using compiler::BatchOperands;
 using compiler::LaneOperandMap;
 using compiler::MaskedFieldSkip;
+using compiler::TableWords;
 
 // x y + z (chi's shape, as a relation tag of its own).
 struct Chi : SkipLanes<3> {
@@ -209,10 +210,11 @@ TEST(GordieHoweBatchMerge, FirstRoundIsTheGammaSum) {
       const auto merged = merged_of(kinds, n, w);
       const HElt gamma = rng.elt(f);
       const MaskedFieldSkip<HF> sk(f, merged->relation(gamma), 64 * n, w);
-      std::vector<HElt> e(size_t(1) << sk.layout.logs);
-      for (auto &x : e) x = rng.elt(f);
+      std::vector<HElt> ew(size_t(1) << sk.layout.logs);
+      for (auto &x : ew) x = rng.elt(f);
+      const EqWeights<HF> e(f, std::move(ew));
       const Vec words = part_words(kinds, ln, f);
-      const auto got = merged->first_round(sk, words, {}, nullptr)
+      const auto got = merged->first_round(sk, TableWords<HF>::of(f, words), {}, nullptr)
                            ->skip_values(sk, e);
       std::vector<HElt> want(sk.extra(), f.zero());
       HElt g = f.one();
@@ -222,7 +224,7 @@ TEST(GordieHoweBatchMerge, FirstRoundIsTheGammaSum) {
         const MaskedFieldSkip<HF> pk(f, p->relation(f.one()), 64 * n, w);
         const Vec pw(words.begin() + long(at),
                      words.begin() + long(at + p->words()));
-        const auto v = p->first_round(pk, pw, {}, nullptr)->skip_values(pk, e);
+        const auto v = p->first_round(pk, TableWords<HF>::of(f, pw), {}, nullptr)->skip_values(pk, e);
         ASSERT_EQ(v.size(), want.size());
         for (size_t j = 0; j < v.size(); ++j)
           f.add(want[j], f.mulf(g, v[j]));
@@ -239,8 +241,9 @@ TEST(GordieHoweBatchMerge, FirstRoundIsTheGammaSum) {
       const MaskedFieldSkip<HF> sk(f, merged->relation(gamma), 64 * n, w);
       EXPECT_EQ(sk.D, 3u);
       EXPECT_EQ(sk.K, 10u);
-      std::vector<HElt> e(size_t(1) << sk.layout.logs);
-      for (auto &x : e) x = rng.elt(f);
+      std::vector<HElt> ew(size_t(1) << sk.layout.logs);
+      for (auto &x : ew) x = rng.elt(f);
+      const EqWeights<HF> e(f, std::move(ew));
       const Vec words = part_words(kinds, ln, f);
       std::vector<std::vector<HElt>> ops(64 * n), po;
       const Vec wc(words.begin(), words.begin() + long(12 * n));
@@ -257,15 +260,17 @@ TEST(GordieHoweBatchMerge, FirstRoundIsTheGammaSum) {
       for (size_t t = 0; t < ops.size(); ++t)
         ops[t].insert(ops[t].end(), po[t].begin(), po[t].end());
       const compiler::FieldSkipOperands<HF> ref(ops);
-      const auto first = merged->first_round(sk, words, {}, nullptr);
+      const auto first = merged->first_round(sk, TableWords<HF>::of(f, words), {}, nullptr);
       EXPECT_EQ(first->skip_values(sk, e), ref.skip_values(sk, e))
           << "width " << w;
       const HElt r = rng.elt(f);
       const auto a = first->bind(sk, r), b = ref.bind(sk, r);
       ASSERT_EQ(a.size(), b.size());
-      for (size_t j = 0; j < a.size(); ++j)
+      for (size_t j = 0; j < a.size(); ++j) {
+        ASSERT_EQ(a[j].size(), b[j].size()) << "width " << w << " operand " << j;
         EXPECT_TRUE(std::equal(a[j].begin(), a[j].end(), b[j].begin()))
             << "width " << w << " operand " << j;
+      }
     }
   }
 }
@@ -291,7 +296,8 @@ Reduced reduce(const BatchKernel<HF, SHA384> &kb, const Vec &words,
   std::vector<HElt> msgs;
   typename BatchKernel<HF, SHA384>::Tamper tm;
   tm.messages = tamper;
-  const auto rows = kb.reduce(tp, msgs, words.size(), &words, pads.data(), tm);
+  const auto tw = TableWords<HF>::of(f, words);
+  const auto rows = kb.reduce(tp, msgs, words.size(), &tw, pads.data(), tm);
   out.prover_points = tp.stats().points - p0;
   auto tv = transcript("merged-bit-batch");
   const size_t v0 = tv.stats().points;
@@ -390,11 +396,12 @@ TEST(GordieHoweBatchMerge, SelectorFreeReachesTheMergedSkip) {
         off.fill_pads(pads.data(), rng);
         // The prover's messages under either flag.
         std::vector<HElt> msgs, msgs_on;
+        const auto tw = TableWords<HF>::of(f, words);
         {
           auto tp = transcript("selector-free-merged");
-          (void)off.reduce(tp, msgs, words.size(), &words, pads.data(), {});
+          (void)off.reduce(tp, msgs, words.size(), &tw, pads.data(), {});
           auto tq = transcript("selector-free-merged");
-          (void)on.reduce(tq, msgs_on, words.size(), &words, pads.data(), {});
+          (void)on.reduce(tq, msgs_on, words.size(), &tw, pads.data(), {});
         }
         EXPECT_EQ(msgs, msgs_on);
         auto t0 = transcript("selector-free-merged");

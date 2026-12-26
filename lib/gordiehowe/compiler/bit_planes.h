@@ -269,12 +269,12 @@ class BitPlaneDots {
 
   bool has_kernel() const { return dec_.has_kernel(); }
 
-  // The pivot bits g of the words at VALS[AT[y]], LO <= y < HI, by bytes:
-  // OUT[y] bits 0..7 of g, OUT[AT.size() + y] bits 8..15.
-  void pivots(const std::vector<size_t> &at, const std::vector<Elt> &vals,
-              size_t lo, size_t hi, uint8_t *out) const {
-    dec_.pivots([&](size_t y) -> const Elt & { return vals[at[y]]; }, lo, hi,
-                out, out + at.size());
+  // The pivot bits g of the words B <= y < E of N, word y at WORDS[y - B], by
+  // bytes: OUT[y] bits 0..7 of g, OUT[N + y] bits 8..15.
+  void pivots(const Elt *words, size_t b, size_t e, size_t n,
+              uint8_t *out) const {
+    dec_.pivots([&](size_t y) -> const Elt & { return words[y - b]; }, b, e,
+                out, out + n);
   }
 
   // sum_y A[y] y_y over N words whose pivot bytes are PIV (pivots()).
@@ -353,8 +353,11 @@ class BitPlaneSums {
     acc_.assign(size_t(bits) * kWords, 0);
   }
 
-  // Rows r < N: element E[r], word T[r].
-  void add(const Elt *e, const uint64_t *t, size_t n) {
+  // Rows r < N: element E[r], word T[r]. With BYTES, bits 8 x .. 8 x + 7 of
+  // row r's word are byte BYTES[x] of T[r] (public positions, below 8).
+  void add(const Elt *e, const uint64_t *t, size_t n,
+           const uint8_t *bytes = nullptr) {
+    auto low = [&](unsigned x) { return 8u * (bytes ? bytes[x] : x); };
 #if PROOFS_BIT_PLANE_KERNELS
     if constexpr (kGfniBytes != 0) {
       constexpr size_t kT = KernelPlaneSums<kGfniBytes>::kTile;
@@ -362,9 +365,11 @@ class BitPlaneSums {
       const unsigned points = bits_ / 8;
       for (size_t t0 = 0; t0 < n; t0 += kT) {
         const size_t rows = n - t0 < kT ? n - t0 : kT;
-        for (unsigned x = 0; x < points; ++x)
+        for (unsigned x = 0; x < points; ++x) {
+          const unsigned at = low(x);
           for (size_t r = 0; r < rows; ++r)
-            res_[x * kT + r] = uint8_t(t[t0 + r] >> (8 * x));
+            res_[x * kT + r] = uint8_t(t[t0 + r] >> at);
+        }
         gfni_->add(reinterpret_cast<const uint8_t *>(e + t0), res_, rows);
       }
       return;
@@ -374,7 +379,7 @@ class BitPlaneSums {
       uint64_t w[kWords];
       std::memcpy(w, &e[r], sizeof(Elt));
       for (unsigned b = 0; b < bits_; ++b) {
-        const uint64_t m = ct::mask(t[r] >> b);
+        const uint64_t m = ct::mask(t[r] >> (low(b / 8) + b % 8));
         for (size_t i = 0; i < kWords; ++i) acc_[b * kWords + i] ^= w[i] & m;
       }
     }

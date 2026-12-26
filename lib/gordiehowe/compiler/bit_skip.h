@@ -68,21 +68,8 @@ class RuntimeBooleanSkip {
     }
     check(D * (w - 1) + 1 <= 256, "skip width too large for the degree");
     Small small_field;
-    std::array<typename Small::Elt, 256> small_embed;
-    for (unsigned i = 0; i < 256; ++i) {
-      small_embed[i] = small_field.of_scalar(i);
-      embed[i] = f.of_scalar_field(small_embed[i].unpack().u64());
-    }
     for (unsigned i = 0; i < 256; ++i)
-      for (unsigned j = 0; j < 256; ++j) {
-        uint8_t b;
-        small_field.to_bytes_subfield(
-            &b, small_field.mulf(small_embed[i], small_embed[j]));
-        mul[i][j] = b;
-      }
-    for (unsigned i = 1; i < 256; ++i)
-      for (unsigned j = 1; j < 256; ++j)
-        if (mul[i][j] == 1) inv[i] = j;
+      embed[i] = f.of_scalar_field(small_field.of_scalar(i).unpack().u64());
     small.resize(extra() * chunks() * 32);
     for (unsigned x = w; x < w + extra(); ++x) {
       auto l = small_basis(0, w, x);
@@ -147,8 +134,9 @@ class RuntimeBooleanSkip {
   // zero domain, unmasked, over the LIVE first of the N rows; the rows
   // after them are zero and add nothing (BasicBooleanSkip::skip_values,
   // its chunks under a runner included).
+  template <class E>
   std::vector<Elt> skip_values(const Rows &rows, size_t n,
-                               size_t live, const std::vector<Elt> &e) const {
+                               size_t live, const E &e) const {
     std::vector<Elt> out;
     // Width 1 has no point after the zero domain: no transposition.
     if (extra() == 0) return out;
@@ -175,6 +163,7 @@ class RuntimeBooleanSkip {
       using Sums = skip_neon::PlaneSums<kNeonBytes>;
       parallel::for_chunks(n, grain, [&](size_t lo, size_t hi) {
         Sums acc(extra());
+        std::vector<Elt> ew(Sums::kTile);
         std::vector<uint8_t> residual(extra() * Sums::kTile), part;
         for (size_t t = lo; t < hi; t += Sums::kTile) {
           const size_t nr = std::min(Sums::kTile, hi - t);
@@ -183,7 +172,9 @@ class RuntimeBooleanSkip {
             small_residual(rows, bytes, n, x, t, t + nr, part);
             std::memcpy(&residual[x * Sums::kTile], part.data(), nr);
           }
-          acc.add(reinterpret_cast<const uint8_t *>(&e[t]), residual.data(),
+          acc.add(reinterpret_cast<const uint8_t *>(
+                      eq_span(e, t, nr, ew.data())),
+                  residual.data(),
                   nr);
         }
         for (unsigned x = 0; x < extra(); ++x)
@@ -201,9 +192,21 @@ class RuntimeBooleanSkip {
         // Local accumulators, which the compiler keeps in registers.
         std::array<Elt, 8> bit_sums;
         bit_sums.fill(f.zero());
-        for (size_t i = lo; i < hi; ++i)
-          for (unsigned b = 0; b < 8; ++b)
-            f.add(bit_sums[b], select_bit(e[i], (residual[i - lo] >> b) & 1));
+        // Per block of weights, its sums times its factor (eq_blocks); one
+        // table's one block sums into BIT_SUMS directly.
+        eq_blocks(e, lo, hi, [&](size_t s0, size_t s1, const Elt *we,
+                                 const Elt *hk) {
+          std::array<Elt, 8> part;
+          part.fill(f.zero());
+          std::array<Elt, 8> &to = hk == nullptr ? bit_sums : part;
+          for (size_t i = s0; i < s1; ++i)
+            for (unsigned b = 0; b < 8; ++b)
+              f.add(to[b],
+                    select_bit(we[i - s0], (residual[i - lo] >> b) & 1));
+          if (hk != nullptr)
+            for (unsigned b = 0; b < 8; ++b)
+              f.add(bit_sums[b], f.mulf(*hk, part[b]));
+        });
         for (unsigned b = 0; b < 8; ++b)
           sums[((lo / grain) * extra() + x) * 8 + b] = bit_sums[b];
       }
@@ -238,11 +241,13 @@ class RuntimeBooleanSkip {
     const auto tables = basis(0, w, r);
     op.resize(K);
     std::vector<Elt *> out(K);
+    const size_t nl = std::min(n, live);
+    // The live rows and one zero after them (BasicBooleanSkip::bound_rows).
+    n = live < n ? live + 1 : n;
     for (unsigned j = 0; j < K; ++j) {
       op[j].resize(n);
       out[j] = op[j].data();
     }
-    const size_t nl = std::min(n, live);
     const Elt *const tb = tables.data();
     const uint64_t *const rw = rows.data();
 #if PROOFS_SKIP_NEON
@@ -505,7 +510,9 @@ class RuntimeBooleanSkip {
   std::vector<std::vector<unsigned>> monos_;
   unsigned w;
   std::array<Elt, 256> embed;
-  uint8_t mul[256][256]{}, inv[256]{};
+  // The skip subfield's products and inverses (boolean_skip.h).
+  static constexpr const auto &mul = kSkipByteTables<SkipByteField<F>::kG8>.mul;
+  static constexpr const auto &inv = kSkipByteTables<SkipByteField<F>::kG8>.inv;
   std::vector<uint8_t> small;
 };
 
@@ -524,7 +531,7 @@ class RuntimeBitSkipOperands final : public SkipOperands<F> {
       : skip_(skip), rows_(rows), n_(n) {}
   // The rows from sk.live_rows() on are the zero padding of rows().
   std::vector<Elt> skip_values(const MaskedFieldSkip<F> &sk,
-                               const std::vector<Elt> &e) const override {
+                               const typename SkipOperands<F>::Weights &e) const override {
     check(e.size() == n_, "bit skip rows");
     check(sk.live_rows() <= n_, "bit skip live rows");
     return skip_.skip_values(rows_, n_, sk.live_rows(), e);

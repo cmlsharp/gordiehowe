@@ -21,6 +21,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -260,7 +261,7 @@ inline std::vector<size_t> range(size_t a, size_t b) {
 // public value [kTable][2] followed by K (the statement's key).
 struct FbTable {
   // constants
-  const host::FbTable *host = nullptr;
+  const host::GeneratorTable *host = nullptr;
   std::optional<Pub> pub;
   // Coordinate C of entry K at windows WIN.
   E column(size_t k, size_t c, const std::vector<size_t> &win) const {
@@ -306,7 +307,7 @@ struct FixedBase {
 template <class D, class T>
 FixedBase fixed_base(const Scope &s, D &A, const FbTable &tab,
                      const Ref<F, T, Committed> &digits) {
-  auto fill = [](const std::vector<host::Point> &t, const Tensor<Elt> &dv,
+  auto fill = [](std::span<const host::Point> t, const Tensor<Elt> &dv,
                  std::vector<Elt> &acc) {
     const host::FbChain c = host::fb_chain(t, digit_values<T>(dv));
     acc.clear();
@@ -326,7 +327,7 @@ FixedBase fixed_base(const Scope &s, D &A, const FbTable &tab,
         },
         acc_slot);
   } else {
-    const host::FbTable *h = tab.host;
+    const host::GeneratorTable *h = tab.host;
     std::tie(out.acc) = s.advice_record(
         depends_on(digits),
         [fill, h](const Tensor<Elt> &dv, std::vector<Elt> &acc) {

@@ -138,6 +138,13 @@ namespace internal {
 template <class Hash, class... Fs>
 std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> compile_in_process(
     const BasicConstraintSystem<Hash, Fs...> &s, const CompileOptions &options);
+// Loads S from the runtime file RT (defined below), S lowered under P or
+// not lowered at all; with RELATION false, S declares its domains only.
+template <class Hash, class... Fs>
+std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> load_runtime(
+    const BasicConstraintSystem<Hash, Fs...> &s,
+    const std::optional<CompileProfile> &p, const compiler::RuntimeFile &rt,
+    const CompileOptions &options, bool relation = true);
 }  // namespace internal
 // Writes a compiled system's runtime file (defined below).
 template <class S>
@@ -186,6 +193,51 @@ class BareField final : public Domain<F> {
 };
 
 }  // namespace internal
+
+// The statement's codec from its member checks CHECKS: each check's
+// predicate on its byte range; the first range refused rejects.
+inline std::function<long(const std::vector<uint8_t> &)> statement_checks_codec(
+    std::shared_ptr<const std::vector<StatementCheck>> checks) {
+  return [checks](const std::vector<uint8_t> &b) {
+    for (const auto &c : *checks) {
+      const std::vector<uint8_t> r(b.begin() + long(c.offset),
+                                   b.begin() + long(c.offset + c.len));
+      if (!c.pred(r)) return kRejected;
+    }
+    return kAccepted;
+  };
+}
+// The statement node's codec as data (its member checks, each a
+// compiler::BytesCheck), in the statement node's field F.
+template <class F>
+struct StatementChecksRecipe final
+    : compiler::RecipeKind<F, StatementChecksRecipe<F>> {
+  struct Entry {
+    size_t offset = 0, len = 0;
+    std::shared_ptr<const compiler::BytesCheck> check;
+  };
+  std::vector<Entry> checks;
+  template <class A>
+  void io(A &a) {
+    size_t n = checks.size();
+    a(n);
+    if (a.reading()) checks.assign(a.ok() ? n : 0, Entry{});
+    for (Entry &e : checks) {
+      std::vector<uint8_t> b;
+      if (!a.reading()) b = compiler::save_bytes_check(*e.check);
+      a(e.offset, e.len, b);
+      if (a.reading() && a.ok()) e.check = compiler::load_bytes_check(b);
+    }
+  }
+  NodeGen<F> gen(const compiler::RecipeEnv &env) const override {
+    auto list = std::make_shared<std::vector<StatementCheck>>();
+    for (const Entry &e : checks)
+      list->push_back({e.offset, e.len, e.check->pred(env), e.check});
+    NodeGen<F> g;
+    g.accepts_bytes = statement_checks_codec(std::move(list));
+    return g;
+  }
+};
 
 // A system over the protocol hash HASH, which every domain profile names,
 // and the closed set of fields FS...: every value of the system lies in one
@@ -244,6 +296,45 @@ class BasicConstraintSystem : public SystemCore, public Scope {
   const std::vector<std::unique_ptr<DomainBase<Set>>> &domains() const {
     return domains_;
   }
+  // The realization the range lowering selected for a request, and the
+  // exclusive bound it proves, once compile(System&, profile) lowered the
+  // system.
+  template <class F>
+  const RangeRealization &realization(RangeHandle<F> h) const {
+    const auto *d = dynamic_cast<const Domain<F> *>(domains_.at(h.domain).get());
+    if (d == nullptr) throw std::runtime_error("realization: not a domain of F");
+    const auto &r = d->requests().at(h.request);
+    if (!r.lowered) throw std::runtime_error("realization: not lowered");
+    return r.realization;
+  }
+  template <class F>
+  Bound proven_bound(RangeHandle<F> h) const {
+    return realization(h).established;
+  }
+  Bound proven_bound(const std::string &nm) const {
+    return realization(nm).established;
+  }
+  // The same by the request's name (its scoped name, as assert_range
+  // declared it). A name no request has, or two domains share, is an
+  // error.
+  const RangeRealization &realization(const std::string &nm) const {
+    const RangeRealization *found = nullptr;
+    for (const auto &d : domains_) {
+      bool lowered = false;
+      const RangeRealization *r = d->find_request(nm, lowered);
+      if (r == nullptr) continue;
+      if (found != nullptr)
+        throw std::runtime_error("realization: two domains have a range "
+                                 "request named '" + nm + "'");
+      if (!lowered)
+        throw std::runtime_error("realization: '" + nm + "' is not lowered");
+      found = r;
+    }
+    if (found == nullptr)
+      throw std::runtime_error("realization: no range request is named '" +
+                               nm + "'");
+    return *found;
+  }
 
  private:
   friend class compiler::Lowering;
@@ -292,12 +383,26 @@ class BasicConstraintSystem : public SystemCore, public Scope {
   }
   void statement_codec(
       size_t id,
-      std::function<long(const std::vector<uint8_t> &)> accepts) override {
-    g_.gens.at(id).accepts_bytes = std::move(accepts);
+      std::shared_ptr<const std::vector<StatementCheck>> checks) override {
+    // As data when every check is (StatementChecksRecipe).
+    std::shared_ptr<const RecipeBase> recipe;
+    bool data = true;
+    for (const auto &c : *checks) data = data && c.recipe != nullptr;
+    if (data) Set::dispatch(g_.nodes.at(id).field, [&](auto tag) {
+      using F = typename decltype(tag)::type;
+      auto r = std::make_shared<StatementChecksRecipe<F>>();
+      r->f = static_cast<const F *>(g_.nodes.at(id).fobj);
+      for (const auto &c : *checks)
+        r->checks.push_back({c.offset, c.len, c.recipe});
+      recipe = std::move(r);
+    });
+    g_.gens.at(id) = Generator<Set>(
+        typename Generator<Set>::AcceptsBytes(statement_checks_codec(checks)),
+        std::move(recipe));
   }
   std::shared_ptr<const void> constant_elements(
       size_t id, const void *tag) const override {
-    const Value v = g_.gens.at(id).eval(ValueStore<Set>{});
+    const Value v = g_.gens.at(id).eval()(ValueStore<Set>{});
     return Set::dispatch(v.index(), [&](auto t) -> std::shared_ptr<const void> {
       using G = typename decltype(t)::type;
       if (field_tag<G>() != tag)
@@ -352,48 +457,45 @@ class BasicConstraintSystem : public SystemCore, public Scope {
   // domain its sources belong to, or, over public values only, a public
   // computation that gathers them (concat_public).
   size_t wire(const ViewSource &src) {
-    int dom = -2;
-    for (const auto &[id, k] : src) {
-      if (id == kZeroCoordinate) continue;
+    const std::vector<size_t> read = src.nodes();
+    if (read.empty()) fail("a view reads no value");
+    const int dom = g_.nodes.at(read[0]).domain;
+    for (size_t id : read) {
       const int d = g_.nodes.at(id).domain;
-      if (dom != -2 && d != dom)
+      if (d != dom)
         fail("a view reads values of " +
              std::string(dom < 0 || d < 0 ? "a domain and public values"
                                           : "two domains"));
-      dom = d;
     }
-    if (dom == -2) fail("a view reads no value");
     if (dom >= 0) return domains_.at(size_t(dom))->wire(src);
     // Public: read through earlier public views.
-    ViewSource flat = src;
-    for (auto &[id, k] : flat) {
-      if (id == kZeroCoordinate) continue;
-      auto w = public_views_.find(id);
-      if (w != public_views_.end()) std::tie(id, k) = w->second.at(k);
-    }
-    size_t first = 0;
-    while (flat[first].first == kZeroCoordinate) ++first;
-    const Node &f0 = g_.nodes.at(flat[first].first);
-    std::vector<size_t> deps;
+    ViewSource flat;
+    src.each([&](size_t, size_t id, size_t at, size_t n, ptrdiff_t step) {
+      const auto w = public_views_.find(id);
+      if (w != public_views_.end())
+        flat.push_through(w->second, at, n, step);
+      else
+        flat.push(id, at, n, step);
+    });
+    const std::vector<size_t> deps = flat.nodes();
+    if (deps.empty()) fail("a view reads no value");
+    const Node &f0 = g_.nodes.at(deps[0]);
     std::optional<Base> common;
     bool mixed = false;
-    for (const auto &[n, k] : flat) {
-      if (n == kZeroCoordinate) continue;
-      const Base b = g_.nodes.at(n).type.base;
-      if (common && *common != b) mixed = true;
-      common = b;
+    for (size_t n : deps) {
+      const Node &p = g_.nodes.at(n);
+      if (common && *common != p.type.base) mixed = true;
+      common = p.type.base;
+      if (p.fobj != f0.fobj) fail("a public view reads values of two fields");
     }
+    // The coordinates enter the description, which a witness pass drops.
     Computes id{"wiring", {}};
-    put_u64(id.params, flat.size());
-    for (const auto &[n, k] : flat) {
-      if (n != kZeroCoordinate) {
-        if (g_.nodes.at(n).fobj != f0.fobj)
-          fail("a public view reads values of two fields");
-        if (std::find(deps.begin(), deps.end(), n) == deps.end())
-          deps.push_back(n);
+    if (!in_witness_pass()) {
+      put_u64(id.params, flat.size());
+      for (const auto &[n, k] : flat.list()) {
+        put_u64(id.params, n == kZeroCoordinate ? ~uint64_t(0) : n);
+        put_u64(id.params, k);
       }
-      put_u64(id.params, n == kZeroCoordinate ? ~uint64_t(0) : n);
-      put_u64(id.params, k);
     }
     Node nd;
     nd.kind = Kind::kPublicCompute;
@@ -404,26 +506,19 @@ class BasicConstraintSystem : public SystemCore, public Scope {
     nd.type = mixed ? Type{Base::kField} : Type{*common};
     nd.deps = deps;
     nd.auto_view = true;
-    nd.origin = "view";
-    nd.challenge_degrees = view_coord_degrees(g_.nodes, flat, deps);
-    put_str(nd.descr, id.name);
-    put_u64(nd.descr, id.params.size());
-    nd.descr.insert(nd.descr.end(), id.params.begin(), id.params.end());
-    Generator<Set> gen;
-    const Node *pn = &f0;
-    gen.eval = with_field<Set>(*pn, [&](const auto &f) {
+    nd.set_extras().origin = "view";
+    nd.set_extras().challenge_degrees =
+        view_coord_degrees(g_.nodes, flat, deps);
+    nd.describe(id.name, id.params);
+    // The view's recipe: a wiring of the public coordinates.
+    Generator<Set> gen = with_field<Set>(f0, [&](const auto &f) {
       using F = std::decay_t<decltype(f)>;
-      const F *pf = &f;
-      return std::function<Value(const ValueStore<Set> &)>(
-          [flat, pf](const ValueStore<Set> &v) {
-            std::vector<typename F::Elt> out(flat.size());
-            for (size_t i = 0; i < flat.size(); ++i)
-              out[i] = flat[i].first == kZeroCoordinate
-                           ? pf->zero()
-                           : v.template get<F>(flat[i].first)
-                                 .at(flat[i].second);
-            return Set::template wrap<F>(std::move(out));
-          });
+      auto r = std::make_shared<compiler::WiringRecipe<F>>();
+      r->f = &f;
+      r->src = flat.map();
+      NodeGen<F> g = r->gen(compiler::RecipeEnv{&g_, g_.nodes.size()});
+      g.recipe = std::move(r);
+      return wrap_generator<Set>(std::move(g));
     });
     const size_t nid = g_.add(std::move(nd), std::move(gen));
     public_views_[nid] = std::move(flat);
@@ -541,6 +636,12 @@ struct BasicProveOptions {
   // each other's pads (compiler/batch.h's Tamper), which the verifier must
   // reject.
   int bit_phase_swap_round = -1;
+#ifdef GH_POISON_FREED
+  // The debug build's test seam: values the prover frees after phase 0
+  // beside its own list (BasicCompiledSystem::set_frees), a free before a
+  // later read, which the build must expose as a wrong proof.
+  std::vector<size_t> free_early;
+#endif
   bool require_satisfied = true;
   // A test seam: the statement absorbs zeros in place of the system digest,
   // so that proofs of two systems whose descriptions differ can be compared
@@ -609,6 +710,15 @@ class BasicAssignment {
     bytes_[h.id] = std::move(b);
     return *this;
   }
+  // The value or bytes of node ID, where no handle exists (read_statement).
+  BasicAssignment &set_value(size_t id, Value v) {
+    vals_[id] = std::move(v);
+    return *this;
+  }
+  BasicAssignment &set_bytes(size_t id, std::vector<uint8_t> b) {
+    bytes_[id] = std::move(b);
+    return *this;
+  }
   const Value *find(size_t id) const {
     auto it = vals_.find(id);
     return it == vals_.end() ? nullptr : &it->second;
@@ -648,7 +758,7 @@ class BasicCompiledSystem {
   }
   // The values challenge ID tests: declared and inferred.
   const std::vector<size_t> &tests_of(size_t id) const {
-    return nodes_.at(id).tests;
+    return nodes_.at(id).extras().tests;
   }
   size_t phase(size_t id) const { return plan_.phase.at(id); }
   template <class F, class T, class P>
@@ -685,12 +795,14 @@ class BasicCompiledSystem {
   void forget_setup() const { memo_.clear(); }
   // The digest of the system description the statement absorbs.
   const std::vector<uint8_t> &digest() const { return digest_; }
+  // The statement's values (the public inputs), by node id.
+  const std::vector<size_t> &public_inputs() const { return public_inputs_; }
   // The plan as compiled, for the plan export (plan_export.h): the
   // transcript label, the nodes after pad allocation, the domains and
   // their compilations, the lowerings' records and profile, and each
   // late variable's masked message (its masking space and bytes).
   const std::string &label() const { return label_; }
-  const std::vector<Node> &nodes() const { return nodes_; }
+  const NodeList &nodes() const { return nodes_; }
   size_t num_domains() const { return domains_.size(); }
   const DomainBase<S> &domain(size_t d) const { return *domains_.at(d); }
   const CompiledDomainBase<S> &compiled_domain(size_t d) const {
@@ -704,6 +816,9 @@ class BasicCompiledSystem {
   // (ir::write_program) and decodes them on the first call, which the
   // exports and tests make.
   const ir::Program &program() const {
+    if (loaded_)
+      fail("the realized program of a system loaded from a runtime file: "
+           "the file holds none; compile the system");
     std::call_once(program_once_, [&] {
       auto p = ir::read_program(program_bytes_);
       if (!p) fail("the system's realized program does not read");
@@ -713,6 +828,9 @@ class BasicCompiledSystem {
   }
   const std::string &profile_name() const { return profile_name_; }
   uint32_t profile_version() const { return profile_version_; }
+  // The parameter set's label in the system digest
+  // (CompileProfile::param_set; empty without one).
+  const std::string &param_set() const { return param_set_; }
   // Whether the system's proofs end with the seal (CompileProfile::seal),
   // and whether its verifier takes the opened columns in the writer's
   // encoding only (CompileProfile::canonical_columns).
@@ -757,6 +875,49 @@ class BasicCompiledSystem {
     for (const auto &d : compiled_) d->prepare_prover();
   }
 
+  // The prover's value lifetimes (frees_), from public structure only, set
+  // when the system is compiled or loaded for proving: by stage, the
+  // values no later stage reads, which a proof frees once the stage ends
+  // (BasicPrepared::free_stage). The stages: 0 phase 0, with the pads
+  // drawn before it, 1 the commitment, 1 + k phase k, and K + 2 the rest
+  // (the range check, each domain's reductions and opening), after which
+  // nothing is freed. A value lives to the stage of its last read: a
+  // node's dependencies at its phase's stage, a late value's pad at its
+  // stage, and each domain's reads at its commitment and after the phases
+  // (CompiledDomainBase::prover_reads). Its own stage bounds it below: the
+  // statement's values are written again just before the commitment
+  // (begin), so they live through it. Private inputs and cached public
+  // computations are read in place and never freed.
+  void set_frees() {
+    const auto &N = nodes_;
+    const size_t post = K_ + 2;
+    const auto stage = [&](size_t id) {
+      const size_t k = plan_.phase.at(id);
+      return k == 0 ? size_t(0) : 1 + k;
+    };
+    std::vector<size_t> last(N.size(), 0);
+    const auto read = [&](size_t id, size_t s) {
+      last.at(id) = std::max(last.at(id), s);
+    };
+    for (size_t id = 0; id < N.size(); ++id) {
+      if (N[id].kind == Kind::kPublicInput) read(id, 1);
+      if (N[id].kind != Kind::kPad) read(id, stage(id));
+      for (size_t d : N[id].deps) read(d, stage(id));
+      if (plan_.late(id)) read(size_t(plan_.pad_of.at(id)), stage(id));
+    }
+    for (const auto &c : compiled_) {
+      std::vector<size_t> commit, after;
+      c->prover_reads(commit, after);
+      for (size_t id : commit) read(id, 1);
+      for (size_t id : after) read(id, post);
+    }
+    frees_.assign(post, {});
+    for (size_t id = 0; id < N.size(); ++id)
+      if (last[id] < post && N[id].kind != Kind::kPrivateInput &&
+          !N[id].cached)
+        frees_[last[id]].push_back(id);
+  }
+
   Prepared prepare(const Assignment &statement) const;
   // Test hook: the same with TAMPER applied to each cached public
   // computation after the setup computes it.
@@ -791,9 +952,13 @@ class BasicCompiledSystem {
     return k;
   }
   // The realization the range lowering selected for a request, and the
-  // exclusive bound it proves.
+  // exclusive bound it proves: a compile's (a system loaded from a runtime
+  // file was not lowered, and has none).
   template <class F>
   const RangeRealization &realization(RangeHandle<F> h) const {
+    if (loaded_)
+      fail("realization: the system was loaded from a runtime file, which "
+           "holds no range realizations; compile the system");
     const auto *d =
         dynamic_cast<const Domain<F> *>(domains_.at(h.domain));
     if (d == nullptr) throw std::runtime_error("realization: not a domain of F");
@@ -809,6 +974,9 @@ class BasicCompiledSystem {
   // declared it). A name no request has, or two domains share, is an
   // error.
   const RangeRealization &realization(const std::string &nm) const {
+    if (loaded_)
+      fail("realization: the system was loaded from a runtime file, which "
+           "holds no range realizations; compile the system");
     const RangeRealization *found = nullptr;
     for (const DomainBase<S> *d : domains_) {
       bool lowered = false;
@@ -841,6 +1009,12 @@ class BasicCompiledSystem {
   friend std::unique_ptr<BasicCompiledSystem<FieldSet<H, Gs...>>>
   internal::compile_in_process(const BasicConstraintSystem<H, Gs...> &s,
                                const CompileOptions &options);
+  template <class H, class... Gs>
+  friend std::unique_ptr<BasicCompiledSystem<FieldSet<H, Gs...>>>
+  internal::load_runtime(const BasicConstraintSystem<H, Gs...> &s,
+                         const std::optional<CompileProfile> &p,
+                         const compiler::RuntimeFile &rt,
+                         const CompileOptions &options, bool relation);
   BasicCompiledSystem() = default;
 
   Space msg_space(size_t x) const {
@@ -876,8 +1050,8 @@ class BasicCompiledSystem {
   }
 
   std::string label_;
-  std::vector<Node> nodes_;
-  std::vector<Generator<S>> gens_;  // by node id
+  NodeList nodes_;
+  compiler::ChunkedList<Generator<S>> gens_;  // by node id
   CompilePlan plan_;
   size_t K_ = 0;
   std::vector<size_t> messages_;
@@ -888,6 +1062,7 @@ class BasicCompiledSystem {
   PlanRecords records_;
   std::string profile_name_;
   uint32_t profile_version_ = 0;
+  std::string param_set_;
   // The compile profile's proof format (CompileProfile::canonical_columns
   // and ::seal).
   bool canonical_columns_ = false;
@@ -897,15 +1072,23 @@ class BasicCompiledSystem {
   size_t runtime_bytes_ = 0;
   // The SHA-256 of the system's identity (its field set and label, the
   // compile profile's name, version, parameter set and proof-format
-  // switches, and each domain's field, profile and declarations) and the
-  // skeleton digest of the nodes after pad allocation, which a runtime file
-  // records and its loader checks (load).
+  // switches, and each domain's field, profile and declarations), which a
+  // runtime file records and its loader checks (load).
   std::vector<uint8_t> profile_identity_;
-  compiler::Sha256Digest skeleton_{};
+  // The relation's own nodes, [0, APP_PREFIX_), and the SHA-256 of their
+  // skeleton (internal::app_skeleton): a prover or verifier declares them,
+  // and a runtime file holds every later node.
+  size_t app_prefix_ = 0;
+  std::array<uint8_t, 32> app_skeleton_{};
+  // The SHA-256 of the realized program's bytes, which a runtime file
+  // records: it ties the file to the certified program.
+  compiler::Sha256Digest program_sha_{};
   // The bytes of the realized program the domains were built from
   // (ir::write_program), and the program program() decodes from them.
   std::vector<uint8_t> program_bytes_;
   mutable std::once_flag program_once_;
+  // The verifications' workspaces (BasicPrepared::verify_traced).
+  mutable parallel::WorkspacePool verify_workspaces_;
   mutable std::unique_ptr<const ir::Program> program_;
   // Cached public computations by the digest of node and dependencies.
   mutable std::map<std::vector<uint8_t>, typename S::Value> memo_;
@@ -919,6 +1102,9 @@ class BasicCompiledSystem {
   mutable std::shared_ptr<std::once_flag> shape_once_ =
       std::make_shared<std::once_flag>();
   mutable std::vector<std::pair<size_t, size_t>> shape_;
+  // The prover's value lifetimes (set_frees): empty in a system loaded
+  // for verifying only.
+  std::vector<std::vector<size_t>> frees_;
 };
 
 // ------------------------------------------------------------- compile --
@@ -960,6 +1146,77 @@ inline const char *kind_name(Kind k) {
   }
 }
 
+// The SHA-256 of the skeleton of the relation's own nodes N[0, PREFIX):
+// each one's kind, type, name, field, domain, length, shape and
+// dependencies, as the relation declares them before any lowering.
+inline std::array<uint8_t, 32> app_skeleton(const NodeList &N,
+                                            size_t prefix) {
+  std::vector<uint8_t> sk;
+  SHA256 sh;
+  put_u64(sk, prefix);
+  for (size_t id = 0; id < prefix; ++id) {
+    const Node &n = N[id];
+    if (sk.size() >= (size_t(1) << 20)) {
+      sh.Update(sk.data(), sk.size());
+      sk.clear();
+    }
+    put_u64(sk, static_cast<uint64_t>(n.kind) |
+                    (static_cast<uint64_t>(n.type.base) << 8) |
+                    (static_cast<uint64_t>(n.type.degree) << 16));
+    put_str(sk, n.name);
+    put_u64(sk, n.field);
+    put_u64(sk, static_cast<uint64_t>(n.domain + 1));
+    put_u64(sk, n.n);
+    put_u64(sk, n.shape.size());
+    for (size_t x : n.shape) put_u64(sk, x);
+    put_u64(sk, n.deps.size());
+    for (size_t d : n.deps) put_u64(sk, d);
+  }
+  sh.Update(sk.data(), sk.size());
+  std::array<uint8_t, 32> out{};
+  sh.DigestData(out.data());
+  return out;
+}
+
+// The SHA-256 of a system's identity: its field set and LABEL, the compile
+// profile LW (when it was lowered under one) and each of DOMAINS' field
+// and profile. A runtime file records it and its loader checks it.
+template <class S>
+std::vector<uint8_t> profile_identity(
+    const std::string &label, const std::optional<CompileProfile> &lw,
+    const std::vector<const DomainBase<S> *> &domains) {
+  std::vector<uint8_t> k;
+  put_str(k, typeid(S).name());
+  put_str(k, label);
+  put_u64(k, lw ? 1 : 0);
+  if (lw) {
+    put_str(k, lw->name);
+    put_u64(k, lw->version);
+    put_str(k, lw->param_set);
+    put_u64(k, lw->range.version);
+    put_str(k, lw->range.name);
+    put_u64(k, lw->odd_mac_field_bits);
+    put_u64(k, (lw->canonical_columns ? 1 : 0) | (lw->seal ? 2 : 0) |
+                   (lw->unsound_no_mac ? 4 : 0) |
+                   (lw->unsound_per_chunk_mac ? 8 : 0) |
+                   (lw->mac_modular_tail ? 16 : 0) |
+                   (lw->test_mac_unchecked_bits ? 32 : 0) |
+                   (lw->independent_mac_keys ? 64 : 0) |
+                   (lw->exponent_link ? 128 : 0));
+    put_u64(k, lw->test_mac_tail_dropped_rows.size());
+    for (size_t i : lw->test_mac_tail_dropped_rows) put_u64(k, i);
+    put_u64(k, lw->mac_bases.size());
+  }
+  put_u64(k, fork::kSealVersion);
+  put_u64(k, domains.size());
+  for (const auto &d : domains) d->describe_profile(k);
+  std::vector<uint8_t> hk(SHA256::kDigestSize);
+  SHA256 hi;
+  hi.Update(k.data(), k.size());
+  hi.DigestData(hk.data());
+  return hk;
+}
+
 }  // namespace internal
 
 // The compiled system refers to S's domains; S must outlive it. With
@@ -971,6 +1228,10 @@ std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> compile(
     const CompileOptions &options) {
   using S = FieldSet<Hash, Fs...>;
   using internal::kind_name;
+  // A runtime file in OPTIONS: the system is loaded from it.
+  if (options.runtime != nullptr)
+    return internal::load_runtime(s, s.lowered_with(), *options.runtime,
+                                  options);
   compiler::compile_times_system(s.system_name());
   GH_COMPILE_REGION("compile");
   std::optional<compiler::CompileRegion> phase_region;
@@ -984,12 +1245,25 @@ std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> compile(
   if (s.lowered_with()) {
     cs.profile_name_ = s.lowered_with()->name;
     cs.profile_version_ = s.lowered_with()->version;
+    cs.param_set_ = s.lowered_with()->param_set;
     cs.canonical_columns_ = s.lowered_with()->canonical_columns;
     cs.seal_ = s.lowered_with()->seal;
   }
   for (const auto &d : s.domains()) cs.domains_.push_back(d.get());
-  std::vector<Node> &N = cs.nodes_;
+  NodeList &N = cs.nodes_;
   const size_t n0 = N.size();
+  if (s.runtime_loaded())
+    fail("system " + s.system_name() + " was loaded from a runtime file: it "
+         "holds the relation's own nodes only, and no compile builds it");
+  // The relation's own nodes: those before the lowering, or all of an
+  // unlowered system's.
+  if (s.app_shape()) {
+    cs.app_prefix_ = s.app_shape()->first;
+    cs.app_skeleton_ = s.app_shape()->second;
+  } else {
+    cs.app_prefix_ = n0;
+    cs.app_skeleton_ = internal::app_skeleton(N, n0);
+  }
   if (!s.lowering_failure().empty())
     fail("an earlier lowering of this system failed: " + s.lowering_failure());
   {
@@ -1017,7 +1291,7 @@ std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> compile(
   // tested values. A declared test is never computed from its challenge.
   for (size_t id = 0; id < n0; ++id)
     if (N[id].kind == Kind::kChallenge)
-      for (size_t t : N[id].tests) {
+      for (size_t t : N[id].extras().tests) {
         std::set<size_t> a;
         std::vector<size_t> st{t};
         while (!st.empty()) {
@@ -1036,7 +1310,7 @@ std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> compile(
   compiler::PhasePlan pp = compiler::infer_phases(N, all_reads);
   std::vector<size_t> phase = pp.phase;
   for (size_t id = 0; id < n0; ++id)
-    if (N[id].kind == Kind::kChallenge) N[id].tests = pp.tests[id];
+    if (N[id].kind == Kind::kChallenge) N[id].set_extras().tests = pp.tests[id];
   // Challenges: each tests at least one value, and labels are distinct (each
   // label separates its own decoding stream; the transcript length-prefixes
   // it).
@@ -1044,7 +1318,7 @@ std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> compile(
     std::set<std::string> labels;
     for (size_t id = 0; id < n0; ++id) {
       if (N[id].kind != Kind::kChallenge) continue;
-      if (N[id].tests.empty())
+      if (N[id].extras().tests.empty())
         fail("challenge '" + N[id].name + "' tests no value: no constraint "
              "reads it with a prover-chosen value; declare what it tests "
              "with depends_on(...)");
@@ -1058,7 +1332,7 @@ std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> compile(
   // an earlier phase or, for a challenge, earlier in its own phase (the
   // challenges of a phase are drawn in declaration order).
   for (size_t id = 0; id < n0; ++id)
-    for (size_t x : N[id].excludes) {
+    for (size_t x : N[id].extras().excludes) {
       const Kind k = N[x].kind;
       const bool pub = k == Kind::kPublicInput || k == Kind::kConstant ||
                        k == Kind::kPublicCompute || k == Kind::kChallenge;
@@ -1129,7 +1403,7 @@ std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> compile(
   // cached public computation, a function of the statement: the verifier
   // checks it when it prepares the statement.
   for (size_t id = 0; id < n0; ++id) {
-    if (N[id].stmt_bound == 0) continue;
+    if (N[id].extras().stmt_bound == 0) continue;
     const bool input = N[id].kind == Kind::kPublicInput;
     const bool cached = N[id].kind == Kind::kPublicCompute && N[id].cached;
     if (!input && !cached)
@@ -1145,7 +1419,7 @@ std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> compile(
   // message is the prover's, not a challenge.
   for (size_t id = 0; id < n0; ++id) {
     if (N[id].kind != Kind::kPublicCompute || N[id].expression ||
-        N[id].origin != "application")
+        N[id].extras().origin != "application")
       continue;
     std::set<size_t> seen;
     std::vector<size_t> stack(N[id].deps.begin(), N[id].deps.end());
@@ -1361,7 +1635,7 @@ std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> compile(
   size_t K = 0;
   for (size_t id = 0; id < N.size(); ++id) K = std::max(K, phase[id]);
 
-  cs.gens_.resize(N.size());  // auto pads have no closures
+  cs.gens_.grow(N.size());  // auto pads have no closures
   cs.plan_.nodes = &cs.nodes_;
   cs.plan_.options = options;
   cs.plan_.phase = phase;
@@ -1417,124 +1691,18 @@ std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> compile(
       });
     return it->second;
   };
-  // The compile profile's identity, and the skeleton of the nodes after
-  // pad allocation (each node's kind, name, field, domain, length, type,
-  // phase, pad and dependencies): what a runtime file records of the system
-  // it holds, and its loader checks against the system loading it.
-  {
-    std::vector<uint8_t> &k = cs.profile_identity_;
-    const auto &lw = s.lowered_with();
-    put_str(k, typeid(S).name());
-    put_str(k, cs.label_);
-    put_u64(k, lw ? 1 : 0);
-    if (lw) {
-      put_str(k, lw->name);
-      put_u64(k, lw->version);
-      put_str(k, lw->param_set);
-      put_u64(k, lw->range.version);
-      put_str(k, lw->range.name);
-      put_u64(k, lw->odd_mac_field_bits);
-      put_u64(k, (lw->canonical_columns ? 1 : 0) | (lw->seal ? 2 : 0) |
-                     (lw->unsound_no_mac ? 4 : 0) |
-                     (lw->unsound_per_chunk_mac ? 8 : 0) |
-                     (lw->mac_modular_tail ? 16 : 0) |
-                     (lw->test_mac_unchecked_bits ? 32 : 0) |
-                     (lw->independent_mac_keys ? 64 : 0) |
-                     (lw->exponent_link ? 128 : 0));
-      put_u64(k, lw->test_mac_tail_dropped_rows.size());
-      for (size_t i : lw->test_mac_tail_dropped_rows) put_u64(k, i);
-      put_u64(k, lw->mac_bases.size());
-    }
-    put_u64(k, fork::kSealVersion);
-    put_u64(k, cs.domains_.size());
-    for (const auto &d : cs.domains_) d->describe_profile(k);
-    // Stored and compared as its SHA-256.
-    {
-      std::vector<uint8_t> hk(SHA256::kDigestSize);
-      SHA256 hi;
-      hi.Update(k.data(), k.size());
-      hi.DigestData(hk.data());
-      k = std::move(hk);
-    }
-    std::vector<uint8_t> sk;
-    SHA256 sh;
-    put_u64(sk, N.size());
-    for (size_t id = 0; id < N.size(); ++id) {
-      const Node &n = N[id];
-      if (sk.size() >= (size_t(1) << 20)) {
-        sh.Update(sk.data(), sk.size());
-        sk.clear();
-      }
-      put_u64(sk, static_cast<uint64_t>(n.kind) |
-                      (static_cast<uint64_t>(n.type.base) << 8) |
-                      (static_cast<uint64_t>(n.type.degree) << 16));
-      put_str(sk, n.name);
-      put_u64(sk, n.field);
-      put_u64(sk, static_cast<uint64_t>(n.domain + 1));
-      put_u64(sk, n.n);
-      put_u64(sk, phase[id]);
-      put_u64(sk, static_cast<uint64_t>(pad_of[id] + 1));
-      put_u64(sk, n.deps.size());
-      for (size_t d : n.deps) put_u64(sk, d);
-    }
-    sh.Update(sk.data(), sk.size());
-    sh.DigestData(cs.skeleton_.data());
-  }
+  // The compile profile's identity, which a runtime file records and its
+  // loader checks against the system loading it.
+  cs.profile_identity_ =
+      internal::profile_identity<S>(cs.label_, s.lowered_with(), cs.domains_);
 
-  // Loading (OPTIONS.runtime): the runtime file's header names this
-  // system, under this profile and compiler, with these nodes; its realized
-  // program and its domains' stored state build the domains, and the
-  // system takes its digest. Any mismatch refuses the file.
-  const compiler::RuntimeFile *rt = options.runtime.get();
-  // The realized program the domains are built from (the runtime file's
-  // when loading).
+  // The realized program the domains are built from.
   std::shared_ptr<const ir::Program> program;
-  std::vector<uint8_t> program_bytes;
-  if (rt != nullptr) {
-    phase_region.reset();
-    phase_region.emplace(compiler::compile_times_on() ? "runtime file" : "");
-    auto refuse = [&](const std::string &why) {
-      throw RuntimeFileError("runtime file for system " + s.system_name() +
-                             ": " + why);
-    };
-    // The rate run's request scan (diagnostics::Options::rate_requests)
-    // records what the placement rule asks, which a load does not run.
-    if (!diagnostics::options().rate_requests.empty())
-      refuse("a rate request scan needs a compile, not a load");
-    compiler::ByteReader h = rt->at("header").reader();
-    const std::string compiler_digest = h.str();
-    const std::vector<uint8_t> identity = h.blob();
-    const uint8_t *skeleton = h.bytes(SHA256::kDigestSize);
-    const uint64_t nodes = h.u64();
-    cs.digest_ = h.blob();
-    if (!h.done() || skeleton == nullptr) refuse("a malformed header");
-    if (compiler_digest != kCompilerDigest)
-      refuse("written by another compiler build (compiler digest " +
-             compiler_digest + ", this build's " + kCompilerDigest + ")");
-    if (identity != cs.profile_identity_)
-      refuse("written for another system, field set, compile profile, domain "
-             "profile or declarations");
-    if (nodes != N.size() ||
-        std::memcmp(skeleton, cs.skeleton_.data(), SHA256::kDigestSize) != 0)
-      refuse("written for another relation (its nodes differ from the "
-             "system's)");
-    if (cs.digest_.size() != Hash::kDigestSize) refuse("a malformed digest");
-    {
-      GH_COMPILE_REGION("read realized program");
-      const auto &e = rt->at("program");
-      auto bytes = compiler::zstd_unpack(e.ptr(), e.size);
-      if (!bytes) refuse("its realized program does not decompress");
-      auto prog = ir::read_program(*bytes);
-      if (!prog) refuse("its realized program does not read");
-      if (prog->realizations.size() != cs.domains_.size())
-        refuse("another number of domains");
-      program = std::make_shared<const ir::Program>(std::move(*prog));
-      program_bytes = std::move(*bytes);
-    }
-  }
 
-  // Builds each domain, from PROG when given (DomainSource; otherwise its
-  // compiler decides and emits), and marks the bit views nobody reads.
+  // Builds each domain: from PROG when given (DomainSource) or by its
+  // compiler, which decides and emits. Then marks the bit views and the
+  // derived values nobody reads (a circuit reads a derived value through
+  // its definition).
   auto build_domains = [&](const ir::Program *prog,
                            const std::vector<std::unique_ptr<
                                CompiledDomainBase<S>>> *donors = nullptr) {
@@ -1545,8 +1713,7 @@ std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> compile(
       GH_COMPILE_REGION("domain " + cs.domains_[i]->name);
       const DomainSource src{prog, i,
                              donors == nullptr ? nullptr
-                                               : (*donors).at(i).get(),
-                             rt, "domain" + std::to_string(i) + "."};
+                                               : (*donors).at(i).get()};
       cs.compiled_.push_back(
           cs.domains_[i]->compile(cs.plan_, prog == nullptr ? nullptr : &src));
     }
@@ -1556,7 +1723,8 @@ std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> compile(
     for (const Node &n : N)
       for (size_t d : n.deps) read.insert(d);
     for (size_t id = 0; id < N.size(); ++id)
-      if (N[id].kind == Kind::kBitView && !read.count(id))
+      if ((N[id].kind == Kind::kBitView || N[id].kind == Kind::kDerived) &&
+          !read.count(id))
         cs.plan_.mark_unread(id);
   };
   // Why some domain did not build from the program ("" when all did).
@@ -1594,16 +1762,7 @@ std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> compile(
   };
   phase_region.reset();
   phase_region.emplace(compiler::compile_times_on() ? "domains" : "");
-  // Loading builds every domain from the runtime file's program and
-  // stored state; one that does not fit refuses the file.
-  if (rt != nullptr) {
-    build_domains(program.get());
-    if (const std::string why = misfit(); !why.empty())
-      throw RuntimeFileError("runtime file for system " + s.system_name() +
-                             ": " + why);
-  } else {
-    compile_fresh();
-  }
+  compile_fresh();
   phase_region.reset();
   phase_region.emplace(compiler::compile_times_on() ? "back" : "");
 
@@ -1709,10 +1868,10 @@ std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> compile(
       // without one keeps its description.
       put_u64(descr, static_cast<uint64_t>(n.type.base) |
                          (static_cast<uint64_t>(n.type.degree) << 8) |
-                         (n.stmt_bound != 0 ? uint64_t(1) << 24 : 0));
-      if (n.stmt_bound != 0) {
-        put_u64(descr, static_cast<uint64_t>(n.stmt_bound));
-        put_u64(descr, static_cast<uint64_t>(n.stmt_bound >> 64));
+                         (n.extras().stmt_bound != 0 ? uint64_t(1) << 24 : 0));
+      if (n.extras().stmt_bound != 0) {
+        put_u64(descr, static_cast<uint64_t>(n.extras().stmt_bound));
+        put_u64(descr, static_cast<uint64_t>(n.extras().stmt_bound >> 64));
       }
       put_u64(descr, phase[id]);
       put_u64(descr, static_cast<uint64_t>(pad_of[id] + 1));
@@ -1729,17 +1888,18 @@ std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> compile(
       if (n.msg_range != 0) put_u64(descr, n.msg_range);
       put_u64(descr, n.deps.size());
       for (size_t d : n.deps) put_u64(descr, d);
-      put_u64(descr, n.tests.size());
-      for (size_t t : n.tests) put_u64(descr, t);
-      put_str(descr, n.sampler);
+      put_u64(descr, n.extras().tests.size());
+      for (size_t t : n.extras().tests) put_u64(descr, t);
+      put_str(descr, n.extras().sampler);
       // The values a challenge's excluded set reads: only for the sampler
       // "field-minus-tables", so every other description is unchanged.
-      if (!n.excludes.empty()) {
-        put_u64(descr, n.excludes.size());
-        for (size_t x : n.excludes) put_u64(descr, x);
+      if (!n.extras().excludes.empty()) {
+        put_u64(descr, n.extras().excludes.size());
+        for (size_t x : n.extras().excludes) put_u64(descr, x);
       }
-      put_u64(descr, n.descr.size());
-      descr.insert(descr.end(), n.descr.begin(), n.descr.end());
+      const std::vector<uint8_t> &own = n.extras().descr;
+      put_u64(descr, own.size());
+      descr.insert(descr.end(), own.begin(), own.end());
       if (n.kind == Kind::kPublicInput) cs.public_inputs_.push_back(id);
     }
     for (const auto &c : cs.compiled_) {
@@ -1800,26 +1960,18 @@ std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> compile(
   };
   phase_region.reset();
   phase_region.emplace(compiler::compile_times_on() ? "describe and digest" : "");
-  // A loaded system takes the runtime file's digest (read above): it is
-  // the digest of the system the file was written from.
-  if (rt == nullptr) {
-    describe();
-  } else {
-    cs.public_inputs_.clear();
-    for (size_t id = 0; id < N.size(); ++id)
-      if (N[id].kind == Kind::kPublicInput) cs.public_inputs_.push_back(id);
-  }
+  describe();
   phase_region.reset();
 
   // The system keeps the realized program's bytes, not the program: the
   // domains are built, and a prover or verifier reads it no more.
-  cs.loaded_ = rt != nullptr;
-  cs.program_bytes_ =
-      rt != nullptr ? std::move(program_bytes) : ir::write_program(*program);
+  cs.program_bytes_ = ir::write_program(*program);
+  cs.program_sha_ = compiler::sha256_of(cs.program_bytes_.data(),
+                                        cs.program_bytes_.size());
   program.reset();
   if (compiler::compile_times_on())
-    std::fprintf(stderr, "GH_RUNTIME system=%s outcome=%s\n",
-                 s.system_name().c_str(), rt != nullptr ? "loaded" : "compiled");
+    std::fprintf(stderr, "GH_RUNTIME system=%s outcome=compiled\n",
+                 s.system_name().c_str());
   phase_region.emplace(compiler::compile_times_on() ? "report" : "");
   // Compile report.
   std::ostringstream o;
@@ -1888,7 +2040,8 @@ std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> compile(
              n.kind != Kind::kHostInput)
       o << " type=" << type_name(n.type);
     if (n.cached) o << " cached (setup)";
-    if (n.stmt_bound != 0) o << " bound=" << bound_str(n.stmt_bound);
+    if (n.extras().stmt_bound != 0)
+      o << " bound=" << bound_str(n.extras().stmt_bound);
     // Subfield membership comes from the domain's relative packing and its
     // subfield step; a domain without them commits no subfield cell.
     const bool subfield =
@@ -1901,7 +2054,7 @@ std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> compile(
     o << " phase=" << phase[id];
     if (cs.plan_.late(id)) o << " LATE pad=" << pad_of[id];
     if (n.kind == Kind::kChallenge) {
-      o << " sampler=" << n.sampler << " field=";
+      o << " sampler=" << n.extras().sampler << " field=";
       const DomainBase<S> *fd = nullptr;
       for (const DomainBase<S> *d : cs.domains_)
         if (d->field_id == n.field && d->fobj == n.fobj) {
@@ -1912,9 +2065,9 @@ std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> compile(
         o << fd->field_name();
       else
         o << "#" << n.field;
-      o << " by=" << n.origin << " tests=";
-      for (size_t i = 0; i < n.tests.size(); ++i)
-        o << (i ? "," : "") << n.tests[i];
+      o << " by=" << n.extras().origin << " tests=";
+      for (size_t i = 0; i < n.extras().tests.size(); ++i)
+        o << (i ? "," : "") << n.extras().tests[i];
     }
     o << "\n";
   }
@@ -1929,6 +2082,7 @@ std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> compile(
   if (diagnostics::options().compile_report)
     std::fprintf(stderr, "GH_REPORT_BEGIN\n%sGH_REPORT_END\n",
                  cs.report_.c_str());
+  cs.set_frees();
   return owner;
 }
 
@@ -1945,14 +2099,9 @@ std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> compile_in_process(
   const RuntimeDirectory &rd = runtime_directory();
   if (options.runtime == nullptr && !rd.dir.empty()) {
     const std::string path = runtime_path(rd.dir, s.system_name());
-    if (rd.load) {
-      CompileOptions o = options;
-      o.runtime = std::make_shared<const compiler::RuntimeFile>(
-          compiler::RuntimeFile::read(path));
-      auto cs = compile(s, o);
-      cs->runtime_bytes_ = o.runtime->file_size();
-      return cs;
-    }
+    if (rd.load)
+      return load_runtime(s, s.lowered_with(),
+                          compiler::RuntimeFile::read(path), options);
     auto cs = compile(s, options);
     cs->runtime_bytes_ = write_runtime_file(*cs, path);
     return cs;
@@ -1960,10 +2109,9 @@ std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> compile_in_process(
   if (options.runtime == nullptr &&
       compiler::test_switches().runtime_roundtrip) {
     const auto fresh = compile(s, options);
-    CompileOptions o = options;
-    o.runtime = std::make_shared<const compiler::RuntimeFile>(
-        compiler::RuntimeFile::parse(runtime_file(*fresh).bytes()));
-    return compile(s, o);
+    return load_runtime(
+        s, s.lowered_with(),
+        compiler::RuntimeFile::parse(runtime_file(*fresh).bytes()), options);
   }
   return compile(s, options);
 }
@@ -1986,6 +2134,29 @@ std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> compile(
     BasicConstraintSystem<Hash, Fs...> &s, const CompileProfile &p,
     const CompileOptions &options) {
   using S = FieldSet<Hash, Fs...>;
+  // A runtime file in OPTIONS: the system is loaded from it, not lowered
+  // or compiled (load_runtime).
+  if (options.runtime != nullptr) {
+    auto cs = internal::load_runtime(s, std::optional<CompileProfile>(p),
+                                     *options.runtime, options);
+    // A system that declares only the relation's own nodes is a prover's
+    // or verifier's: no compile lowers it.
+    if (!s.app_shape()) s.mark_runtime_loaded();
+    return cs;
+  }
+  // Under the process's runtime-file directory in its load mode
+  // (compile_options.h), an unlowered system loads its file from there.
+  {
+    const RuntimeDirectory &rd = runtime_directory();
+    if (!rd.dir.empty() && rd.load && !s.profile_) {
+      auto cs = internal::load_runtime(
+          s, std::optional<CompileProfile>(p),
+          compiler::RuntimeFile::read(runtime_path(rd.dir, s.system_name())),
+          options);
+      s.mark_runtime_loaded();
+      return cs;
+    }
+  }
   if (!s.failure_.empty())
     fail("an earlier lowering of this system failed: " + s.failure_);
   if (s.profile_) {
@@ -2045,7 +2216,13 @@ std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> compile(
            " range requests and " + std::to_string(s.pending_equalities()) +
            " equalities declared since are not lowered");
   } else {
+    if (s.runtime_loaded())
+      fail("system " + s.system_name() + " was loaded from a runtime file: "
+           "it holds the relation's own nodes only, and no compile lowers it");
     s.profile_ = p;
+    s.app_shape_.emplace(
+        s.graph().nodes.size(),
+        internal::app_skeleton(s.graph().nodes, s.graph().nodes.size()));
     compiler::compile_times_system(s.system_name());
     GH_COMPILE_REGION("lowering");
     try {
@@ -2113,46 +2290,624 @@ std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> compile(
 // ------------------------------------------------------- runtime file --
 //
 // The explicit artifact model: a compile step compiles the system and
-// writes its runtime file (write_runtime_file); a prover or verifier builds
-// the same relation (its nodes and closures, which no file can hold) and
-// loads the file by path (load), with no compile in between. Nothing looks
-// a file up: a caller names the file it loads, and tests and benches
-// compile afresh or write their own.
+// writes its runtime file (write_runtime_file); a prover or verifier
+// declares the relation's own nodes and closures (which no file can hold)
+// and loads the file by path (load), with no lowering or compile in
+// between. Nothing looks a file up: a caller names the file it loads, and
+// tests and benches compile afresh or write their own.
 //
-// What the file holds (compiler/runtime_file.h's sections): "header", the
-// compiler digest, the profile identity (the field set, the system's label
-// and the compile profile), the skeleton digest of the nodes after pad
-// allocation, their count and the system digest; "program", the realized
-// program (zstd); and per domain its stored state
+// What the file holds (compiler/runtime_file.h's sections; runtime_file
+// below): the header, the nodes and plan past the relation's own
+// declarations, the generators the lowering declared (as recipes,
+// compiler/recipes.h), and per domain its stored state
 // (CompiledDomainBase::runtime_sections).
 //
 // What the loader checks: the file's integrity (runtime_file.h: its
 // container, directory, every section's size and SHA-256, its kind and
 // format), that this build's compiler digest is the file's, that the
-// profile identity is the loading system's, that the loading system's
-// skeleton is the file's, and that every domain builds from its stored
-// state. Any failure is a RuntimeFileError: a file is used whole or not at
+// profile identity is the loading system's, that the loading system's own
+// nodes have the file's count and skeleton, and that every recipe and
+// domain builds from its stored state. Any failure is a RuntimeFileError: a file is used whole or not at
 // all. The system then takes the file's digest, which the transcript
 // absorbs; the file is trusted to be the compiler's output for the
 // relation (an authentic file is a distribution concern).
 
-// The runtime file of the compiled system CS.
+// The parts of a node, the plan and the records a runtime file holds,
+// field objects aside (internal::RuntimeFields).
+template <class A>
+void state_fields(A &a, Type &t) {
+  a(t.base, t.degree);
+}
+template <class A>
+void state_fields(A &a, CoordDegrees &c) {
+  a(c.n, c.u, c.v);
+}
+// The node N and its extras X as the runtime file holds them. Its
+// description (NodeExtras::descr) feeds the system digest alone, which the
+// file's header holds, so the file keeps none.
+template <class A>
+void node_fields(A &a, Node &n, NodeExtras &x) {
+  a(n.kind, n.name, n.domain, n.field, n.n, n.type, n.deps, x.tests,
+    n.masked_by, n.pad_space, n.pad_degree, n.auto_pad, n.zero_pad, n.key_pad,
+    n.msg_range, n.copy_keeps_space, n.copy_same_field, x.sampler,
+    x.excludes, x.origin, n.shape, n.auto_view, n.cached,
+    x.stmt_bound, n.expression, x.challenge_degrees, n.realization);
+}
+template <class A>
+void state_fields(A &a, Node &n) {
+  NodeExtras x;
+  if (!a.reading()) x = n.extras();
+  node_fields(a, n, x);
+  if (a.reading() && !x.unset()) n.set_extras() = std::move(x);
+}
+template <class A>
+void state_fields(A &a, CompilePlan::PhaseCharge &c) {
+  a(c.label, c.phase, c.field, c.exact, c.excluded);
+}
+template <class A>
+void state_fields(A &a, PlanRecords::MacKeys &m) {
+  a(m.name, m.domain, m.nch, m.independent);
+}
+template <class A>
+void state_fields(A &a, PlanRecords::Link::Pratt &x) {
+  a(x.p, x.a, x.factors);
+}
+template <class A>
+void state_fields(A &a, PlanRecords::Link &l) {
+  a(l.name, l.a_domain, l.h_domain, l.shared, l.trees, l.exact, l.xh, l.xa,
+    l.mask, l.mask_bits, l.otp, l.bits, l.coords, l.qbits, l.group_bits,
+    l.stride, l.generator, l.order_factors, l.order_primes);
+}
+template <class A>
+void state_fields(A &a, PlanRecords::Mac::Group &g) {
+  a(g.first, g.count, g.bound);
+}
+// A MAC's record without its tail rows' sides (rows_lhs, rows_rhs: the
+// plan export's, which a loaded system refuses).
+template <class A>
+void state_fields(A &a, PlanRecords::Mac &m) {
+  a(m.name, m.tag_domain, m.acc_domain, m.challenge, m.xh, m.xa, m.tag, m.pad,
+    m.blind, m.key, m.powers, m.h_predicate, m.h_circuit, m.width, m.nch,
+    m.taps, m.members, m.conv_max, m.acc_max, m.tail, m.groups, m.modular,
+    m.quotient, m.quotient_message, m.carry, m.rows);
+}
+template <class A>
+void state_fields(A &a, PlanRecords::Mod &m) {
+  a(m.name, m.form, m.m, m.qmax, m.radix, m.top, m.dmax, m.table, m.k,
+    m.groups, m.unit_ranges, m.group_bound, m.final_quotient, m.qlo,
+    m.quotient, m.group_digits, m.residues, m.digits);
+}
+template <class A>
+void state_fields(A &a, PlanRecords::Excluded &x) {
+  a(x.challenge, x.range);
+}
+template <class A>
+void state_fields(A &a, PlanRecords::Lowered &x) {
+  a(x.name, x.first, x.end);
+}
+template <class A>
+void state_fields(A &a, PlanRecords::Gadget &x) {
+  a(x.name, x.kind, x.domain, x.params);
+}
+template <class A>
+void state_fields(A &a, PlanRecords::Selection &x) {
+  a(x.name, x.domain, x.challenge, x.kind, x.candidates, x.outputs, x.width,
+    x.bound);
+}
+template <class A>
+void state_fields(A &a, PlanRecords::SampleInBall &x) {
+  a(x.name, x.domain, x.challenge, x.tau);
+}
+template <class A>
+void state_fields(A &a, PlanRecords::Permutation &x) {
+  a(x.name, x.domain, x.challenge, x.arity, x.left, x.right, x.const_records);
+}
+template <class A>
+void state_fields(A &a, PlanRecords::FilteredPermutation::Window &x) {
+  a(x.name, x.len, x.first, x.last);
+}
+template <class A>
+void state_fields(A &a, PlanRecords::FilteredPermutation &x) {
+  a(x.name, x.domain, x.message, x.offset_field, x.challenge, x.message_len,
+    x.position_bits, x.message_records, x.window_records, x.windows);
+}
+template <class A>
+void state_fields(A &a, PlanRecords::TableSelection::Leaf &x) {
+  a(x.offset, x.n, x.ntt, x.natural, x.psi);
+}
+template <class A>
+void state_fields(A &a, PlanRecords::TableSelection &x) {
+  a(x.pred, x.leaves, x.blocks, x.rows, x.bits, x.index);
+}
+template <class A>
+void state_fields(A &a, PlanRecords::Charge &x) {
+  a(x.label, x.degree, x.exact);
+}
+template <class A>
+void state_fields(A &a, PlanRecords::PhaseGrind &x) {
+  a(x.phase, x.bits);
+}
+template <class A>
+void state_fields(A &a, PlanRecords::MemberCheck &x) {
+  a(x.member, x.check, x.offset, x.bytes, x.args);
+}
+// The records a runtime file holds: those a compiled system's readers
+// (the report's figures, the round target's, tests) take, without the
+// exporters' alone (source metadata, the modular equalities, spectral
+// convolutions, lookups, modular rows and derivations, which hold the
+// lowering's expressions; a loaded system refuses the exports).
+template <class A>
+void state_fields(A &a, PlanRecords &r) {
+  a(r.excluded, r.lowered, r.links, r.macs, r.mods, r.gadgets, r.selections,
+    r.table_selections, r.sample_in_balls, r.permutations,
+    r.filtered_permutations, r.charges, r.phase_grinds,
+    r.mac_keys, r.member_checks);
+}
+
+namespace internal {
+
+// The field objects of a runtime file's nodes, each by what holds it: none
+// (a host input), domain K, the process (process_field of its field type:
+// the odd MAC's field), or the relation's own node K (a field object the
+// relation holds outside its domains, such as a bare MAC field). A load
+// resolves each to the loading system's object.
+template <class S>
+class RuntimeFields {
+ public:
+  struct Ref {
+    size_t field = 0;
+    uint8_t kind = 0;
+    size_t k = 0;
+    template <class A>
+    void fields(A &a) {
+      a(field, kind, k);
+    }
+  };
+  enum : uint8_t { kNone = 0, kDomain = 1, kProcess = 2, kOwnNode = 3 };
+
+  // OWN: the relation's own nodes (the first app prefix nodes), of the
+  // writing or the loading system.
+  RuntimeFields(const std::vector<const DomainBase<S> *> &domains,
+                const NodeList &own, size_t nown)
+      : domains_(domains), own_(own), nown_(nown) {}
+
+  // Writing: the index of the field object FOBJ of field FIELD, which
+  // WHAT holds.
+  size_t index(size_t field, const void *fobj, const std::string &what) {
+    const auto it = at_.find(fobj);
+    if (it != at_.end()) return it->second;
+    Ref r{field, kNone, 0};
+    if (fobj != nullptr) {
+      bool found = false;
+      for (size_t k = 0; k < domains_.size() && !found; ++k)
+        if (domains_[k]->fobj == fobj && domains_[k]->field_id == field) {
+          r.kind = kDomain;
+          r.k = k;
+          found = true;
+        }
+      if (!found && process(field) == fobj) {
+        r.kind = kProcess;
+        found = true;
+      }
+      for (size_t k = 0; k < nown_ && !found; ++k)
+        if (own_[k].fobj == fobj && own_[k].field == field) {
+          r.kind = kOwnNode;
+          r.k = k;
+          found = true;
+        }
+      if (!found)
+        fail("runtime file: the field object of " + what + " (field " +
+             std::to_string(field) +
+             ") belongs to no domain and is not the process's field of its "
+             "type");
+    }
+    at_.emplace(fobj, refs.size());
+    refs.push_back(r);
+    objs.push_back(fobj);
+    return refs.size() - 1;
+  }
+  // Reading: each of REFS' objects in the loading system.
+  void resolve() {
+    objs.clear();
+    for (const Ref &r : refs) {
+      const void *o = nullptr;
+      if (r.kind == kDomain) {
+        if (r.k >= domains_.size() || domains_[r.k]->field_id != r.field)
+          throw RuntimeFileError(
+              "runtime file: a field object of a domain the system lacks");
+        o = domains_[r.k]->fobj;
+      } else if (r.kind == kProcess) {
+        if (r.field >= S::kFields || (o = process(r.field)) == nullptr)
+          throw RuntimeFileError(
+              "runtime file: a process field this system cannot hold");
+      } else if (r.kind == kOwnNode) {
+        if (r.k >= nown_ || own_[r.k].field != r.field)
+          throw RuntimeFileError(
+              "runtime file: a field object of a node the relation lacks");
+        o = own_[r.k].fobj;
+      } else if (r.kind != kNone) {
+        throw RuntimeFileError("runtime file: a field object of no kind");
+      }
+      objs.push_back(o);
+    }
+  }
+  const void *at(size_t i) const {
+    if (i >= objs.size())
+      throw RuntimeFileError("runtime file: a field index past its table");
+    return objs[i];
+  }
+
+  std::vector<Ref> refs;
+  std::vector<const void *> objs;
+
+ private:
+  static const void *process(size_t field) {
+    return S::dispatch(field, [](auto tag) -> const void * {
+      using F = typename decltype(tag)::type;
+      return process_field<F>();
+    });
+  }
+  const std::vector<const DomainBase<S> *> &domains_;
+  const NodeList &own_;
+  size_t nown_ = 0;
+  std::map<const void *, size_t> at_;
+};
+
+// What a runtime file's "system" section holds: the nodes (each one's
+// field object by its index in FIELDS), the plan the compile inferred, the
+// messages, the public inputs, the report and the records a runtime reads.
+template <class S>
+struct SystemState {
+  std::vector<typename RuntimeFields<S>::Ref> fields;
+  NodeList nodes;
+  std::vector<size_t> node_field;
+  std::vector<size_t> phase;
+  std::vector<long> pad_of;
+  std::vector<CompilePlan::PhaseCharge> charges;
+  std::vector<size_t> charge_field;
+  std::vector<PlanRecords::MacKeys> mac_keys;
+  std::set<size_t> bound, unread;
+  size_t K = 0;
+  std::vector<size_t> messages, public_inputs;
+  std::string report;
+  PlanRecords records;
+  template <class A>
+  void fields_io(A &a) {
+    a(fields, nodes, node_field, phase, pad_of, charges, charge_field,
+      mac_keys, bound, unread, K, messages, public_inputs, report, records);
+  }
+};
+
+}  // namespace internal
+
+// The runtime file of the compiled system CS: "header" (the compiler
+// digest, the profile identity, the relation's own nodes' count and
+// skeleton digest, the node count, the system digest and the realized
+// program's SHA-256), "system"
+// (internal::SystemState), "recipes" (the generators of the nodes past the
+// relation's own, each by its recipe, compiler/recipes.h, after the
+// operator tables they read) and each domain's stored state
+// (CompiledDomainBase::runtime_sections). A loaded system holds no recipe,
+// so CS is a compiled one.
 template <class S>
 compiler::RuntimeFile runtime_file(const BasicCompiledSystem<S> &cs) {
+  if (cs.loaded_)
+    fail("runtime file: a system loaded from a runtime file writes none");
   compiler::RuntimeFile f;
-  std::vector<uint8_t> h;
-  put_str(h, kCompilerDigest);
-  compiler::put_blob(h, cs.profile_identity_);
-  h.insert(h.end(), cs.skeleton_.begin(), cs.skeleton_.end());
-  put_u64(h, cs.nodes_.size());
-  compiler::put_blob(h, cs.digest_);
-  f.add("header", compiler::RuntimeRole::kBoth, std::move(h));
-  f.add("program", compiler::RuntimeRole::kBoth,
-        compiler::zstd_pack(cs.program_bytes_));
+  const NodeList &N = cs.nodes_;
+  {
+    std::vector<uint8_t> h;
+    put_str(h, kCompilerDigest);
+    compiler::put_blob(h, cs.profile_identity_);
+    put_u64(h, cs.app_prefix_);
+    h.insert(h.end(), cs.app_skeleton_.begin(), cs.app_skeleton_.end());
+    put_u64(h, N.size());
+    compiler::put_blob(h, cs.digest_);
+    h.insert(h.end(), cs.program_sha_.begin(), cs.program_sha_.end());
+    f.add("header", compiler::RuntimeRole::kBoth, std::move(h));
+  }
+  internal::RuntimeFields<S> fields(cs.domains_, N, cs.app_prefix_);
+  {
+    internal::SystemState<S> st;
+    st.nodes = N;
+    for (Node &n : st.nodes) {
+      st.node_field.push_back(
+          fields.index(n.field, n.fobj, "node '" + n.name + "'"));
+      n.fobj = nullptr;
+    }
+    st.phase = cs.plan_.phase;
+    st.pad_of = cs.plan_.pad_of;
+    st.charges = cs.plan_.charges;
+    for (auto &c : st.charges) {
+      st.charge_field.push_back(fields.index(c.field, c.fobj, "a charge"));
+      c.fobj = nullptr;
+    }
+    st.mac_keys = cs.plan_.mac_keys;
+    st.bound = cs.plan_.bound;
+    st.unread = cs.plan_.unread;
+    st.K = cs.K_;
+    st.messages = cs.messages_;
+    st.public_inputs = cs.public_inputs_;
+    st.report = cs.report_;
+    st.records = cs.records_;
+    st.fields = fields.refs;
+    std::vector<uint8_t> b;
+    compiler::StateIo<> a(b);
+    st.fields_io(a);
+    f.add("system", compiler::RuntimeRole::kBoth, compiler::zstd_pack(b));
+  }
+  // The generators: past the relation's own, each node's recipe, empty
+  // for a node with none (a pad: the core draws it); among the relation's
+  // own, each public value's (which a verifier that declares no relation
+  // reads), and the names of the public values whose generator has none.
+  {
+    compiler::RecipeTables t;
+    std::vector<uint8_t> gens;
+    compiler::StateIo<> g(gens);
+    std::vector<std::string> unheld;
+    for (size_t id = 0; id < N.size(); ++id) {
+      const Generator<S> &gen = cs.gens_.at(id);
+      const bool own = id < cs.app_prefix_;
+      std::vector<uint8_t> r;
+      if (own && !is_public(N[id].kind)) {
+        // A private value's generator: the prover's, from its relation.
+      } else if (gen.recipe() != nullptr) {
+        compiler::save_recipe(r, *gen.recipe(), t);
+      } else if (gen.has_closure()) {
+        if (!own)
+          fail("runtime file: the generator of '" + N[id].name +
+               "', a value the lowering declares, has no recipe "
+               "(compiler/recipes.h), so a runtime file cannot hold it");
+        unheld.push_back(N[id].name);
+      }
+      g(r);
+    }
+    std::vector<uint8_t> b;
+    compiler::StateIo<> a(b);
+    size_t ntables = 0;
+    for (const void *o : fields.objs) ntables += t.has(o) ? 1 : 0;
+    a(ntables);
+    for (size_t i = 0; i < fields.objs.size(); ++i) {
+      const void *o = fields.objs[i];
+      if (!t.has(o)) continue;
+      std::vector<uint8_t> tb;
+      S::dispatch(fields.refs[i].field, [&](auto tag) {
+        using F = typename decltype(tag)::type;
+        t.ops(*static_cast<const F *>(o)).save(tb);
+      });
+      size_t at = i;
+      a(at, tb);
+    }
+    a(gens, unheld);
+    f.add("recipes", compiler::RuntimeRole::kBoth, compiler::zstd_pack(b));
+  }
   for (size_t d = 0; d < cs.compiled_.size(); ++d)
     cs.compiled_[d]->runtime_sections(f, "domain" + std::to_string(d) + ".");
   return f;
 }
+
+namespace internal {
+
+// Loads S from the runtime file RT: S declares the relation's own nodes
+// (lowered under P, or not lowered at all), and the file holds the rest:
+// the later nodes and their generators, the plan, and each domain's
+// stored state. No lowering, phase inference or domain compile runs.
+template <class Hash, class... Fs>
+std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> load_runtime(
+    const BasicConstraintSystem<Hash, Fs...> &s,
+    const std::optional<CompileProfile> &p, const compiler::RuntimeFile &rt,
+    const CompileOptions &options, bool relation) {
+  using S = FieldSet<Hash, Fs...>;
+  compiler::compile_times_system(s.system_name());
+  GH_COMPILE_REGION("runtime file");
+  auto refuse = [&](const std::string &why) {
+    throw RuntimeFileError("runtime file for system " + s.system_name() +
+                           ": " + why);
+  };
+  // The rate run's request scan (diagnostics::Options::rate_requests)
+  // records what the placement rule asks, which a load does not run.
+  if (!diagnostics::options().rate_requests.empty())
+    refuse("a rate request scan needs a compile, not a load");
+  auto section = [&](const std::string &name) {
+    const auto &e = rt.at(name);
+    auto bytes = compiler::zstd_unpack(e.ptr(), e.size);
+    if (!bytes) refuse("its section '" + name + "' does not decompress");
+    return std::move(*bytes);
+  };
+  std::unique_ptr<BasicCompiledSystem<S>> owner(new BasicCompiledSystem<S>);
+  BasicCompiledSystem<S> &cs = *owner;
+  cs.label_ = "gordiehowe:" + s.system_name();
+  if (p) {
+    cs.profile_name_ = p->name;
+    cs.profile_version_ = p->version;
+    cs.param_set_ = p->param_set;
+    cs.canonical_columns_ = p->canonical_columns;
+    cs.seal_ = p->seal;
+  }
+  for (const auto &d : s.domains()) cs.domains_.push_back(d.get());
+  cs.profile_identity_ = profile_identity<S>(cs.label_, p, cs.domains_);
+  // The relation's own nodes, as S declares them (none when S declares
+  // its domains only).
+  const BasicGraph<S> &G = s.graph();
+  if (!relation && !G.nodes.empty())
+    refuse("a system loaded without its relation declares its domains "
+           "only, and this one declares " +
+           std::to_string(G.nodes.size()) + " values");
+  if (s.app_shape()) {
+    cs.app_prefix_ = s.app_shape()->first;
+    cs.app_skeleton_ = s.app_shape()->second;
+  } else {
+    cs.app_prefix_ = G.nodes.size();
+    cs.app_skeleton_ = app_skeleton(G.nodes, cs.app_prefix_);
+  }
+
+  // The header names this compiler, this system under this profile, and
+  // this relation's own nodes.
+  compiler::ByteReader h = rt.at("header").reader();
+  const std::string compiler_digest = h.str();
+  const std::vector<uint8_t> identity = h.blob();
+  const uint64_t prefix = h.u64();
+  const uint8_t *skeleton = h.bytes(SHA256::kDigestSize);
+  const uint64_t nodes = h.u64();
+  cs.digest_ = h.blob();
+  const uint8_t *program_sha = h.bytes(SHA256::kDigestSize);
+  if (!h.done() || skeleton == nullptr || program_sha == nullptr)
+    refuse("a malformed header");
+  std::memcpy(cs.program_sha_.data(), program_sha, SHA256::kDigestSize);
+  if (compiler_digest != kCompilerDigest)
+    refuse("written by another compiler build (compiler digest " +
+           compiler_digest + ", this build's " + kCompilerDigest + ")");
+  if (identity != cs.profile_identity_)
+    refuse("written for another system, field set, compile profile or "
+           "domain profile");
+  // Without the relation, the file's own nodes are the relation's.
+  if (!relation) {
+    cs.app_prefix_ = prefix;
+    std::memcpy(cs.app_skeleton_.data(), skeleton, SHA256::kDigestSize);
+  }
+  if (prefix != cs.app_prefix_)
+    refuse("written for a relation of " + std::to_string(prefix) +
+           " own nodes; the system declares " +
+           std::to_string(cs.app_prefix_));
+  if (std::memcmp(skeleton, cs.app_skeleton_.data(), SHA256::kDigestSize) !=
+      0)
+    refuse("written for another relation (its own nodes differ from the "
+           "system's)");
+  if (nodes < prefix) refuse("fewer nodes than the relation's own");
+  if (cs.digest_.size() != Hash::kDigestSize) refuse("a malformed digest");
+
+  // The nodes, the plan, the messages and the records.
+  RuntimeFields<S> fields(cs.domains_, G.nodes,
+                          relation ? size_t(prefix) : 0);
+  {
+    const AlignedBytes b = section("system");
+    compiler::ByteReader in(b.data(), b.size());
+    compiler::StateIo<> a(in);
+    SystemState<S> st;
+    st.fields_io(a);
+    if (!in.done()) refuse("its system section does not read");
+    if (st.nodes.size() != nodes || st.node_field.size() != nodes ||
+        st.phase.size() != nodes || st.pad_of.size() != nodes ||
+        st.charge_field.size() != st.charges.size())
+      refuse("its system section does not match its nodes");
+    fields.refs = std::move(st.fields);
+    fields.resolve();
+    for (size_t id = 0; id < nodes; ++id)
+      st.nodes[id].fobj = fields.at(st.node_field[id]);
+    for (size_t i = 0; i < st.charges.size(); ++i)
+      st.charges[i].fobj = fields.at(st.charge_field[i]);
+    cs.nodes_ = std::move(st.nodes);
+    cs.plan_.nodes = &cs.nodes_;
+    cs.plan_.options = options;
+    cs.plan_.phase = std::move(st.phase);
+    cs.plan_.pad_of = std::move(st.pad_of);
+    cs.plan_.charges = std::move(st.charges);
+    cs.plan_.mac_keys = std::move(st.mac_keys);
+    cs.plan_.bound = std::move(st.bound);
+    for (size_t id : st.unread) cs.plan_.mark_unread(id);
+    cs.K_ = st.K;
+    cs.messages_ = std::move(st.messages);
+    cs.public_inputs_ = std::move(st.public_inputs);
+    cs.report_ = std::move(st.report);
+    cs.records_ = std::move(st.records);
+    // The phases' grinds (CompilePlan::phase_grind), from the records: a
+    // prover writes, and a verifier checks, each ground phase's nonce from
+    // them. A grind of up to the transcript's most bits (kMaxGrindBits)
+    // loads, the same limit the compiler's round target takes.
+    for (const auto &g : cs.records_.phase_grinds)
+      if (g.phase == 0 || g.phase > cs.K_ || g.bits == 0 ||
+          g.bits > kMaxGrindBits ||
+          !cs.plan_.phase_grind.emplace(g.phase, g.bits).second)
+        refuse("its grind of phase " + std::to_string(g.phase) +
+               " is no grind of a phase");
+  }
+
+  // The generators: the relation's own from S, the rest from their
+  // recipes, built over the loaded nodes; without the relation, its public
+  // values' from their recipes too.
+  cs.gens_.grow(nodes);
+  if (relation)
+    for (size_t id = 0; id < cs.app_prefix_; ++id)
+      cs.gens_[id] = G.gens.at(id);
+  {
+    const AlignedBytes b = section("recipes");
+    compiler::ByteReader in(b.data(), b.size());
+    compiler::StateIo<> a(in);
+    Graph g;
+    g.nodes = std::move(cs.nodes_);
+    const NodeList &N = g.nodes;
+    compiler::RecipeTables t;
+    t.node_field = [&N](size_t id) { return N.at(id).fobj; };
+    t.node_n = [&N](size_t id) { return N.at(id).n; };
+    size_t ntables = 0;
+    a(ntables);
+    for (size_t i = 0; i < ntables && in.ok(); ++i) {
+      size_t at = 0;
+      std::vector<uint8_t> tb;
+      a(at, tb);
+      if (!in.ok()) break;
+      const void *o = fields.at(at);
+      if (o == nullptr) refuse("an operator table of no field");
+      compiler::ByteReader tin(tb);
+      S::dispatch(fields.refs[at].field, [&](auto tag) {
+        using F = typename decltype(tag)::type;
+        t.ops(*static_cast<const F *>(o))
+            .load(*static_cast<const F *>(o), tin,
+                  {t.node_n, t.node_field});
+      });
+      if (!tin.done()) refuse("an operator table does not read");
+    }
+    std::vector<uint8_t> gens;
+    std::vector<std::string> unheld;
+    a(gens, unheld);
+    if (!in.done()) refuse("its recipes section does not read");
+    if (!relation && !unheld.empty())
+      refuse("the public value '" + unheld.front() +
+             "' has a generator with no recipe (compiler/recipes.h), so a "
+             "system loaded without its relation cannot compute it");
+    compiler::ByteReader gin(gens);
+    compiler::StateIo<> ga(gin);
+    for (size_t id = 0; id < nodes; ++id) {
+      std::vector<uint8_t> r;
+      ga(r);
+      if (!gin.ok()) refuse("its recipes do not read");
+      if (r.empty() || (relation && id < cs.app_prefix_)) continue;
+      const Node &n = N[id];
+      if (n.fobj == nullptr) refuse("a recipe of a value with no field");
+      compiler::ByteReader rin(r);
+      S::dispatch(n.field, [&](auto tag) {
+        using F = typename decltype(tag)::type;
+        const F &f = *static_cast<const F *>(n.fobj);
+        // The generator keeps what it reads of the recipe.
+        const auto rec = compiler::load_recipe<F>(f, rin, t);
+        cs.gens_[id] =
+            wrap_generator<S>(rec->gen(compiler::RecipeEnv{&g, id}));
+      });
+      if (!rin.done()) refuse("the recipe of '" + n.name + "' does not read");
+    }
+    if (!gin.done()) refuse("its recipes do not read");
+    cs.nodes_ = std::move(g.nodes);
+    cs.plan_.nodes = &cs.nodes_;
+  }
+
+  // Each domain from its stored state.
+  for (size_t i = 0; i < cs.domains_.size(); ++i) {
+    GH_COMPILE_REGION("domain " + cs.domains_[i]->name);
+    cs.compiled_.push_back(cs.domains_[i]->load(
+        cs.plan_, rt, "domain" + std::to_string(i) + ".",
+        relation ? compiler::RuntimeRole::kBoth
+                 : compiler::RuntimeRole::kVerifier));
+  }
+  if (relation) cs.set_frees();
+  cs.loaded_ = true;
+  cs.runtime_bytes_ = rt.file_size();
+  if (compiler::compile_times_on())
+    std::fprintf(stderr, "GH_RUNTIME system=%s outcome=loaded\n",
+                 s.system_name().c_str());
+  return owner;
+}
+
+}  // namespace internal
 
 // Writes CS's runtime file to PATH (creating its directory); returns the
 // file's size. A RuntimeFileError when it cannot.
@@ -2164,10 +2919,11 @@ size_t write_runtime_file(const BasicCompiledSystem<S> &cs,
   return f.file_size();
 }
 
-// Lowers S under P (as compile does) and loads it from the runtime file
-// at PATH, which the compile step wrote for the same relation, profile and
-// compiler build. A RuntimeFileError when the file is unreadable, malformed,
-// corrupted, of another format, or another system's.
+// Loads S, which declares the relation's own nodes and is not lowered,
+// from the runtime file at PATH, which the compile step wrote for the same
+// relation, profile P and compiler build (internal::load_runtime). A
+// RuntimeFileError when the file is unreadable, malformed, corrupted, of
+// another format, or another system's.
 template <class Hash, class... Fs>
 std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> load(
     BasicConstraintSystem<Hash, Fs...> &s, const CompileProfile &p,
@@ -2175,6 +2931,104 @@ std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> load(
   options.runtime = std::make_shared<const compiler::RuntimeFile>(
       compiler::RuntimeFile::read(path));
   return compile(s, p, options);
+}
+
+// The statement ST of CS as bytes: per public input, its name and its
+// bytes (a Bytes statement's) or its elements in their field's encoding.
+// read_statement assigns them by name to a system loaded from the same
+// runtime file (a verifier's, load_verifier, which holds no handles).
+template <class S>
+std::vector<uint8_t> statement_bytes(const BasicCompiledSystem<S> &cs,
+                                     const BasicAssignment<S> &st) {
+  std::vector<uint8_t> out;
+  const auto &N = cs.nodes();
+  for (size_t id : cs.public_inputs()) {
+    const Node &n = N[id];
+    put_str(out, n.name);
+    std::vector<uint8_t> b;
+    if (n.type.base == Base::kBytes) {
+      const auto *v = st.find_bytes(id);
+      if (v == nullptr)
+        throw std::runtime_error("statement value '" + n.name + "' missing");
+      b = *v;
+    } else {
+      const auto *v = st.find(id);
+      if (v == nullptr)
+        throw std::runtime_error("statement value '" + n.name + "' missing");
+      with_field<S>(n, [&](const auto &f) {
+        using F = std::decay_t<decltype(f)>;
+        const auto &e = S::template get<F>(*v);
+        b.resize(e.size() * F::kBytes);
+        for (size_t i = 0; i < e.size(); ++i)
+          f.to_bytes_field(&b[i * F::kBytes], e[i]);
+        return 0;
+      });
+    }
+    compiler::put_blob(out, b);
+  }
+  return out;
+}
+template <class S>
+BasicAssignment<S> read_statement(const BasicCompiledSystem<S> &cs,
+                                  const std::vector<uint8_t> &bytes) {
+  const auto &N = cs.nodes();
+  std::map<std::string, size_t> by_name;
+  for (size_t id : cs.public_inputs()) by_name.emplace(N[id].name, id);
+  BasicAssignment<S> st;
+  compiler::ByteReader in(bytes);
+  while (in.ok() && !in.done()) {
+    const std::string name = in.str();
+    std::vector<uint8_t> b = in.blob();
+    if (!in.ok()) break;
+    const auto it = by_name.find(name);
+    if (it == by_name.end())
+      throw std::runtime_error("statement: no public input named '" + name +
+                               "'");
+    const Node &n = N[it->second];
+    if (n.type.base == Base::kBytes) {
+      st.set_bytes(it->second, std::move(b));
+      continue;
+    }
+    with_field<S>(n, [&](const auto &f) {
+      using F = std::decay_t<decltype(f)>;
+      if (b.size() % F::kBytes != 0)
+        throw std::runtime_error("statement value '" + name +
+                                 "': not whole elements");
+      std::vector<typename F::Elt> e(b.size() / F::kBytes);
+      for (size_t i = 0; i < e.size(); ++i) {
+        const auto x = f.of_bytes_field(&b[i * F::kBytes]);
+        if (!x)
+          throw std::runtime_error("statement value '" + name +
+                                   "': an element out of its field");
+        e[i] = *x;
+      }
+      st.set_value(it->second, S::template wrap<F>(std::move(e)));
+      return 0;
+    });
+  }
+  if (!in.done()) throw std::runtime_error("statement: malformed bytes");
+  return st;
+}
+
+// Loads a verifier's system from the runtime file at PATH: S declares the
+// system's domains only (its name and each domain's field and profile, as
+// the relation declares them) and runs no relation code; the file holds
+// every value, and the public values' generators come from their recipes
+// (compiler/recipes.h). The statement is assigned by node name
+// (BasicAssignment::set_named). The loaded system reads S's domains, so S
+// outlives it. P is the compile profile the system was lowered under (the
+// default CompileProfile for one compiled without a profile). A
+// RuntimeFileError as for load, and when a public value of the relation
+// has a generator with no recipe.
+template <class Hash, class... Fs>
+std::unique_ptr<BasicCompiledSystem<FieldSet<Hash, Fs...>>> load_verifier(
+    const BasicConstraintSystem<Hash, Fs...> &s, const CompileProfile &p,
+    const std::string &path, CompileOptions options = {}) {
+  const compiler::RuntimeFile rt = compiler::RuntimeFile::read(path);
+  auto cs = internal::load_runtime(s, std::optional<CompileProfile>(p), rt,
+                                   options, false);
+  s.mark_runtime_loaded();
+  return cs;
 }
 
 // ------------------------------------------------------------- runtime --
@@ -2235,8 +3089,8 @@ class BasicPrepared {
           using F = std::decay_t<decltype(f)>;
           return Value(S::template wrap<F>(pack_bytes(f, *b)));
         });
-        if (cs.gens_[id].accepts_bytes)
-          reject(n, cs.gens_[id].accepts_bytes(*b));
+        if (cs.gens_[id].accepts_bytes())
+          reject(n, cs.gens_[id].accepts_bytes()(*b));
         continue;
       }
       const Value *v = st.find(id);
@@ -2249,8 +3103,8 @@ class BasicPrepared {
         return FieldValues<F>::in_type(f, S::template get<F>(*v), n.type);
       });
       if (!typed) reject(n, kRejected);
-      if (cs.gens_[id].accepts) reject(n, cs.gens_[id].accepts(*v));
-      if (n.stmt_bound != 0 && !below(n, *v)) reject(n, kRejected);
+      if (cs.gens_[id].accepts()) reject(n, cs.gens_[id].accepts()(*v));
+      if (n.extras().stmt_bound != 0 && !below(n, *v)) reject(n, kRejected);
     }
   }
 
@@ -2259,7 +3113,8 @@ class BasicPrepared {
   bool below(const Node &n, const Value &x) const {
     return with_field<S>(n, [&](const auto &f) {
       using F = std::decay_t<decltype(f)>;
-      return FieldValues<F>::below(f, S::template get<F>(x), n.stmt_bound);
+      return FieldValues<F>::below(f, S::template get<F>(x),
+                                   n.extras().stmt_bound);
     });
   }
 
@@ -2273,8 +3128,8 @@ class BasicPrepared {
     for (const auto &[id, x] : statement_) v.v[id] = x;
     v.bytes = bytes_;
     for (size_t id = 0; id < N.size(); ++id) {
-      if (N[id].kind == Kind::kConstant && cs_.gens_[id].eval)
-        v.v[id] = cs_.gens_[id].eval(v);
+      if (N[id].kind == Kind::kConstant && cs_.gens_[id].eval())
+        v.v[id] = cs_.gens_[id].eval()(v);
       if (!N[id].cached) continue;
       const auto tn = Clock::now();
       Hash h;
@@ -2297,7 +3152,7 @@ class BasicPrepared {
         // A computation that refuses the statement: a malformed statement,
         // not memoized.
         try {
-          x = cs_.gens_[id].eval(v);
+          x = cs_.gens_[id].eval()(v);
         } catch (const StatementRefused &) {
           rejected_ = N[id].name;
           rejected_row_ = SIZE_MAX;
@@ -2324,7 +3179,7 @@ class BasicPrepared {
         tampered_.push_back(std::move(x));
       }
       // A cached value outside its statement bound: a malformed statement.
-      if (N[id].stmt_bound != 0 && !below(N[id], *cached_[id])) {
+      if (N[id].extras().stmt_bound != 0 && !below(N[id], *cached_[id])) {
         rejected_ = N[id].name;
         rejected_row_ = SIZE_MAX;
         break;
@@ -2344,6 +3199,9 @@ class BasicPrepared {
   const std::string &rejected_statement() const { return rejected_; }
   size_t rejected_row() const { return rejected_row_; }
 
+  // A proof of the prepared statement with the private inputs PRIV, which
+  // the prover reads in place throughout the call: PRIV must not be
+  // modified or destroyed until prove returns.
   std::vector<uint8_t> prove(const Assignment &priv, RandomEngine &caller_rng,
                              const ProveOptions &opt = {}) const {
     // The fixed_seed seam: one seeded stream per proof.
@@ -2422,13 +3280,14 @@ class BasicPrepared {
       if (N[id].kind != Kind::kPrivateInput) continue;
       const Value *x = priv.find(id);
       if (x == nullptr) throw std::runtime_error("missing private input");
-      v.v[id] = *x;
+      // Read in place from PRIV, which outlives the proof.
+      v.held[id] = x;
       // Tests only (tamper_unchecked): a private input that is not of its
       // declared type reaches the commitment.
       if (opt.tamper_unchecked)
-        check_size(id, v.v[id]);
+        check_size(id, *x);
       else
-        check_value(id, v.v[id]);
+        check_value(id, *x);
     }
     if (profiling::generator_times)
       profiling::generator_times->add("<private inputs>", "input", ms(ti));
@@ -2436,6 +3295,7 @@ class BasicPrepared {
       const WitnessRun run;
       evaluate(0, v, /*prover=*/true, opt, Part::kPrivate);
     }
+    free_stage(v, 0, opt);
     times.witness += ms(t0);
     gens.reset();
     sec.reset();
@@ -2489,6 +3349,7 @@ class BasicPrepared {
       }
       times.domain_commit[d] += ms(td);
     }, commit_first());
+    free_stage(v, 1, opt);
     sec.reset();
     sec.emplace("gh.p.commit_write_ldt", "main", 0, 0);
     for (size_t d = 0; d < provers.size(); ++d) {
@@ -2512,7 +3373,7 @@ class BasicPrepared {
       if (const unsigned w = cs_.phase_grind(k); w != 0) {
         profiling::Session gs("gh.p.grind", "main", k, w);
         auto nonce = tp.grind(w);
-        if (!nonce.has_value() || !tp.ground(nonce->data(), w))
+        if (!nonce.has_value() || !tp.ground_searched(nonce->data(), w))
           throw std::runtime_error("prover: phase " + std::to_string(k) +
                                    "'s grind found no nonce");
         nonces[k] = std::move(*nonce);
@@ -2529,6 +3390,7 @@ class BasicPrepared {
       times.prove += late;
       t0 = Clock::now();
       absorb_messages(k, v, tp);
+      free_stage(v, 1 + k, opt);
       times.prove += ms(t0);
     }
     // The prover's check that the predicates hold covers the range requests
@@ -2714,6 +3576,48 @@ class BasicPrepared {
     profiling::Session all("gh.v.all", "main", 0, 0);
     const auto pool = make_pool(multithreaded);
     parallel::Scope par_scope(pool.get());
+    // The verification's workspace (util/parallel.h), which the system
+    // keeps from one verification to the next: each domain's reductions and
+    // opening take their large arrays from it in turn
+    // (DomainVerifierBase::workspace), so that a phase writes the pages an
+    // earlier one wrote. It holds every array that is live at once
+    // (VerifyWorkspace), so that none takes storage of its own
+    // (parallel::Workspace::spills): under the pool, where the domains run
+    // together, every domain's arrays and the chunks' that run at once;
+    // with one thread, one domain's at a time, or, with a link (whose
+    // reductions all run before the openings), every domain's kept arrays
+    // and one domain's phase. A row's transpose run lives only while its
+    // chunk runs it, and its operators open no parallel loop, so a thread
+    // runs one row at a time: at once run at most the pool's threads and
+    // the calling one, each a different row, and at most parallel::kChunks
+    // chunks of each domain, so the largest rows of each domain (ROWS)
+    // and the largest of those, one per thread. Room no array writes costs
+    // no resident memory: the storage's pages fault in as they are written.
+    const bool linked_ws = !cs_.records().links.empty();
+    size_t ws_bytes = 0, kept = 0, phase = 0, serial = 0;
+    std::vector<size_t> rows;
+    for (const auto &c : cs_.compiled_) {
+      const VerifyWorkspace w = c->verify_workspace();
+      serial = std::max(serial, w.serial);
+      rows.insert(rows.end(), w.rows.begin(), w.rows.end());
+      if (pool != nullptr) {
+        ws_bytes += w.kept + w.phase;
+      } else if (linked_ws) {
+        kept += w.kept;
+        phase = std::max(phase, w.phase);
+      } else {
+        ws_bytes = std::max(ws_bytes, w.kept + w.phase);
+      }
+    }
+    ws_bytes += kept + phase;
+    if (pool == nullptr) {
+      ws_bytes += serial;
+    } else {
+      std::sort(rows.begin(), rows.end(), std::greater<>());
+      for (size_t i = 0; i < rows.size() && i < pool->size() + 1; ++i)
+        ws_bytes += rows[i];
+    }
+    const auto ws = cs_.verify_workspaces_.lease(ws_bytes);
     const auto &N = cs_.nodes_;
     ValueStore<S> v(N.size());
     const auto t_parse = Clock::now();
@@ -2750,6 +3654,7 @@ class BasicPrepared {
     double parse = ms(t_parse);
     std::vector<std::unique_ptr<DomainVerifierBase<S>>> vs;
     for (const auto &c : cs_.compiled_) vs.push_back(c->verifier());
+    for (auto &d : vs) d->workspace(&*ws);
     if (trace != nullptr) {
       check(trace->domains.size() == vs.size(),
             "a verifier trace has one entry per domain");
@@ -2982,6 +3887,47 @@ class BasicPrepared {
   // challenge may read as much as one point does.
   // Returns the label of a challenge whose stream ran past its budget, or
   // "".
+  // Frees the values no stage after stage S reads
+  // (BasicCompiledSystem::set_frees), and in the debug build
+  // GH_POISON_FREED after stage 0 the test seam's
+  // (ProveOptions::free_early).
+  void free_stage(ValueStore<S> &v, size_t s,
+                  [[maybe_unused]] const ProveOptions &opt) const {
+    if (cs_.frees_.empty())
+      throw std::logic_error("prover: a system loaded for verifying only");
+    for (size_t id : cs_.frees_.at(s)) release(v, id);
+#ifdef GH_POISON_FREED
+    if (s == 0)
+      for (size_t id : opt.free_early) release(v, id);
+#endif
+  }
+  // Frees the value of node ID, its elements, packed bits and bytes. The
+  // debug build GH_POISON_FREED instead overwrites each in place, so that
+  // a later read, on any thread and through a pointer kept from before,
+  // finds wrong values (and a wrong proof) rather than freed memory.
+  void release(ValueStore<S> &v, size_t id) const {
+    if (v.held[id] != nullptr) return;
+#ifdef GH_POISON_FREED
+    with_field<S>(cs_.nodes_[id], [&](const auto &f) {
+      using F = std::decay_t<decltype(f)>;
+      if (v.v[id].index() == S::template index<F>())
+        for (auto &e : S::template get<F>(v.v[id]))
+          e = f.of_scalar(0x5a);
+    });
+    if (v.packed_bits.find(id) != nullptr)
+      for (uint64_t &w : v.packed_bits[id]) w = 0xa5a5a5a5a5a5a5a5ull;
+    if (auto b = v.bytes.find(id); b != v.bytes.end())
+      for (uint8_t &x : b->second) x = 0xa5;
+#else
+    v.v[id] = Value{};
+    if (v.packed_bits.find(id) != nullptr) {
+      std::vector<uint64_t>().swap(v.packed_bits[id]);
+      v.packed_bits.erase(id);
+    }
+    v.bytes.erase(id);
+#endif
+  }
+
   std::string challenges(size_t k, ValueStore<S> &v, Transcript &t) const {
     for (size_t id = 0; id < cs_.nodes_.size(); ++id) {
       const Node &n = cs_.nodes_[id];
@@ -2989,10 +3935,10 @@ class BasicPrepared {
       const size_t before = t.stats().read_bytes;
       const auto pre = cs_.prefix_.find(n.name);
       if (pre == cs_.prefix_.end()) {
-        v.v[id] = cs_.gens_[id].sample(t, v);
+        v.v[id] = cs_.gens_[id].sample()(t, v);
       } else {
         PrefixedStream ps(pre->second, t);
-        v.v[id] = cs_.gens_[id].sample(ps, v);
+        v.v[id] = cs_.gens_[id].sample()(ps, v);
         cs_.drawn_[n.name] = {v.v[id], ps.read()};
       }
       // A stream read past its budget (fs_stream_budget) is an exhausted
@@ -3028,12 +3974,12 @@ class BasicPrepared {
       const auto tn = timed ? Clock::now() : Clock::time_point{};
       switch (n.kind) {
         case Kind::kConstant:
-          v.v[id] = cs_.gens_[id].eval(v);
+          v.v[id] = cs_.gens_[id].eval()(v);
           check_size(id, v.v[id]);
           break;
         case Kind::kPublicCompute: {
           if (n.cached) break;  // computed in the setup
-          v.v[id] = cs_.gens_[id].eval(v);
+          v.v[id] = cs_.gens_[id].eval()(v);
           check_size(id, v.v[id]);
           const bool typed = with_field<S>(n, [&](const auto &f) {
             using F = std::decay_t<decltype(f)>;
@@ -3049,26 +3995,81 @@ class BasicPrepared {
         case Kind::kPublicMessage:
           v.v[id] = v.msg[n.deps.at(0)];
           break;
+        case Kind::kBitView: {
+          // Its sole value, the packed canonical bits of its words.
+          if (!prover || cs_.plan_.is_unread(id)) break;
+          const auto tg = profiling::generator_times ? profiling::Clock::now()
+                                                     : profiling::Clock::time_point{};
+          v.packed_bits.hold_sole(id, cs_.gens_[id].bits()(v), n.n, 1);
+          if (profiling::generator_times)
+            profiling::generator_times->add(n.name, "bitview",
+                                            profiling::elapsed(tg));
+          // Tests only: a tamper reads and changes the view's elements,
+          // which then are its value (commit's fill and later readers read
+          // them).
+          if (opt.tamper) {
+            v.v[id] = with_field<S>(n, [&](const auto &f) {
+              using F = std::decay_t<decltype(f)>;
+              return S::template wrap<F>(
+                  unpack_bits(f, *v.sole_bits(id), n.n));
+            });
+            v.packed_bits.erase(id);
+            opt.tamper(id, v.v[id]);
+            if (opt.tamper_unchecked)
+              check_size(id, v.v[id]);
+            else
+              check_value(id, v.v[id]);
+          }
+          break;
+        }
         case Kind::kAdvice:
         case Kind::kDerived:
-        case Kind::kBitView:
-        case Kind::kPadCopy:
+        case Kind::kPadCopy: {
           if (!prover || cs_.plan_.is_unread(id)) break;
-          if (profiling::generator_times) {
-            const auto tg = profiling::Clock::now();
-            v.v[id] = cs_.gens_[id].eval(v);
-            static const char *const kinds[] = {"advice", "derived",
-                                                "bitview", "padcopy"};
-            profiling::generator_times->add(
-                n.name,
-                kinds[n.kind == Kind::kAdvice    ? 0
-                      : n.kind == Kind::kDerived ? 1
-                      : n.kind == Kind::kBitView ? 2
-                                                 : 3],
-                profiling::elapsed(tg));
+          static const char *const kinds[] = {"advice", "derived", "padcopy"};
+          const char *kind = kinds[n.kind == Kind::kAdvice    ? 0
+                                   : n.kind == Kind::kDerived ? 1
+                                                              : 2];
+          const auto tg = profiling::generator_times ? profiling::Clock::now()
+                                                     : profiling::Clock::time_point{};
+          const Generator<S> &gen = cs_.gens_[id];
+          if (gen.bits()) {
+            // Words stored as their bits (word_bits_eval), 16 to a word:
+            // the node's sole value, canonical words of the designated
+            // subfield. A test's tamper changes elements: the node then
+            // holds its words as elements.
+            if (cs_.plan_.late(id))
+              throw std::logic_error("value '" + n.name +
+                                     "': words stored as bits are late");
+            std::vector<uint64_t> b = gen.bits()(v);
+            if (!opt.tamper) {
+              v.packed_bits.hold_sole(id, std::move(b), n.n, 16);
+              if (profiling::generator_times)
+                profiling::generator_times->add(n.name, kind,
+                                                profiling::elapsed(tg));
+              break;
+            }
+            v.v[id] = with_field<S>(n, [&](const auto &f) {
+              using F = std::decay_t<decltype(f)>;
+              std::vector<typename F::Elt> w(n.n);
+              if constexpr (F::kCharacteristicTwo) {
+                if (b.size() != (16 * n.n + 63) / 64)
+                  throw std::logic_error("value '" + n.name +
+                                         "': stored bits of another length");
+                pack_words(word_packer(f), b.data(), n.n, w.data());
+              } else {
+                throw std::logic_error("value '" + n.name +
+                                       "': words stored as bits outside "
+                                       "characteristic 2");
+              }
+              return S::template wrap<F>(std::move(w));
+            });
           } else {
-            v.v[id] = cs_.gens_[id].eval(v);
+            v.v[id] = gen.eval()(v);
           }
+          if (profiling::generator_times)
+            profiling::generator_times->add(n.name, kind,
+                                            profiling::elapsed(tg));
           if (n.kind != Kind::kDerived) {
             if (opt.tamper) {
               opt.tamper(id, v.v[id]);
@@ -3109,6 +4110,7 @@ class BasicPrepared {
             });
           }
           break;
+        }
         default:
           break;
       }

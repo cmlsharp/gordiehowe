@@ -126,7 +126,7 @@ void prove_verify_matches_host_witness() {
   EXPECT_EQ(av("signature.w"), f.old.w());
   // w''s digits in the planner's table.
   {
-    const auto &rw = f.c->realization("signature.w");
+    const auto &rw = f.t.cs.realization("signature.w");
     EXPECT_EQ(examples::mldsa::support::realized_digits(av, "signature.w", "d",
                                                         rw.k),
               w_limbs<S>(f.old, uint64_t(rw.table), rw.k));
@@ -153,7 +153,7 @@ void prove_verify_matches_host_witness() {
   EXPECT_EQ(av("hint.slack"), hint.slack);
   // The z digits: the shifted coefficient and its complement, in the
   // planner's table.
-  const auto &rz = f.c->realization("norm.z");
+  const auto &rz = f.t.cs.realization("norm.z");
   EXPECT_EQ(examples::mldsa::support::realized_digits(av, "norm.z", "d", rz.k),
             z_limbs<S>(f.old, false, uint64_t(rz.table), rz.k));
   EXPECT_EQ(examples::mldsa::support::realized_digits(av, "norm.z", "h", rz.k),
@@ -223,7 +223,7 @@ void tamper_rejected() {
   // quotient unchanged).
   EXPECT_TRUE(f.rejects(add_a("signature.relation.q", 7, 1)));
   {
-    const auto &rq = f.c->realization("signature.relation.q");
+    const auto &rq = f.t.cs.realization("signature.relation.q");
     ASSERT_GE(rq.k, 3u);
     const int64_t T = int64_t(rq.table);
     EXPECT_TRUE(
@@ -231,12 +231,12 @@ void tamper_rejected() {
                        add_a("range.signature.relation.q.d2", 7, -7))));
   }
   // Signature relation: a digit of w' out of the table, w' unchanged.
-  const int64_t Tw = int64_t(f.c->realization("signature.w").table);
+  const int64_t Tw = int64_t(f.t.cs.realization("signature.w").table);
   EXPECT_TRUE(f.rejects(both(add_a("range.signature.w.d0", 11, Tw),
                              add_a("range.signature.w.d1", 11, -1))));
   // Norm: the digits of z + (bound - 1) with a low digit out of the table
   // (the value unchanged).
-  const int64_t Tz = int64_t(f.c->realization("norm.z").table);
+  const int64_t Tz = int64_t(f.t.cs.realization("norm.z").table);
   EXPECT_TRUE(f.rejects(both(add_a("range.norm.z.d0", 3, Tz),
                              add_a("range.norm.z.d1", 3, -1))));
   // Norm: a coefficient at the bound, every value from the honest

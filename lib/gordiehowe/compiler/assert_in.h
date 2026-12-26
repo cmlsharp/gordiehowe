@@ -93,7 +93,7 @@ std::optional<typename F::Elt> fixed_kappa(const F &f) {
 // subfield, by structure (in_subfield_expr).
 template <class F>
 bool rows_in_subfield(const F &f, const InTable<F> &t,
-                      const std::vector<Node> &N) {
+                      const NodeList &N) {
   std::string why;
   return in_subfield_expr<F>(
       f, t.committed, [&](size_t id) { return N.at(id).type; }, why,
@@ -101,6 +101,104 @@ bool rows_in_subfield(const F &f, const InTable<F> &t,
 }
 
 // One table of a domain's requests, and how it packs.
+// assert_in's closures as data (recipes.h's RecipeFn).
+namespace in_recipes {
+
+// The multiplicities of a table's rows among the records of its requests
+// (first match counts): the roots ROOTS of a ClosureExprs (the requests'
+// records, M_k rows each, then the table's rows), R rows of A columns.
+template <class F>
+struct Counts {
+  struct Params {
+    std::vector<ExprPtr<F>> roots;
+    std::string what;
+    std::vector<size_t> ms;
+    size_t r = 0, a = 0;
+    template <class IO>
+    void fields(IO &io) {
+      io(roots, what, ms, r, a);
+    }
+  };
+  static auto make(const Params &p, const F &f, const RecipeEnv &) {
+    using Elt = typename F::Elt;
+    const ClosureExprs<F> ce(p.roots, p.what);
+    const size_t nd = ce.deps().size();
+    const F *pf = &f;
+    const size_t R = p.r, A = p.a;
+    const std::vector<size_t> ms = p.ms;
+    return [ce, nd, pf, R, A,
+            ms](const std::vector<const std::vector<Elt> *> &in) {
+      const F &f = *pf;
+      std::vector<const std::vector<Elt> *> dv(in.begin(),
+                                               in.begin() + long(nd));
+      std::vector<Elt> rec;
+      for (size_t k = 0; k < ms.size(); ++k) {
+        const std::vector<Elt> rk = ce.eval(f, k, dv);
+        rec.insert(rec.end(), rk.begin(), rk.end());
+      }
+      const std::vector<Elt> rows = ce.eval(f, ms.size(), dv);
+      const std::vector<uint64_t> cnt =
+          lib::table::table_internal::first_match_counts(
+              rec.size() / A, R, [&](size_t t, size_t j) {
+                uint64_t eq = 1;
+                for (size_t c = 0; c < A; ++c)
+                  eq &= ct::equal(rec[t * A + c], rows[j * A + c]);
+                return eq;
+              });
+      std::vector<Elt> out(R);
+      for (size_t j = 0; j < R; ++j) out[j] = f.of_scalar(cnt[j]);
+      return out;
+    };
+  }
+};
+
+// gamma^0 .. gamma^(N - 1).
+template <class F>
+struct Powers {
+  struct Params {
+    size_t n = 0;
+    template <class IO>
+    void fields(IO &io) {
+      io(n);
+    }
+  };
+  static auto make(const Params &p, const F &f, const RecipeEnv &) {
+    const F *pf = &f;
+    const size_t n = p.n;
+    return [pf, n](const std::vector<typename F::Elt> &g) {
+      return powers_of(*pf, g[0], n);
+    };
+  }
+};
+
+// LogUp's alpha: outside the range tables' rows [0, T_max), T_max the
+// range lowering's (TMAX, set after this declaration; 0: no table).
+template <class F>
+struct Alpha {
+  struct Params {
+    std::shared_ptr<Bound> tmax;
+    template <class IO>
+    void fields(IO &io) {
+      Bound v = tmax ? *tmax : Bound(0);
+      io(v);
+      if (io.reading()) tmax = std::make_shared<Bound>(v);
+    }
+  };
+  static auto make(const Params &p, const F &f, const RecipeEnv &) {
+    using Elt = typename F::Elt;
+    const F *pf = &f;
+    const std::shared_ptr<Bound> tmax = p.tmax;
+    return [pf, tmax](const ValueReader &) {
+      const Bound tm = *tmax;
+      return std::function<bool(const Elt &)>([pf, tm](const Elt &x) {
+        return tm != 0 && range_internal::in_range_table(*pf, x, tm);
+      });
+    };
+  }
+};
+
+}  // namespace in_recipes
+
 template <class F>
 struct Table {
   const InTable<F> *t = nullptr;
@@ -221,29 +319,7 @@ void lower(LoweringContext &b, const std::vector<const Request<F> *> &rq) {
         fail(what + ": the rows read '" + N.at(id).name +
              "', a value of another domain");
     const size_t R = tb.t->R, A = tb.t->A;
-    auto counts = [ce, nd, pf, R, A,
-                   ms](const std::vector<const std::vector<Elt> *> &in) {
-      const F &f = *pf;
-      std::vector<const std::vector<Elt> *> dv(in.begin(),
-                                               in.begin() + long(nd));
-      std::vector<Elt> rec;
-      for (size_t k = 0; k < ms.size(); ++k) {
-        const std::vector<Elt> rk = ce.eval(f, k, dv);
-        rec.insert(rec.end(), rk.begin(), rk.end());
-      }
-      const std::vector<Elt> rows = ce.eval(f, ms.size(), dv);
-      const std::vector<uint64_t> cnt =
-          lib::table::table_internal::first_match_counts(
-              rec.size() / A, R, [&](size_t t, size_t j) {
-                uint64_t eq = 1;
-                for (size_t c = 0; c < A; ++c)
-                  eq &= ct::equal(rec[t * A + c], rows[j * A + c]);
-                return eq;
-              });
-      std::vector<Elt> out(R);
-      for (size_t j = 0; j < R; ++j) out[j] = f.of_scalar(cnt[j]);
-      return out;
-    };
+    const auto counts = recipe_fn<in_recipes::Counts<F>>({roots, what, ms, R, A});
     Ref<F> m;
     // Late when a record is (the phases infer it).
     if (D.prime == Space::kField)
@@ -264,9 +340,7 @@ void lower(LoweringContext &b, const std::vector<const Request<F> *> &rq) {
     powers = s[D].pub(
         Field{}, "in.powers:" + D.name, amax, depends_on(gamma),
         computes("assert_in_powers", {uint64_t(amax)}),
-        [pf, amax](const std::vector<Elt> &g) {
-          return powers_of(*pf, g[0], amax);
-        });
+        recipe_fn<in_recipes::Powers<F>>({size_t(amax)}));
   }
   // Alpha is uniform in K, or, when the domain also has range tables,
   // outside their rows [0, T_max) (the range lowering sets T_max, TMAX). No
@@ -274,12 +348,7 @@ void lower(LoweringContext &b, const std::vector<const Request<F> *> &rq) {
   // by the identity after clearing denominators, which holds as a
   // polynomial in alpha and has no weight, so no pole.
   const std::shared_ptr<Bound> tmax = InLowering::logup_tmax(D);
-  auto in_u = [pf, tmax](const ValueReader &) {
-    const Bound tm = *tmax;
-    return std::function<bool(const Elt &)>([pf, tm](const Elt &x) {
-      return tm != 0 && range_internal::in_range_table(*pf, x, tm);
-    });
-  };
+  const auto in_u = recipe_fn<in_recipes::Alpha<F>>({tmax});
   if (InLowering::logup_alpha(D))
     fail("assert_in: domain " + D.name + " already draws alpha:" + D.name);
   // U is empty until the range lowering sets T_max: the sampler then draws

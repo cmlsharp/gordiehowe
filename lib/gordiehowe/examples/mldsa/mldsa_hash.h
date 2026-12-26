@@ -130,16 +130,25 @@ struct MLDSAHashDomain {
 // public computation of the key PK (a Statement member, or any depends_on
 // entry of the key's bytes), cached per statement; bit 8k + i is bit i of
 // byte k.
+// The closure's kind (compiler/recipes.h).
+struct KeyHash {
+  struct Params {
+    template <class A>
+    void fields(A &) {}
+  };
+  template <class F>
+  static auto make(const Params &, const F &f, const compiler::RecipeEnv &) {
+    const F *ph = &f;
+    return [ph](const std::vector<uint8_t> &key) {
+      return ct::byte_bits(*ph, host::key_hash(key));
+    };
+  }
+};
 template <class DH, class PK>
 auto key_hash(DH &H, const PK &pk) {
-  using F = std::decay_t<decltype(H.field())>;
-  const F *ph = &H.field();
   return H
       .pub(Bit{}, "tr", 8 * kTrBytes, depends_on(pk),
-           computes("shake256", {kTrBytes}),
-           [ph](const std::vector<uint8_t> &key) {
-             return ct::byte_bits(*ph, host::key_hash(key));
-           })
+           computes("shake256", {kTrBytes}), compiler::recipe_fn<KeyHash>({}))
       .cache();
 }
 

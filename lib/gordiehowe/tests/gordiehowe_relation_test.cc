@@ -17,6 +17,7 @@
 #include "gordiehowe/compiler/plan_export.h"
 #include "gordiehowe/compiler/plan_program.h"
 #include "gordiehowe/compiler/structure_records.h"
+#include "gordiehowe/compiler/test_switches.h"
 #include "gordiehowe/tests/gordiehowe_test.h"
 #include "gordiehowe/relation.h"
 
@@ -267,6 +268,8 @@ TEST(GordieHoweRelation, VectorMembersAndChecks) {
 // reads the statement value of its member, the first value named
 // `statement.keys`; a member with no value fails the export.
 TEST(GordieHoweRelation, MemberCheckValues) {
+  // It reads the realized program: compiled, not loaded.
+  const compiler::RuntimeRoundtripOff compiled;
   const auto rel = ring_relation(3);
   const auto &c = rel.typed<Sys>().compiled();
   const ir::Program &P = c.program();
@@ -460,6 +463,8 @@ TEST(GordieHoweRelation, RecordMembers) {
 // (the member's dotted name, its bytes in the statement, the check's id),
 // and the statement's bytes-codec record has codec 3 and the count.
 TEST(GordieHoweRelation, MemberChecksExport) {
+  // An export reads the realized program: compiled, not loaded.
+  const compiler::RuntimeRoundtripOff compiled;
   Records r(3);
   const auto &c = r.rel.typed<Sys>().compiled();
   const compiler::ExportMeta meta{"records", "wide", "c0ffee", "run-0", 0};

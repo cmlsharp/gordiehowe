@@ -328,7 +328,7 @@ struct One {
   size_t len;
   std::unique_ptr<typename Sys::Compiled> c;
   explicit One(size_t n) : len(n) {
-    auto &H = cs.domain(examples::domain_profile<P>(env.hf, env.rsh), "H");
+    auto &H = cs.domain(examples::published_profile<P>(env.hf, env.rsh), "H");
     xh = H.priv(Bit{}, "xh", n);
     H.priv("lin", xh + xh.rotate(1, 0));
     quad = H.priv("quad", xh & xh.rotate(3, 0));
@@ -761,7 +761,7 @@ struct HigherDegree {
   size_t len;
   std::unique_ptr<typename Sys::Compiled> c;
   explicit HigherDegree(size_t n) : len(n) {
-    auto &H = cs.domain(examples::domain_profile<P>(env.hf, env.rsh), "H");
+    auto &H = cs.domain(examples::published_profile<P>(env.hf, env.rsh), "H");
     x = H.priv(Subfield{}, "x", n);
     y = H.priv(Subfield{}, "y", n);
     z = H.priv(Subfield{}, "z", n);

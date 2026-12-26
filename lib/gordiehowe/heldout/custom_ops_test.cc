@@ -58,8 +58,7 @@ TEST(HeldoutCustomOps, CyclicConv) {
       {{"x", w}}, {{"y", s}, {"kernel", k}}, "cyclic-conv", false);
   // The operator's matrix reads the kernel: the export states it by its
   // rows over the kernel's coordinates (`.linear` with `Coef.node`).
-  const auto &c = rel.typed<GoldSys>().compiled();
-  const auto p = program_of(c, "cyclic-conv");
+  const auto p = relation_program<GoldSys>(rel, "cyclic-conv");
   EXPECT_NE(p.text.find(".linear [[(0, .node "), std::string::npos) << p.text;
 }
 

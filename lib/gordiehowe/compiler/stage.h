@@ -60,6 +60,7 @@
 
 #include "arrays/eqs.h"
 #include "gordiehowe/compiler/bit_planes.h"
+#include "gordiehowe/compiler/index_map.h"
 #include "gordiehowe/compiler/test_switches.h"
 #include "gordiehowe/subfield.h"
 #include "util/panic.h"
@@ -207,14 +208,24 @@ class PackingStage {
     twisted_dual.resize(d * d);
     for (size_t k = 0; k < d; ++k)
       for (size_t j = 0; j < d; ++j) twisted_dual[k * d + j] = phi(f, dual[j], k);
-    twist_tables(f);
     monomial_forms(f);
     if constexpr (F::kCharacteristicTwo) {
       constexpr size_t kCols = 8 * sizeof(Elt);
       phi_inv_columns.resize(d * kCols);
-      for (size_t k = 0; k < d; ++k)
-        for (size_t c = 0; c < kCols; ++c)
-          phi_inv_columns[k * kCols + c] = phi_inv(f, LinearMap<F>::unit(c), k);
+      for (size_t c = 0; c < kCols; ++c) {
+        // From k = d - 1 down: phi^-(k - 1) = phi(phi^-k).
+        const Elt u = LinearMap<F>::unit(c);
+        Elt x = phi_inv(f, u, d - 1);
+        for (size_t k = d - 1; k >= 1; --k) {
+          phi_inv_columns[k * kCols + c] = x;
+          if (k > 1) x = phi(f, x, 1);
+        }
+        phi_inv_columns[c] = u;
+      }
+      if constexpr (kTwistMaps)
+        for (size_t k = 1; k < d; ++k)
+          inv_map_.push_back(
+              LinearMap<F>::of_columns(f, &phi_inv_columns[k * kCols]));
     }
   }
   // Characteristic 2: [k * 8 sizeof(Elt) + c] = phi^-k of memory bit c
@@ -229,30 +240,6 @@ class PackingStage {
   Elt phi_inv(const F &f, const Elt &x, size_t k) const {
     const size_t n = field_degree<F>();
     return frobenius_power(f, x, (n - (b * k) % n) % n);
-  }
-  // phi^-k of a public X: from the stage's byte tables when it has them
-  // (GF(2^128) and GF(2^256), the twist optimization; a root stage's are
-  // its linear maps'), else phi_inv; the same value, since phi^-k is
-  // GF(2)-linear.
-  Elt phi_inv_public(const F &f, const Elt &x, size_t k) const {
-    if constexpr (kTwistTables) {
-      if (k % d != 0 && !inv_map_.empty() &&
-          test_switches().stage_opt_on(StageOpt::kTwist)) {
-        Elt out;
-        inv_map_[k % d - 1].apply(&x, &out, 1);
-        return out;
-      }
-      if (k % d != 0 && !inv_tab_.empty() &&
-          test_switches().stage_opt_on(StageOpt::kTwist)) {
-        uint8_t raw[F::kBytes];
-        f.to_bytes_field(raw, x);
-        const Elt *t = &inv_tab_[(k % d - 1) * F::kBytes * 256];
-        Elt out = f.zero();
-        for (size_t i = 0; i < F::kBytes; ++i, t += 256) f.add(out, t[raw[i]]);
-        return out;
-      }
-    }
-    return phi_inv(f, x, k);
   }
 
   // Committed mask cells: squaring-chain masks, in K (sigma_k, then
@@ -298,22 +285,32 @@ class PackingStage {
         }
       return;
     }
-    // A root stage's twists by its linear maps, a chunk of groups at a time
-    // per k: the sums first, then phi^-k on all of them (inv_map_).
+    // The twists by the stage's linear maps, a chunk of groups at a time per
+    // k: the sums of the groups with a nonzero coefficient first, then
+    // phi^-k on all of them (inv_map_). C is public.
     if (!inv_map_.empty() && test_switches().stage_opt_on(StageOpt::kTwist)) {
       parallel::for_chunks(
           ng, parallel::grain_for(ng, parallel::kChunks),
           [&](size_t g0, size_t g1) {
-            std::vector<Elt> x(g1 - g0);
+            std::vector<size_t> live;
+            for (size_t g = g0; g < g1; ++g)
+              for (size_t j = 0; j < d && g * d + j < ncoord; ++j)
+                if (c[g * d + j] != f.zero()) {
+                  live.push_back(g);
+                  break;
+                }
+            std::vector<Elt> x(live.size());
             for (size_t k = 0; k < d; ++k) {
-              for (size_t g = g0; g < g1; ++g) {
+              for (size_t i = 0; i < live.size(); ++i) {
+                const size_t g = live[i];
                 typename F::Accum sum{};
                 for (size_t j = 0; j < d && g * d + j < ncoord; ++j)
                   f.mac(sum, twisted_dual[k * d + j], c[g * d + j]);
-                x[g - g0] = f.reduce(sum);
+                x[i] = f.reduce(sum);
               }
-              if (k != 0) inv_map_[k - 1].apply(x.data(), x.data(), g1 - g0);
-              for (size_t g = g0; g < g1; ++g) f.add(a[k * ng + g], x[g - g0]);
+              if (k != 0) inv_map_[k - 1].apply(x.data(), x.data(), x.size());
+              for (size_t i = 0; i < live.size(); ++i)
+                f.add(a[k * ng + live[i]], x[i]);
             }
           });
       return;
@@ -333,7 +330,7 @@ class PackingStage {
                 any = true;
               }
               if (!any) continue;
-              f.add(a[k * ng + g], phi_inv_public(f, f.reduce(sum), k));
+              f.add(a[k * ng + g], phi_inv(f, f.reduce(sum), k));
             }
         });
   }
@@ -488,41 +485,10 @@ class PackingStage {
   }
 
  private:
-  static constexpr bool kTwistTables =
+  static constexpr bool kTwistMaps =
       std::is_same_v<F, GF2_128<>> || std::is_same_v<F, GF2_256<>>;
-  // [((k - 1) * kBytes + i) * 256 + v]: phi^-k of the element whose byte i
-  // is v and whose other bytes are zero, for 0 < k < d.
-  std::vector<Elt> inv_tab_;
-  // A root stage's phi^-k, 0 < k < d, as linear maps (add_forms).
+  // phi^-k, 0 < k < d, as linear maps (add_forms).
   std::vector<LinearMap<F>> inv_map_;
-  void twist_tables(const F &f) {
-    if constexpr (kTwistTables) {
-      // A root stage keeps its twists as linear maps only: their byte
-      // tables are these tables.
-      if (root) {
-        for (size_t k = 1; k < d; ++k)
-          inv_map_.emplace_back(f, [&](const Elt &x) { return phi_inv(f, x, k); });
-        return;
-      }
-      constexpr size_t kWords = F::kBytes / 8;
-      inv_tab_.assign((d - 1) * F::kBytes * 256, f.zero());
-      for (size_t k = 1; k < d; ++k)
-        for (size_t i = 0; i < F::kBytes; ++i) {
-          Elt *t = &inv_tab_[((k - 1) * F::kBytes + i) * 256];
-          Elt img[8];
-          for (size_t bit = 0; bit < 8; ++bit) {
-            std::array<uint64_t, kWords> raw{};
-            raw[i / 8] = uint64_t(1) << (8 * (i % 8) + bit);
-            img[bit] = phi_inv(f, f.of_scalar_field(raw), k);
-          }
-          for (size_t v = 1; v < 256; ++v) {
-            size_t low = 0;
-            while (((v >> low) & 1) == 0) ++low;
-            t[v] = f.addf(t[v & (v - 1)], img[low]);
-          }
-        }
-    }
-  }
   // An odd legacy root stage over a native field, whose phi^-k and
   // multiplication by beta*_j are scaled permutations of the prime
   // coordinates (ExtensionBasis::Native): their composition x -> beta*_j
@@ -826,18 +792,51 @@ class StageCoefficients {
   std::vector<uint64_t> m_;
 };
 
+// add_word_maps' chunks when AT does not decrease: NC + 1 word cuts, the
+// inner ones at multiples of GRAIN moved forward to the next group's first
+// word, so that no group (AT[y] - OFF) / D has words in two chunks.
+inline std::vector<size_t> word_cuts(const Positions &at, size_t nc,
+                                     size_t grain, size_t off, size_t d) {
+  const size_t ny = at.size();
+  std::vector<size_t> cut(nc + 1, ny);
+  cut[0] = 0;
+  for (size_t c = 1; c < nc; ++c) {
+    size_t y = std::min(ny, std::max(c * grain, cut[c - 1]));
+    while (y < ny && y > 0 && (at[y] - off) / d == (at[y - 1] - off) / d) ++y;
+    cut[c] = y;
+  }
+  return cut;
+}
+
+// add_word_maps' chunks otherwise: NC + 1 position cuts, Positions::cuts
+// with the inner ones moved up to a group's first position OFF + k D (D a
+// power of two) and the outer ones taking every position, so that no
+// group's positions fall in two chunks. Chunk c takes the positions in
+// [cut[c], cut[c + 1]).
+inline std::vector<size_t> group_cuts(const Positions &at, size_t nc,
+                                      size_t off, size_t d) {
+  std::vector<size_t> cut = at.cuts(nc);
+  cut.front() = off;
+  cut.back() = SIZE_MAX;
+  for (size_t c = 1; c < nc; ++c)
+    cut[c] = std::max(cut[c - 1], cut[c] <= off
+                                      ? off
+                                      : off + ((cut[c] - off + d - 1) & ~(d - 1)));
+  return cut;
+}
+
 // v[g] += M_j(alpha[y]) for each word y < AT.size() at coordinate
 // i = AT[y] - OFF of a characteristic-2 stage's region, group g = i / d and
 // position j = i % d, with M the stage's d maps (d a power of two): the
 // root's product parts (tree_zk.h's add_products). Words of one group may
-// come in any order. Under a runner the words go in chunks: when AT does
-// not decrease (the common layout), chunks of whole groups, each adding
-// into its own groups of V; otherwise the words' values in chunks into a
-// buffer, added in word order after. Field sums are exact, so V is the
-// same either way.
+// come in any order. Under a runner the words go in chunks, each adding
+// into its own groups of V: when AT does not decrease (the common layout),
+// chunks of words cut at group boundaries; otherwise chunks of positions
+// cut at group boundaries, each taking the words at its positions. Field
+// sums are exact, so V is the same either way.
 template <class F>
 void add_word_maps(const F &f, const std::vector<LinearMap<F>> &m, size_t off,
-                   const std::vector<size_t> &at, const typename F::Elt *alpha,
+                   const Positions &at, const typename F::Elt *alpha,
                    typename F::Elt *v) {
   using Elt = typename F::Elt;
   const size_t d = m.size(), ny = at.size();
@@ -845,20 +844,22 @@ void add_word_maps(const F &f, const std::vector<LinearMap<F>> &m, size_t off,
   size_t log_d = 0;
   while ((size_t(1) << log_d) < d) ++log_d;
   check((size_t(1) << log_d) == d, "word maps: a power of two");
-  // Words B .. E through their maps; SINK(y, group, value). A group's d
-  // words at consecutive positions (the common layout) join a tile of 8
-  // groups, which takes each M_j once on 8 words; other words go by
-  // position j into blocks of their own.
-  auto run = [&](size_t b, size_t e, auto &&sink) {
+  // The words WALK gives (runs as Positions::each gives them) through
+  // their maps, SINK(g, value) for a word of group G. A group's d words at
+  // consecutive positions (the common layout) join a tile of 8 groups,
+  // which takes each M_j once on 8 words; other words go by position j into
+  // blocks of their own.
+  auto run = [&](auto &&walk, auto &&sink) {
     constexpr size_t kTile = 8, kBlock = 128;
     std::vector<Elt> tile(d * kTile), buf(d * kBlock);
-    std::vector<size_t> ty(kTile), tg(kTile), who(d * kBlock), cnt(d, 0);
+    // Each tile's group or first word, and each block word's group or word.
+    std::vector<size_t> first(kTile), to(d * kBlock), cnt(d, 0);
     size_t nt = 0, nb = 0;
     auto flush_tile = [&] {
       for (size_t j = 0; j < d; ++j) {
         Elt *z = &tile[j * kTile];
         m[j].apply(z, z, nt);
-        for (size_t t = 0; t < nt; ++t) sink(ty[t] + j, tg[t], z[t]);
+        for (size_t t = 0; t < nt; ++t) sink(first[t], z[t]);
       }
       nt = 0;
     };
@@ -866,41 +867,43 @@ void add_word_maps(const F &f, const std::vector<LinearMap<F>> &m, size_t off,
       for (size_t j = 0; j < d; ++j) {
         Elt *z = &buf[j * kBlock];
         m[j].apply(z, z, cnt[j]);
-        for (size_t q = 0; q < cnt[j]; ++q) {
-          const size_t y = who[j * kBlock + q];
-          sink(y, (at[y] - off) >> log_d, z[q]);
-        }
+        for (size_t q = 0; q < cnt[j]; ++q) sink(to[j * kBlock + q], z[q]);
         cnt[j] = 0;
       }
       nb = 0;
     };
-    for (size_t y = b; y < e;) {
-      const size_t i = at[y] - off;
-      bool whole = (i & (d - 1)) == 0 && y + d <= e;
-      for (size_t j = 1; whole && j < d; ++j) whole = at[y + j] == at[y] + j;
-      if (whole) {
-        for (size_t j = 0; j < d; ++j) tile[j * kTile + nt] = alpha[y + j];
-        ty[nt] = y;
-        tg[nt++] = i >> log_d;
-        if (nt == kTile) flush_tile();
-        y += d;
-        continue;
+    walk([&](size_t y, size_t pos, size_t n) {
+      for (size_t k = 0; k < n;) {
+        const size_t i = pos + k - off;
+        if ((i & (d - 1)) == 0 && k + d <= n) {
+          // Through local pointers: an element store may alias anything
+          // (its vector type), which would reload the tile's pointer and
+          // count at each word.
+          Elt *const z = tile.data() + nt;
+          const Elt *const a = alpha + y + k;
+          for (size_t j = 0; j < d; ++j) z[j * kTile] = a[j];
+          first[nt++] = i >> log_d;
+          if (nt == kTile) flush_tile();
+          k += d;
+          continue;
+        }
+        const size_t j = i & (d - 1);
+        buf[j * kBlock + cnt[j]] = alpha[y + k];
+        to[j * kBlock + cnt[j]++] = i >> log_d;
+        // A block holds kBlock words of each position: flush before one
+        // could overflow.
+        if (cnt[j] == kBlock) flush_block();
+        ++nb;
+        ++k;
       }
-      const size_t j = i & (d - 1);
-      buf[j * kBlock + cnt[j]] = alpha[y];
-      who[j * kBlock + cnt[j]++] = y;
-      // A block holds kBlock words of each position: flush before one
-      // could overflow.
-      if (cnt[j] == kBlock) flush_block();
-      ++nb;
-      ++y;
-    }
+    });
     if (nt != 0) flush_tile();
     if (nb != 0) flush_block();
   };
   const size_t grain = parallel::grain_for(ny, parallel::kChunks);
   if (parallel::chunks(ny, grain) < 2) {
-    run(0, ny, [&](size_t, size_t g, const Elt &x) { f.add(v[g], x); });
+    run([&](auto &&fn) { at.each(fn); },
+        [&](size_t g, const Elt &x) { f.add(v[g], x); });
     return;
   }
   // Under a runner, with AT not decreasing: the chunks' first words
@@ -909,32 +912,31 @@ void add_word_maps(const F &f, const std::vector<LinearMap<F>> &m, size_t off,
   // buffer of NY values is allocated, written and freed per call (a fresh
   // allocation of that size faults on every page, on the calling thread).
   // The cuts depend on the public positions only.
-  if (std::is_sorted(at.begin(), at.end())) {
-    const size_t nc = parallel::chunks(ny, grain);
-    std::vector<size_t> cut(nc + 1, ny);
-    cut[0] = 0;
-    for (size_t c = 1; c < nc; ++c) {
-      size_t y = std::max(c * grain, cut[c - 1]);
-      while (y < ny && y > 0 &&
-             (at[y] - off) >> log_d == (at[y - 1] - off) >> log_d)
-        ++y;
-      cut[c] = y;
-    }
+  if (at.nondecreasing()) {
+    const std::vector<size_t> cut =
+        word_cuts(at, parallel::chunks(ny, grain), grain, off, d);
+    const size_t nc = cut.size() - 1;
     parallel::for_chunks(nc, 1, [&](size_t b, size_t e) {
       for (size_t c = b; c < e; ++c)
-        run(cut[c], cut[c + 1],
-            [&](size_t, size_t g, const Elt &x) { f.add(v[g], x); });
+        run([&](auto &&fn) { at.each(cut[c], cut[c + 1], fn); },
+            [&](size_t g, const Elt &x) { f.add(v[g], x); });
     });
     return;
   }
-  // Otherwise the words' values in chunks, then added in word order (a
-  // group's words may fall in two chunks). Each chunk writes every word of
-  // its range, so the buffer is not value-initialized first.
-  parallel::Buffer<Elt> u(ny);
-  parallel::for_chunks(ny, grain, [&](size_t b, size_t e) {
-    run(b, e, [&](size_t y, size_t, const Elt &x) { u[y] = x; });
+  // Otherwise chunks of positions (Positions::cuts) moved up to group
+  // boundaries, so that no group's positions fall in two chunks: each chunk
+  // takes the words at its positions (Positions::each_in, one walk of AT's
+  // runs per chunk) and adds into its own groups of V. No buffer of NY
+  // values is allocated, written and freed per call.
+  const std::vector<size_t> cut =
+      group_cuts(at, parallel::chunks(ny, grain), off, d);
+  const size_t nc = cut.size() - 1;
+  parallel::for_chunks(nc, 1, [&](size_t b, size_t e) {
+    for (size_t c = b; c < e; ++c)
+      if (cut[c] < cut[c + 1])
+        run([&](auto &&fn) { at.each_in(cut[c], cut[c + 1], fn); },
+            [&](size_t g, const Elt &x) { f.add(v[g], x); });
   });
-  for (size_t y = 0; y < ny; ++y) f.add(v[(at[y] - off) >> log_d], u[y]);
 }
 
 template <class F>

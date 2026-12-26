@@ -62,6 +62,7 @@ public import GordieHoweCerts.Applications.MLDSA44.Native.ROMParams
 public import GordieHoweCerts.Applications.MLDSA44.Native.ROMParams.Figures
 public import GordieHoweCerts.Applications.MLDSA44.Native.ROMParams.Theorem
 public import GordieHoweCerts.Applications.MLDSA44.Native.V2Params.Facts
+public import GordieHoweCerts.Applications.MLDSA44.Native.V2QParams.Facts
 public import GordieHoweCerts.Applications.MLDSA44.Ring.Carrier.QROMParams.Figures
 public import GordieHoweCerts.Applications.MLDSA44.Ring.Carrier.QROMParams.RingForger
 public import GordieHoweCerts.Applications.MLDSA44.Ring.Carrier.QROMParams.RingScheme
@@ -181,9 +182,6 @@ public import GordieHoweCerts.Generated.MLDSA44.Ring.Native.V2Params.NameFacts
 public import GordieHoweCerts.Generated.MLDSA44.Ring.Native.V2Params.Plan
 public import GordieHoweCerts.Generated.MLDSA44.Ring.Native.V2QParams.Certified
 public import GordieHoweCerts.Generated.MLDSA44.Ring.Native.V2QParams.NameFacts
-public import GordieHoweCerts.Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.Certified
-public import GordieHoweCerts.Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.NameFacts
-public import GordieHoweCerts.Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.Plan
 public import GordieHoweCerts.Generated.MLDSA44.Ring.Native.V2QParams.Plan
 public import GordieHoweCerts.Generated.RSA2048.Goldilocks2.Msg2KiB.ROMParams.Certified
 public import GordieHoweCerts.Generated.SHA256.Batched1KiB.ROMParams.Certified

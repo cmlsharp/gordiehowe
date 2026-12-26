@@ -120,6 +120,15 @@ std::map<std::string, size_t> domain_reps(const C &c) {
   return out;
 }
 
+// The build options a verifier's load (load_verifier) reads under the
+// ablation WHICH: the compile profile's (the compile options travel with
+// the runtime file).
+inline BuildOptions verifier_options(const std::string &which) {
+  if (which == "nomac") return no_mac();
+  if (which == "perchunk") return per_chunk_mac();
+  return BuildOptions{};
+}
+
 // The system BUILD(options) returns (a std::unique_ptr), under the ablation
 // WHICH. COMPILED(system) is its compiled system. T0 is reset just before the
 // build that is returned (under untested, after the full system's).

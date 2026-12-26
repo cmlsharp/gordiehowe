@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Plain mdoc's bench executable (mdoc.h): mdoc_bench COMMAND [FLAG...].
-// serve and bench run at the profiles with an ECDSA domain (the ROM
-// parameters, the default, and the V2 parameters); the other commands at
-// the ROM parameters only.
+// serve, bench, compile, prove and verify run at the profiles with an ECDSA
+// domain (the ROM parameters, the default, and the V2 parameters); the
+// other commands at the ROM parameters only.
 //   serve        a report_bench worker (bench_hook.h, bench/harness.h) of
 //                the list-radius build at --attrs attributes and --blocks
 //                SHA-256 blocks of MSO buffer (default v7's 40), or with
@@ -13,6 +13,9 @@
 //                false), whose proofs each prepare the statement afresh,
 //                timed, as every bench worker's do
 //   bench        the same records and --reps proofs without report_bench
+//   compile, prove, verify
+//                the split-process stages of the same build (bench_hook.h's
+//                split_commands)
 //   compare      the whole proof on doc 3 at each of --attrs attributes, at
 //                v7's Ligero in both domains (rate 7, 132 columns) and at
 //                list radius (--config v7, list or both), --reps proofs
@@ -105,9 +108,11 @@ void with_system(const bench::Flags &f, Fn fn) {
   if (f.on("no-doc-type")) checks.doc_type = 0;
   if (f.on("no-namespace")) checks.name_space = 0;
   const Instance x = located(x0, checks);
+  const auto start = Clock::now();
   const std::string config =
       ablation::config(device ? "mdoc" : "mdoc-nodevice", which);
   hook::Setup su{config.c_str(), Q::kId};
+  su.load_start = start;
   auto t0 = Clock::now();
   const auto bp = ablation::build(
       [&](const examples::BuildOptions &o) {
@@ -120,6 +125,32 @@ void with_system(const bench::Flags &f, Fn fn) {
   su.build = ms_since(t0) - su.compile;
   fn(*b.c, b.sys->statement(x.statement),
      [&] { return b.sys->witness(x.data); }, su);
+}
+
+// The split stages (bench_hook.h): with_system's build at each profile with
+// an ECDSA domain, and the verifier's system, its two domains only.
+auto systems(const bench::Flags &f) {
+  return [&f](auto p, auto fn) {
+    if constexpr (MdocParams<decltype(p)>)
+      with_system<decltype(p)>(f, fn);
+    else
+      throw bench::UsageError("plain mdoc needs a profile with an ECDSA domain");
+  };
+}
+auto verifiers(const bench::Flags &f) {
+  return [&f](auto p, auto fn) {
+    using Q = decltype(p);
+    if constexpr (MdocParams<Q>) {
+      const bool device = !f.on("no-device");
+      const CompileProfile cp = compile_profile<Q>(device);
+      Sys s(cp.name);
+      s.domain(list_h_profile<Q>(), "H");
+      s.domain(list_a_profile<Q>(), "A");
+      fn(s, cp, hook::Setup{device ? "mdoc" : "mdoc-nodevice", Q::kId});
+    } else {
+      throw bench::UsageError("plain mdoc needs a profile with an ECDSA domain");
+    }
+  };
 }
 
 int serve(const bench::Flags &f) {
@@ -294,9 +325,8 @@ int main(int argc, char **argv) {
   namespace app = proofs::gordiehowe::examples::mdoc::full;
   namespace hook = proofs::gordiehowe::examples::bench_hook;
   using proofs::bench::Flags;
-  return proofs::bench::run_commands(
-      argc, argv, "Plain mdoc's benches.",
-      {{"serve", "a report_bench worker",
+  std::vector<proofs::bench::Command> commands{
+      {"serve", "a report_bench worker",
         [](Flags &f) {
           hook::add_serve_flags(f);
           app::add_system_flags(f);
@@ -322,5 +352,14 @@ int main(int argc, char **argv) {
        {"vega-report", "the compile reports at v7's and Vega's bounds",
         proofs::bench::add_common_flags, app::vega_report},
        {"export", "the plan export and realized program",
-        hook::add_export_flags, app::export_plans}});
+        hook::add_export_flags, app::export_plans}};
+  // compile, prove and verify, each in its own process (bench_hook.h's
+  // split stages; benchmarks/peak_mem.py).
+  for (auto &c : hook::split_commands(
+           app::add_system_flags,
+           [](const Flags &f) { return app::systems(f); },
+           [](const Flags &f) { return app::verifiers(f); }))
+    commands.push_back(std::move(c));
+  return proofs::bench::run_commands(argc, argv, "Plain mdoc's benches.",
+                                     commands);
 }

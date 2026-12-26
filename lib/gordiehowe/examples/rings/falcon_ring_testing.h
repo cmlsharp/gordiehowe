@@ -29,6 +29,7 @@
 #include "circuits/ntt/emulated_signature.h"
 #include "circuits/ntt/ntt_gadget.h"
 #include "gordiehowe/compiler/plan_export.h"
+#include "gordiehowe/compiler/test_switches.h"
 #include "gordiehowe/examples/falcon/falcon_encoding.h"
 #include "gordiehowe/examples/falcon/falcon_instance_testing.h"
 #include "gordiehowe/examples/rings/falcon_ring.h"
@@ -415,6 +416,8 @@ template <class P, class T>
 std::string export_plan(const std::string &dir, const std::string &config,
                         const std::string &commit, const std::string &run_id,
                         size_t R) {
+  // It reads the realized program: compiled, not loaded.
+  const compiler::RuntimeRoundtripOff compiled;
   const typename T::Env env;
   T t(env, R);
   const auto c = t.compile();

@@ -18,7 +18,6 @@
 
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -431,12 +430,9 @@ class ProverLayers {
   //
   // Returns false in the case the quad is an assert0 check that fails.
   //
-  // Under a runner and at kParallelEval terms or more, in parallel by
-  // output: the terms by gate (Quad::by_gate), each chunk owning its
-  // gates. Field sums are exact, so V is the serial loop's. Where the field
-  // batches its evaluation (kBatchEvaluation), the terms' products go in
-  // stages (EvalStage).
-  static constexpr size_t kParallelEval = size_t(1) << 12;
+  // The terms are read in the Quad's stored order at every thread count.
+  // Where the field batches its evaluation (kBatchEvaluation), the terms'
+  // products go in stages (EvalStage).
 
   // The products of eval_quad's terms in stages of kBatchStage, where the
   // field batches its evaluation (algebra/mul_batch.h): a term's W[l] W[r]
@@ -497,55 +493,6 @@ class ProverLayers {
     corner_t n0 = V->n0_;
 
     V->clear(F);
-    if (parallel::current != nullptr && size_t(quad->size()) >= kParallelEval) {
-      const auto& bg = quad->by_gate();
-      const Elt* kv = quad->constants().data();
-      const size_t nch = bg.first.size() - 1;
-      std::atomic<bool> failed{false};
-      const bool req = require_satisfied;
-      parallel::for_chunks(
-          nch, parallel::grain_for(nch, parallel::kChunks),
-          [&](size_t cb, size_t ce) {
-            if constexpr (kBatchEvaluation<Field>) {
-              EvalStage st{F, V->v_.data(), req};
-              bool ok = true;
-              for (size_t i = bg.first[cb]; i < bg.first[ce]; ++i) {
-                const auto& t = bg.terms[i];
-                ok &= stage_term(st, corner_t(t.g), corner_t(t.h0),
-                                 corner_t(t.h1), kv[t.vi], W, n0,
-                                 unit_coefficient_shortcuts);
-              }
-              ok &= st.flush();
-              if (!ok) failed.store(true, std::memory_order_relaxed);
-              return;
-            }
-            for (size_t i = bg.first[cb]; i < bg.first[ce]; ++i) {
-              const auto& t = bg.terms[i];
-              const corner_t g(t.g), r(t.h0), l(t.h1);
-              const Elt& v = kv[t.vi];
-              for (corner_t c = 0; c < n0; ++c) {
-                if (v == F.zero()) {
-                  Elt y = W->v_[n0 * l + c];
-                  F.mul(y, W->v_[n0 * r + c]);
-                  if (y != F.zero() && req) {
-                    failed.store(true, std::memory_order_relaxed);
-                    return;
-                  }
-                } else {
-                  Elt x = v;
-                  if (unit_coefficient_shortcuts && v == F.one()) {
-                    x = W->v_[n0 * l + c];
-                  } else {
-                    F.mul(x, W->v_[n0 * l + c]);
-                  }
-                  F.mul(x, W->v_[n0 * r + c]);
-                  F.add(V->v_[n0 * g + c], x);
-                }
-              }
-            }
-          });
-      return !failed.load();
-    }
     if constexpr (kBatchEvaluation<Field>) {
       EvalStage st{F, V->v_.data(), require_satisfied};
       bool ok = true;

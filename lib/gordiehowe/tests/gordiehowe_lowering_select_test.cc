@@ -153,7 +153,10 @@ TEST(GordieHoweM3, MacEqualityProvesAndRejects) {
                               }),
                 1);
       // bits(T) names CoefficientBits and the basis.
-      const auto &d = m.cs.graph().nodes[id_of(m.cs, "mac.target_bits")].descr;
+      const auto &d = m.cs.graph()
+                          .nodes[id_of(m.cs, "mac.target_bits")]
+                          .extras()
+                          .descr;
       EXPECT_NE(std::string(d.begin(), d.end()).find("CoefficientBits"),
                 std::string::npos);
       EXPECT_TRUE(honest(*c, {}, m.witness()));
@@ -439,7 +442,7 @@ TEST(GordieHoweM3, FalconSkeletonInventory) {
 
   auto expect = [&](RangeHandle<AF> h, RealizationKind k, unsigned digits,
                     Bound bound, bool bnd) {
-    const auto &r = c->realization(h);
+    const auto &r = cs.realization(h);
     EXPECT_EQ(r.kind, k) << realization_name(r.kind);
     EXPECT_EQ(r.k, digits);
     EXPECT_EQ(r.established, bound);
@@ -545,12 +548,12 @@ TEST(GordieHoweM3, PrivateInputBoundToItsDigits) {
   auto [z0, w0, h0, p0] = build(s0, false);
   auto c = compile(cs, p);
   auto c0 = compile(s0, p0);
-  EXPECT_EQ(c->realization(h).kind, RealizationKind::kTwoSided);
-  EXPECT_TRUE(c->realization(h).bound);
-  EXPECT_FALSE(c0->realization(h0).bound);
+  EXPECT_EQ(cs.realization(h).kind, RealizationKind::kTwoSided);
+  EXPECT_TRUE(cs.realization(h).bound);
+  EXPECT_FALSE(s0.realization(h0).bound);
   // z has no cell, and its reconstruction row is gone.
   EXPECT_EQ(c->coordinates(0) + 6, c0->coordinates(0));
-  EXPECT_EQ(c->realization(h).k, 3u);
+  EXPECT_EQ(cs.realization(h).k, 3u);
   EXPECT_NE(c->report().find("z: no cell; view d0 + 19*d1 + 19^2*d2 (range) - c"),
             std::string::npos)
       << c->report();

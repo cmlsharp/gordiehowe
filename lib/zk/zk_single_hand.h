@@ -49,20 +49,26 @@ class ZkSingleHand {
   // The input claim the layers end with:
   //   sum_i weights[i] X[i] + sum pads.second * W[pads.first] = known,
   // X the circuit's inputs (public ones included).
+  // The weights (InputWeights) are AUX's when the rows were built on the
+  // prover's own weights (constraints), read in place.
   struct InputClaim {
-    std::vector<Elt> weights;
+    InputWeights<Field> weights;
+    const InputWeights<Field> *aux = nullptr;
     std::vector<std::pair<size_t, Elt>> pads;
     Elt known;
+    const InputWeights<Field> &input_weights() const {
+      return aux != nullptr ? *aux : weights;
+    }
   };
 
   // The layer rows on the messages MSG, appended to (A, B) as rows CI on
   // (advanced), and the input claim. AUX: the prover's input weights
-  // (SingleHand::replay). WORK: the replay's working vectors, when the
-  // caller keeps them (the claim's weights take the storage of its A).
+  // (SingleHand::prove), with which the replay computes none. WORK: the
+  // replay's working vectors, when the caller keeps them.
   template <class Hash>
   static InputClaim constraints(const Circuit<Field> &c,
                                 const typename SH::Index &ix, const Elt *msg,
-                                const std::vector<Elt> *aux,
+                                const InputWeights<Field> *aux,
                                 std::vector<Llc> &a, std::vector<Elt> &b,
                                 BasicTranscript<Hash> &ts, size_t pi,
                                 const Field &F, size_t &ci,
@@ -70,7 +76,9 @@ class ZkSingleHand {
                                 IssuedRounds *cut = nullptr) {
     std::vector<typename SH::LayerChallenges> ch;
     InputClaim in;
-    SH::replay(c, ix, msg, ts, ch, in.weights, aux, F, work, cut);
+    in.aux = aux;
+    SH::replay(c, ix, msg, ts, ch, aux != nullptr ? nullptr : &in.weights, F,
+               work, cut);
     // The claim: zero on the circuit's outputs. Its pad terms: pad
     // TERM_PAD[i] with coefficient TERM_COEF[i], apart so that a round
     // scales the coefficients in one batch (algebra/mul_batch.h).

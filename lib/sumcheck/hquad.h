@@ -62,8 +62,8 @@ class HQuad {
   index_t n_;
   // Written before they are read (bind_g writes every corner), so
   // allocated without value-initialization (util/parallel.h's Buffer).
-  parallel::Buffer<hcorner> hc_;
-  parallel::Buffer<vcorner> vc_;
+  parallel::KeptBuffer<hcorner> hc_;
+  parallel::KeptBuffer<vcorner> vc_;
 
   explicit HQuad(index_t n) : n_(n), hc_(n), vc_(n) {}
 
@@ -129,8 +129,8 @@ class HQuad {
     // Buffers kept per thread from bind to bind (and from layer to layer,
     // whose corners they swap with), so their pages are mapped already.
     // The chunks, which may run on other threads, write through pointers.
-    static thread_local parallel::Buffer<hcorner> hc;
-    static thread_local parallel::Buffer<vcorner> vc;
+    static thread_local parallel::KeptBuffer<hcorner> hc;
+    static thread_local parallel::KeptBuffer<vcorner> vc;
     hc.resize(count[nc]);
     vc.resize(count[nc]);
     hcorner* const hco = hc.data();

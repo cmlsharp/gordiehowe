@@ -57,15 +57,24 @@ using examples::falcon::kQ;
 // The key: the statement member HHAT, n NTT coordinates, each
 // canonical below q (the member's codec: a malformed key fails
 // verification), as Subfield values of A.
+// Whether every NTT coordinate of the key K is below q.
+inline bool key_canonical(const std::vector<uint16_t> &k) {
+  for (uint16_t x : k)
+    if (x >= kQ) return false;
+  return true;
+}
 template <class D, class M>
 auto falcon_key(D &A, const In<M> &hhat) {
   hhat.check(computes("falcon_key_canonical", {kQ}),
-             [](const std::vector<uint16_t> &k) {
-               for (uint16_t x : k)
-                 if (x >= kQ) return false;
-               return true;
-             });
+             compiler::function<&key_canonical>());
   return hhat.values(A);
+}
+
+// The key's coefficients from its NTT coordinates K at the set S.
+template <class S>
+std::vector<uint64_t> key_coefficients(const std::vector<uint64_t> &k) {
+  static const std::vector<uint64_t> z = falcon_ntt_zetas(S::kN, kQ);
+  return host::decode_spectrum(k, z);
 }
 
 // FalconDecodeSpectrum: h = INTT(key) over Z_q, the key's coefficients,
@@ -76,13 +85,10 @@ auto falcon_key(D &A, const In<M> &hhat) {
 // statement always meets the bound.
 template <class S, class D, class AF, class R>
 Ref<AF, Subfield<>, Public> decode_key(const Scope &s, D &A, const R &key) {
-  const std::vector<uint64_t> z = falcon_ntt_zetas(S::kN, kQ);
   return s[A]
       .pub(Subfield{}, "coefficients", S::kN, depends_on(key),
            computes("falcon_decode_spectrum", {S::kN, kQ}),
-           [z](const std::vector<uint64_t> &k) {
-             return host::decode_spectrum(k, z);
-           })
+           compiler::function<&key_coefficients<S>>())
       .cache()
       .bounded(kQ);
 }
@@ -275,8 +281,26 @@ inline void emulated_shape_inputs(const Scope &cs) {
   cs.source_role("statement.hhat", SourceRole::kStmtMember, 0);
   cs.source_role("key.coefficients", SourceRole::kStmtMember, 1);
   // The naming schema (falcon_names.h).
-  inputs.naming = examples::falcon::falcon_emulated_names();
+  inputs.naming = examples::falcon::falcon_emulated_names;
   cs.shape_inputs(inputs);
+}
+
+// The system's domains, H then A: the relation declares them, and so does
+// a verifier that loads the system without it (load_verifier).
+template <class P>
+auto falcon_emulated_domains(typename Env<P>::Sys &cs, const Env<P> &env) {
+  auto &H = cs.domain(
+      domain_profile<P>(env.hf, env.rsh, P::kFormat.lattice_emulated.hash),
+      "H");
+  auto &A = cs.domain(domain_profile<P>(env.af, env.rsa.factory(),
+                                        P::kFormat.lattice_emulated.odd),
+                      "A");
+  return std::tie(H, A);
+}
+// The system's name.
+template <class S>
+std::string falcon_emulated_name() {
+  return std::string(S::kTag) + "-emulated-possession";
 }
 
 template <class P, class S>
@@ -284,13 +308,9 @@ void falcon_emulated_relation(typename Env<P>::Sys &cs, const Env<P> &env,
                               FalconStatement<S, In> st,
                               FalconWitness<S, In> w, size_t max_bytes) {
   using AF = typename Env<P>::AF;
+  auto [H, A] = falcon_emulated_domains<P>(cs, env);
   const auto hash = examples::falcon::falcon_hash_domain<S>(
-      cs,
-      domain_profile<P>(env.hf, env.rsh, P::kFormat.lattice_emulated.hash),
-      w.nonce, w.message, w.msg_length, max_bytes);
-  auto &A = cs.domain(domain_profile<P>(env.af, env.rsa.factory(),
-                                        P::kFormat.lattice_emulated.odd),
-                      "A");
+      cs, H, w.nonce, w.message, w.msg_length, max_bytes);
   const auto key = falcon_key(A, st.hhat);
   const auto h =
       decode_key<S, std::decay_t<decltype(A)>, AF>(cs.scope("key"), A, key);
@@ -319,8 +339,7 @@ Relation<FalconStatement<S, Value>, FalconWitness<S, Value>> falcon_emulated(
                         FalconWitness<S, In> w) {
         falcon_emulated_relation<P, S>(cs, env, st, w, max_bytes);
       },
-      std::string(S::kTag) + "-emulated-possession",
-      FalconStatement<S, Value>{},
+      falcon_emulated_name<S>(), FalconStatement<S, Value>{},
       examples::falcon::falcon_witness_shape<S>(max_bytes), build.compile);
 }
 

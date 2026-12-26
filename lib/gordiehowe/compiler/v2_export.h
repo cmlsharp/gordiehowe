@@ -317,15 +317,23 @@ V2DomainRecord v2_domain_record(const DomainPlan &p, const Circuit<F> &c,
       o.logw = c.l[ly].logw;
       o.wires = size_t(c.l[ly].nw);
       o.outputs = li.nout;
-      o.terms = li.by_r.terms.size();
+      const Quad<F> &quad = *c.l[ly].quad;
+      o.terms = size_t(quad.size());
       o.assertions = li.nassert;
+      // The layer's assertion terms (coefficient zero) in Quad order: the
+      // gate and the hands h[0] <= h[1].
+      std::vector<std::tuple<uint32_t, uint32_t, uint32_t>> zero;
+      for (const auto &ec : quad)
+        if (ec.v == f.zero())
+          zero.emplace_back(uint32_t(ec.g), uint32_t(ec.h[0]),
+                            uint32_t(ec.h[1]));
+      check(zero.size() == li.nassert, "v2 export: the assertion terms");
       std::map<uint32_t, size_t> per_gate;
-      for (const auto &t : li.by_r.terms)
-        if ((t.k >> SH::kKindShift) == SH::kAssert) ++per_gate[t.g];
+      for (const auto &t : zero) ++per_gate[std::get<0>(t)];
       o.assertion_gates = per_gate.size();
       for (const auto &[g, n] : per_gate)
         o.max_gate_assertions = std::max(o.max_gate_assertions, n);
-      // The assertion terms in the order SingleHand::index numbers them:
+      // The assertion terms in the order the single-hand passes number them:
       // the order of the layer's Quad (sorted by the Morton order of the
       // hands, then the gate, then the coefficient; EQuad::canonicalize),
       // which is the order of the weights rho. Each is named in the
@@ -355,20 +363,15 @@ V2DomainRecord v2_domain_record(const DomainPlan &p, const Circuit<F> &c,
                   " of the certificate");
           }
         }
-        o.assertion_terms.assign(li.nassert, {0, 0});
-        size_t seen = 0;
-        for (const auto &t : li.by_r.terms) {
-          if ((t.k >> SH::kKindShift) != SH::kAssert) continue;
-          // by_r: OUT the hand h[0], IN the other hand h[1].
-          const auto it = at.find(std::make_tuple(t.g, t.out, t.in));
+        o.assertion_terms.reserve(zero.size());
+        for (const auto &t : zero) {
+          const auto it = at.find(t);
           if (it == at.end())
             throw std::runtime_error(
                 "v2 export: an assertion term of layer " + std::to_string(ly) +
                 " is no assertion term of the layer in the certificate");
-          o.assertion_terms.at(t.k & SH::kPayload) = {t.g, it->second};
-          ++seen;
+          o.assertion_terms.push_back({std::get<0>(t), it->second});
         }
-        check(seen == li.nassert, "v2 export: the assertion terms");
       }
       // The weights point: the previous layer's alpha (after layer 0),
       // the output weights (layer 0), the assertion weights; its grant is
@@ -429,12 +432,12 @@ V2DomainRecord v2_domain_record(const DomainPlan &p, const Circuit<F> &c,
     // consecutive committed cells in the order of the circuit inputs.
     if (sk.linear && b.pads != 0) {
       const auto &l = *tp.layout;
-      const size_t first = l.input_L.at(b.pad_input);
+      const size_t first = l.input_L[b.pad_input];
       check(first != TreeLayout<F>::kNone && first + b.pads <= l.own,
             "v2 export: a batch's pads are root-own coordinates");
       o.pad_start = l.committed(first);
       for (size_t j = 0; j < b.pads; ++j)
-        check(l.input_L.at(b.pad_input + j) == first + j &&
+        check(l.input_L[b.pad_input + j] == first + j &&
                   l.committed(first + j) == o.pad_start + j,
               "v2 export: a batch's pads are consecutive committed cells");
     }

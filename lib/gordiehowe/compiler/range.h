@@ -874,8 +874,9 @@ std::optional<Interval> request_bound(const Domain<F> &d, const Graph &g,
   IvlWhy w;
   // A statement bound N (Ref::bounded): the verifier rejects a statement
   // outside [0, N - 1].
-  if (n.stmt_bound != 0) {
-    if (const auto top = int_below(n.stmt_bound - 1, kRequestCapBits)) {
+  if (n.extras().stmt_bound != 0) {
+    if (const auto top =
+            int_below(n.extras().stmt_bound - 1, kRequestCapBits)) {
       out = Interval{0, *top};
       w.kind = IvlWhy::kStmt;
     }
@@ -955,7 +956,7 @@ std::optional<Interval> request_bound(const Domain<F> &d, const Graph &g,
   std::map<size_t, Interval> seen;
   w = IvlWhy{};
   w.kind = IvlWhy::kViews;
-  for (const auto &[s, k] : *src) {
+  for (const auto &[s, k] : src->list()) {
     Interval iv{0, 0};
     if (s != kZeroCoordinate) {
       auto it = seen.find(s);
@@ -1232,7 +1233,7 @@ std::optional<Interval> root_hull(const Domain<F> &d, const Graph &g, Bound p,
     const auto h = direct(v);
     if (!h) continue;
     view_preds.insert(view_preds.end(), best_preds.begin(), best_preds.end());
-    for (const auto &[sid, k] : *src) {
+    for (const auto &[sid, k] : src->list()) {
       if (sid != id || covered.at(k)) continue;
       covered[k] = true;
       ++count;
@@ -1303,7 +1304,7 @@ std::vector<std::pair<size_t, size_t>> table_sources(const Domain<F> &d,
   std::vector<std::pair<size_t, size_t>> out;
   const auto *src = d.view_sources(id);
   for (size_t j = at; j < at + n; ++j)
-    out.push_back(src != nullptr ? src->at(j) : std::make_pair(id, j));
+    out.push_back(src != nullptr ? (*src)[j] : std::make_pair(id, j));
   return out;
 }
 
@@ -1317,9 +1318,12 @@ std::optional<size_t> record_coordinate(const Domain<F> &d,
   if (r.node == s) return k;
   const auto *src = d.view_sources(r.node);
   if (src == nullptr) return std::nullopt;
-  for (size_t j = 0; j < src->size(); ++j)
-    if ((*src)[j].first == s && (*src)[j].second == k) return j;
-  return std::nullopt;
+  std::optional<size_t> out;
+  src->each([&](size_t j, size_t id, size_t at, size_t n, ptrdiff_t step) {
+    for (size_t i = 0; id == s && !out && i < n; ++i)
+      if (at + i * size_t(step) == k) out = j + i;
+  });
+  return out;
 }
 
 // The interval node ID takes from public-table selections and lookups
@@ -1502,6 +1506,148 @@ inline void add_candidates(Bound n, Bound m, bool interval, Bound cap, Bound p,
 
 }  // namespace range_internal
 
+// The range lowering's closures as data (recipes.h's RecipeFn).
+namespace range_recipes {
+
+// Digit J in base T of the dependency's canonical integer (TOP: the top
+// digit's bound of a two-sided decomposition).
+template <class F>
+struct Digit {
+  struct Params {
+    Bound t = 0;
+    unsigned j = 0;
+    std::optional<Bound> top;
+    template <class A>
+    void fields(A &a) {
+      a(t, j, top);
+    }
+  };
+  static auto make(const Params &q, const F &f, const RecipeEnv &) {
+    const NatInt p = nat_modulus(field_characteristic(f));
+    const range_internal::PublicDivisor div(nat_cast(q.t), p);
+    const std::optional<NatInt> ntop =
+        q.top ? std::optional<NatInt>(nat_cast(*q.top)) : std::nullopt;
+    const unsigned j = q.j;
+    return nat([p, j, div, ntop](NatInt a) {
+      return range_internal::digit(a, j, div, ntop, p);
+    });
+  }
+};
+// The same of x + c, c per coordinate (OFF).
+template <class F>
+struct OffsetDigit {
+  struct Params {
+    Bound t = 0;
+    unsigned j = 0;
+    std::optional<Bound> top;
+    std::vector<Bound> off;
+    template <class A>
+    void fields(A &a) {
+      a(t, j, top, off);
+    }
+  };
+  static auto make(const Params &q, const F &f, const RecipeEnv &) {
+    const NatInt p = nat_modulus(field_characteristic(f));
+    const range_internal::PublicDivisor div(nat_cast(q.t), p);
+    const std::optional<NatInt> ntop =
+        q.top ? std::optional<NatInt>(nat_cast(*q.top)) : std::nullopt;
+    const unsigned j = q.j;
+    std::vector<NatInt> noff;
+    for (const Bound &c : q.off) noff.push_back(nat_cast(c));
+    auto digit = [p, j, div, ntop](NatInt a) {
+      return range_internal::digit(a, j, div, ntop, p);
+    };
+    return nat([digit, noff, p](const Tensor<NatInt> &a) {
+      std::vector<NatInt> o(a.size());
+      for (size_t i = 0; i < a.size(); ++i)
+        o[i] = digit(ct::add_mod(a[i], noff[i], p));
+      return o;
+    });
+  }
+};
+
+// The histogram of SIZE rows of the coordinate ranges RG of the
+// dependencies (range_internal::histogram, oblivious).
+template <class F>
+struct Histogram {
+  struct Params {
+    Bound size = 0;
+    std::vector<std::pair<size_t, size_t>> rg;
+    template <class A>
+    void fields(A &a) {
+      a(size, rg);
+    }
+  };
+  static auto make(const Params &q, const F &f, const RecipeEnv &) {
+    using Elt = typename F::Elt;
+    const F *pf = &f;
+    const Bound size = q.size;
+    const auto rg = q.rg;
+    return [pf, size, rg](const std::vector<const std::vector<Elt> *> &in) {
+      std::vector<std::vector<Elt>> part(in.size());
+      std::vector<const std::vector<Elt> *> ptr(in.size());
+      for (size_t j = 0; j < in.size(); ++j) {
+        part[j].assign(in[j]->begin() + long(rg[j].first),
+                       in[j]->begin() + long(rg[j].second));
+        ptr[j] = &part[j];
+      }
+      return range_internal::histogram(*pf, size, ptr);
+    };
+  }
+};
+
+// Alpha outside the tables' rows [0, TMAX).
+template <class F>
+struct Alpha {
+  struct Params {
+    Bound tmax = 0;
+    template <class A>
+    void fields(A &a) {
+      a(tmax);
+    }
+  };
+  static auto make(const Params &q, const F &f, const RecipeEnv &) {
+    using Elt = typename F::Elt;
+    const F *pf = &f;
+    const Bound tmax = q.tmax;
+    return [pf, tmax](const ValueReader &) {
+      return std::function<bool(const Elt &)>([pf, tmax](const Elt &x) {
+        return range_internal::in_range_table(*pf, x, tmax);
+      });
+    };
+  }
+};
+
+// The weights (alpha - j)^-1, j < T.
+template <class F>
+struct Weights {
+  struct Params {
+    Bound t = 0;
+    template <class A>
+    void fields(A &a) {
+      a(t);
+    }
+  };
+  static auto make(const Params &q, const F &f, const RecipeEnv &) {
+    using Elt = typename F::Elt;
+    const F *pf = &f;
+    const Bound T = q.t;
+    return [pf, T](const std::vector<Elt> &a) {
+      std::vector<Elt> w(static_cast<size_t>(T));
+      for (size_t j = 0; j < w.size(); ++j) {
+        const Elt d = pf->subf(a[0], pf->of_scalar(j));
+        // Alpha is drawn outside [0, T) (challenge_outside).
+        if (d == pf->zero())
+          throw std::logic_error("range weights: alpha on a table point");
+        w[j] = pf->invertf(d);
+      }
+      return w;
+    };
+  }
+};
+
+}  // namespace range_recipes
+
 template <class F, class S>
 class RangeLoweringImpl : Lowering {
   using D = Domain<F>;
@@ -1604,7 +1750,8 @@ class RangeLoweringImpl : Lowering {
     for (const auto &t : r.v.terms) {
       if (b_.system().graph().nodes.at(t.node).kind != Kind::kConstant)
         continue;
-      const auto cv = b_.system().graph().gens.at(t.node).eval(ValueStore<S>{});
+      const auto cv =
+          b_.system().graph().gens.at(t.node).eval()(ValueStore<S>{});
       const auto &v = S::template get<F>(cv);
       for (size_t j = 0; j < r.v.n; ++j) f_.add(c[j], f_.mulf(t.scale, v.at(j)));
     }
@@ -1866,7 +2013,7 @@ class RangeLoweringImpl : Lowering {
   // (Ref::bounded; the smaller one when BOUNDS also has one), for a view
   // the largest of its sources' (1 for a zero coordinate), or none.
   std::optional<Bound> bound_of(size_t id, const Bounds &bounds) const {
-    const Bound declared = b_.system().graph().nodes.at(id).stmt_bound;
+    const Bound declared = b_.system().graph().nodes.at(id).extras().stmt_bound;
     auto it = bounds.find(id);
     if (it != bounds.end())
       return declared != 0 ? std::min(it->second, declared) : it->second;
@@ -1876,9 +2023,7 @@ class RangeLoweringImpl : Lowering {
     const auto *src = d_.view_sources(id);
     if (src == nullptr) return std::nullopt;
     Bound out = 1;
-    std::set<size_t> seen;
-    for (const auto &[s, k] : *src) {
-      if (s == kZeroCoordinate || !seen.insert(s).second) continue;
+    for (size_t s : src->nodes()) {
       const auto b = bound_of(s, bounds);
       if (!b) return std::nullopt;
       out = std::max(out, *b);
@@ -2712,31 +2857,17 @@ class RangeLoweringImpl : Lowering {
       fail("range request '" + r.name + "': its digits decompose values up to " +
            bound_str((r.interval ? r.m : r.n) - 1) +
            ", beyond the 128-bit integers witness generation reads");
-    const NatInt p = nat_modulus(p_);
-    const range_internal::PublicDivisor div(nat_cast(T), p);
-    const std::optional<NatInt> ntop =
-        top ? std::optional<NatInt>(nat_cast(*top)) : std::nullopt;
-    std::vector<NatInt> noff;
-    for (const Bound &c : off) noff.push_back(nat_cast(c));
     for (unsigned j = 0; j < k; ++j) {
-      auto digit = [p, j, div, ntop](NatInt a) {
-        return range_internal::digit(a, j, div, ntop, p);
-      };
       const std::string nm = "range." + r.name + "." + stem + std::to_string(j);
       auto decl = [&](auto fn) -> Ref<F> {
         if (d_.prime == Space::kField)
-          return priv(d_, Field{}, nm, Shape(x.dims()), depends_on(x), nat(fn));
-        return priv(d_, Subfield{}, nm, Shape(x.dims()), depends_on(x), nat(fn));
+          return priv(d_, Field{}, nm, Shape(x.dims()), depends_on(x), fn);
+        return priv(d_, Subfield{}, nm, Shape(x.dims()), depends_on(x), fn);
       };
       Ref<F> dj =
           off.empty()
-              ? decl(digit)
-              : decl([digit, noff, p](const Tensor<NatInt> &a) {
-                  std::vector<NatInt> o(a.size());
-                  for (size_t i = 0; i < a.size(); ++i)
-                    o[i] = digit(ct::add_mod(a[i], noff[i], p));
-                  return o;
-                });
+              ? decl(recipe_fn<range_recipes::Digit<F>>({T, j, top}))
+              : decl(recipe_fn<range_recipes::OffsetDigit<F>>({T, j, top, off}));
       out.push_back(dj);
     }
     return out;
@@ -2879,9 +3010,7 @@ class RangeLoweringImpl : Lowering {
             // The request itself bounds its record: the view's sources'.
             IvlWhy v;
             v.kind = IvlWhy::kViews;
-            std::set<size_t> seen;
-            for (const auto &[sn, k] : *src) {
-              if (sn == kZeroCoordinate || !seen.insert(sn).second) continue;
+            for (size_t sn : src->nodes()) {
               IvlWhy ws;
               if (!range_internal::request_bound(d_, g, p_, sn, &ws) && in_prime(sn))
                 ws.kind = IvlWhy::kPrime;
@@ -3246,16 +3375,7 @@ class RangeLoweringImpl : Lowering {
             refs.push_back(x.ref);
             rg.push_back({x.b, x.e});
           }
-          auto fn = [pf, size, rg](const std::vector<const std::vector<Elt> *> &in) {
-            std::vector<std::vector<Elt>> part(in.size());
-            std::vector<const std::vector<Elt> *> ptr(in.size());
-            for (size_t j = 0; j < in.size(); ++j) {
-              part[j].assign(in[j]->begin() + long(rg[j].first),
-                             in[j]->begin() + long(rg[j].second));
-              ptr[j] = &part[j];
-            }
-            return range_internal::histogram(*pf, size, ptr);
-          };
+          const auto fn = recipe_fn<range_recipes::Histogram<F>>({size, rg});
           if (d_.prime == Space::kField)
             return priv(d_, Field{}, nm, static_cast<size_t>(size), refs, fn);
           return priv(d_, Subfield{}, nm, static_cast<size_t>(size), refs, fn);
@@ -3286,11 +3406,7 @@ class RangeLoweringImpl : Lowering {
     const bool joined = shared.has_value();
     if (!joined) {
       shared = d_.challenge_outside(
-          an, {}, [pf, tmax](const ValueReader &) {
-            return std::function<bool(const Elt &)>([pf, tmax](const Elt &x) {
-              return range_internal::in_range_table(*pf, x, tmax);
-            });
-          });
+          an, {}, recipe_fn<range_recipes::Alpha<F>>({tmax}));
       realization(d_, *shared);
     } else {
       set_sampler(d_, *shared, "field-minus-tables");
@@ -3346,17 +3462,7 @@ class RangeLoweringImpl : Lowering {
                               const Ref<F, Field, Public> &a) {
       return d.pub(Field{}, nm, static_cast<size_t>(T),
           depends_on(a), computes("inverse_table", {uint64_t(T)}),
-          [pf, T](const std::vector<Elt> &a) {
-            std::vector<Elt> w(static_cast<size_t>(T));
-            for (size_t j = 0; j < w.size(); ++j) {
-              const Elt d = pf->subf(a[0], pf->of_scalar(j));
-              // Alpha is drawn outside [0, T) (challenge_outside above).
-              if (d == pf->zero())
-                throw std::logic_error("range weights: alpha on a table point");
-              w[j] = pf->invertf(d);
-            }
-            return w;
-          });
+          recipe_fn<range_recipes::Weights<F>>({T}));
     };
     for (auto &t : tabs) {
       const Bound T = t.T;

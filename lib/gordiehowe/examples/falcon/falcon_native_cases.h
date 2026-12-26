@@ -31,6 +31,7 @@
 #ifndef PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_EXAMPLES_FALCON_FALCON_NATIVE_CASES_H_
 #define PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_EXAMPLES_FALCON_FALCON_NATIVE_CASES_H_
 
+#include "gordiehowe/compiler/test_switches.h"
 #include "gordiehowe/examples/falcon/falcon_native_fixture.h"
 #include "gordiehowe/examples/shared/ligero_testing.h"
 #include "gordiehowe/examples/shared/v2_stage_profiles.h"
@@ -373,6 +374,8 @@ TYPED_TEST_P(FalconNative, MalformedKeyFailsVerification) {
 // the realization; the norm's ranges are the source program's.
 template <class P, class S>
 void expect_program_export() {
+  // It reads the realized program: compiled, not loaded.
+  const compiler::RuntimeRoundtripOff compiled;
   const Env<P> env;
   FalconNativeSystem<P, S> t(env, 32);
   const auto c = t.compile();
@@ -494,6 +497,8 @@ void expect_program_export() {
 // (v2_stage_profiles.h's ExportTargets). At a published parameter set the
 // two are one system.
 TYPED_TEST_P(FalconNative, ProgramExport) {
+  // It reads the realized program: compiled, not loaded.
+  const compiler::RuntimeRoundtripOff compiled;
   using P = typename TypeParam::Profile;
   using S = typename TypeParam::Set;
   using Q = typename param_sets::ExportTargets<P>::type;

@@ -242,7 +242,7 @@ Tamper bump(size_t id, size_t k) {
 }
 // The node that commits node ID's values: its words (NAME.words) when the
 // compiler stores a computed Bit value as words, ID itself otherwise.
-size_t stored_node(const std::vector<Node> &N, size_t id) {
+size_t stored_node(const NodeList &N, size_t id) {
   const std::string w = N.at(id).name + ".words";
   for (size_t k = 0; k < N.size(); ++k)
     if (N[k].name == w) return k;
@@ -740,6 +740,19 @@ std::vector<Elt> index_negated(const std::vector<Elt> &c) {
   return r;
 }
 
+// The cyclic convolution's kind (linear.h's op_kind), by which a runtime
+// file's load rebuilds it.
+template <class F, class T, class P>
+Op<F> CyclicConv(Ref<F, T, P> c);
+struct CyclicConvKind {
+  static std::string kind() { return "spec/cyclic_conv"; }
+  template <class F>
+  static std::shared_ptr<const OpSpec<F>> rebuild(const OpRebuild<F> &a) {
+    return CyclicConv(Ref<F, Field, Public>(a.deps.at(0), a.dep_n.at(0), a.f))
+        .spec;
+  }
+};
+
 // clang-format off
 // spec listing cyclic-conv
 // y = c ⊛ x, indices mod n
@@ -790,6 +803,7 @@ Op<F> CyclicConv(Ref<F, T, P> c) {
       .cols = c.n,
       .deps = depends_on(c),
       .make = [](const F &f, const auto &cv) { return std::make_shared<CyclicConvOp<F>>(f, cv); },
+      .kind = op_kind<F, CyclicConvKind>(),
   });
 }
 // end of spec listing cyclic-conv

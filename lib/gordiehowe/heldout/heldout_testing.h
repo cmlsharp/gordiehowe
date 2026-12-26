@@ -27,6 +27,16 @@ struct Case {
   W witness;
 };
 
+// The realized program of REL's system of type SYS. A system loaded from its
+// runtime file holds none, so it is compiled again for it.
+template <class Sys, class Rel>
+compiler::ProgramData relation_program(const Rel &rel,
+                                       const std::string &config) {
+  const auto &typed = rel.template typed<Sys>();
+  if (!typed.compiled().loaded()) return program_of(typed.compiled(), config);
+  return program_of(*compile(typed.system(), CompileOptions{}), config);
+}
+
 // The honest proof verifies; each bad witness (against the honest
 // statement) and each bad statement (with the honest witness) is
 // rejected; the plan export's realized program is well formed.
@@ -50,7 +60,7 @@ void check_relation(const Rel &rel, const Case<St, W> &honest,
         << config << ": " << what;
     EXPECT_FALSE(rel.verify(s, proof)) << config << ": " << what;
   }
-  if (exports) examples::check_program(program_of(c, config));
+  if (exports) examples::check_program(relation_program<Sys>(rel, config));
 }
 
 }  // namespace proofs::gordiehowe::heldout

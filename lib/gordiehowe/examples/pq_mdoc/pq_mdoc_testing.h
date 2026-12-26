@@ -149,6 +149,15 @@ struct PqMdocSystem
     return c;
   }
 
+  // A verifier's system under CFG: its domains only (pq_mdoc_domains),
+  // which ENV outlives.
+  static std::unique_ptr<Sys> verifier(const E &env, const PqMdocConfig &cfg) {
+    auto s = std::make_unique<Sys>(name(cfg));
+    pq_mdoc_domains(*s, h_profile(env, cfg),
+                    Profiles::a_profile(env, cfg.a_unpacked_s0));
+    return s;
+  }
+
   PqMdocSystem(const E &env, size_t n_attr, size_t device_tbs_bytes,
                const PqMdocConfig &cfg = {})
       : Base(declare(env, n_attr, device_tbs_bytes, cfg)),

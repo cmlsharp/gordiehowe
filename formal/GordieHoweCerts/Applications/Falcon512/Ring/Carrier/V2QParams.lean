@@ -38,7 +38,7 @@ The configurations are `GordieHowe.Configuration.ofCertifiedWith` at the generat
 
 The figures (`GordieHowe.Generated.Falcon512.Ring.Carrier.V2QParams.figures`): at most `555`
 rounds, trees of at most `2304` leaves, `74` queried leaves, `2075` verifier queries, round errors
-at most `141393 / 2^260`, `2304` positions and `48`-byte digests; the
+at most `277 / 2^260`, `2304` positions and `48`-byte digests; the
 loads are checked with granted points, and the argument is sealed.
 
 The Fiat–Shamir label is the carrier's, `gordiehowe:falcon-ring-carrier` (`label`), the C++ carrier

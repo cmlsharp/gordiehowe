@@ -67,15 +67,26 @@ LagrangeBasis<F> lagrange_basis(const F &f, const Expr<F> &t, size_t n) {
     memo.emplace(key, p);
     return p;
   };
+  // C[k] = prod_{m != k} (k - m), then its inverse, all by one inversion:
+  // BEFORE[k] is the product of the C before k.
+  std::vector<Elt> c(n, f.one()), before(n, f.one());
+  Elt all = f.one();
+  for (size_t k = 0; k < n; ++k) {
+    for (size_t m = 0; m < n; ++m)
+      if (m != k) f.mul(c[k], f.subf(f.of_scalar(k), f.of_scalar(m)));
+    before[k] = all;
+    f.mul(all, c[k]);
+  }
+  all = f.invertf(all);
+  for (size_t k = n; k-- > 0;) {
+    const Elt inverse = f.mulf(all, before[k]);
+    f.mul(all, c[k]);
+    c[k] = inverse;
+  }
   LagrangeBasis<F> out;
   out.z = level[d][0];
-  for (size_t k = 0; k < n; ++k) {
-    // prod_{m != k} (k - m).
-    Elt c = f.one();
-    for (size_t m = 0; m < n; ++m)
-      if (m != k) f.mul(c, f.subf(f.of_scalar(k), f.of_scalar(m)));
-    out.l.push_back(f.invertf(c) * siblings(siblings, k, 0, d));
-  }
+  for (size_t k = 0; k < n; ++k)
+    out.l.push_back(c[k] * siblings(siblings, k, 0, d));
   return out;
 }
 

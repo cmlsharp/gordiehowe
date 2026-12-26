@@ -183,7 +183,9 @@ class TaskPool : public parallel::Runner {
   // Runs FN(I) for I in [0, N), task FIRST on the calling thread first, the
   // others on whichever thread claims them (KERNEL: a kernel's chunks,
   // kept on this thread's L3). Returns when all have finished; the first
-  // exception in index order is rethrown then.
+  // exception in index order is rethrown then. Every task runs under the
+  // calling thread's workspace (util/parallel.h's WorkspaceScope), so a
+  // verifier's arrays take it on whichever thread makes them.
   void run(size_t n, const std::function<void(size_t)> &fn, size_t first,
            bool kernel = false) {
     if (n == 0) return;
@@ -223,6 +225,7 @@ class TaskPool : public parallel::Runner {
     void exec(size_t i) {
       const Group *outer = current_group();
       current_group() = this;
+      parallel::WorkspaceScope scope(ws);
       try {
         fn(i);
       } catch (...) {
@@ -245,6 +248,8 @@ class TaskPool : public parallel::Runner {
     // The group of the task that opened this one (null outside any task).
     // It outlives this group: its task returns only after this run().
     const Group *parent;
+    // The workspace of the thread that opened the group (null: none).
+    parallel::Workspace *const ws = parallel::Workspace::current();
     // The L3 whose threads alone help with a kernel's chunks (-1: any).
     int l3 = -1;
     std::vector<std::exception_ptr> err;

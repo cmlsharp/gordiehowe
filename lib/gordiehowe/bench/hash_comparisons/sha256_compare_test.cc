@@ -8,6 +8,8 @@
 
 #include "gordiehowe/bench/hash_comparisons/sha256_compare_test.h"
 
+#include <map>
+
 namespace proofs::gordiehowe::examples::sha256_compare {
 namespace {
 
@@ -26,7 +28,8 @@ void expect_sound(size_t blocks, Column c, bool unpacked = false,
   // H at its field's default profile: the applications' rate, list radius
   // at the profile's target.
   EXPECT_EQ(comp->compiled_domain(0).plan().rate,
-            domain_profile<P>(env.hf, env.rsh).rate);
+            domain_profile<P>(env.hf, env.rsh, P::kFormat.hash_comparison)
+                .rate);
   expect_ligero_target<P>(*comp);
   if (no_skip) {
     // Every batch runs at width 1: no skip values, one round per variable.
@@ -110,6 +113,9 @@ TYPED_TEST(GordieHoweSha256Compare, BatchedTwoBlocksNoSkip) {
 // (threads_testing.h): SHA-256's rotations and carry views inside 32-bit
 // halves of 64-bit lanes, on packed and on unpacked words.
 TYPED_TEST(GordieHoweSha256Compare, AdjointPaths) {
+  // It sets each adjoint path, which a loaded map (one form per template)
+  // refuses: compiled, not loaded.
+  const compiler::RuntimeRoundtripOff compiled;
   using T = ShaSystem<TypeParam>;
   Env<TypeParam> env;
   for (const bool unpacked : {false, true}) {
@@ -120,6 +126,57 @@ TYPED_TEST(GordieHoweSha256Compare, AdjointPaths) {
     auto prep = c->prepare(t.statement());
     gordiehowe::threads_testing::expect_adjoint_paths_same_proof(prep,
                                                                  t.witness());
+  }
+}
+// A longer chain adds no entry to a table of the file: 64 and 1,024 blocks
+// give the same counts, compiled and loaded, but for the tables listed here.
+// The stored bytes outside them differ by the digits of the counts.
+TEST(Sha256Compare, TablesDoNotGrow) {
+  // It writes a runtime file of its own: compiled, not loaded.
+  const compiler::RuntimeRoundtripOff compiled;
+  using P = param_sets::ROMParams;
+  using Entries = std::vector<std::pair<std::string, size_t>>;
+  Env<P> env;
+  struct Stored {
+    Entries entries;
+    std::map<std::string, size_t> bytes;  // per section, unpacked
+  };
+  auto stored = [&](size_t blocks) {
+    ShaSystem<P> t(env, blocks, Column::kBatched, LigeroChoice{});
+    const auto c = t.compile();
+    const auto file = compiler::RuntimeFile::parse(runtime_file(*c).bytes());
+    CompileOptions o;
+    o.runtime = std::make_shared<const compiler::RuntimeFile>(file);
+    ShaSystem<P> t2(env, blocks, Column::kBatched, LigeroChoice{});
+    const auto loaded = gordiehowe::compile(t2.cs, CompileProfile{}, o);
+    Stored s;
+    s.entries = c->compiled_domain(0).table_entries();
+    EXPECT_EQ(s.entries, loaded->compiled_domain(0).table_entries());
+    for (const auto &e : file.entries())
+      if (const auto b = compiler::zstd_unpack(e.ptr(), e.size))
+        s.bytes[e.name] = b->size();
+    return s;
+  };
+  const Stored a = stored(64), b = stored(1024);
+  ASSERT_EQ(a.entries.size(), b.entries.size());
+  size_t programs = 0;
+  std::vector<std::string> grows;
+  for (size_t i = 0; i < a.entries.size(); ++i) {
+    const auto &[name, n] = a.entries[i];
+    EXPECT_EQ(name, b.entries[i].first);
+    if (name.rfind("program of batch ", 0) == 0) {
+      // Its terms are listed lane by lane.
+      programs += b.entries[i].second - n;
+      continue;
+    }
+    if (n != b.entries[i].second)
+      grows.push_back(name + ": " + std::to_string(n) + " to " +
+                      std::to_string(b.entries[i].second));
+  }
+  EXPECT_EQ(grows, std::vector<std::string>{});
+  for (const auto &[name, n] : a.bytes) {
+    const size_t m = b.bytes.at(name) - (name == "domain0.state" ? programs : 0);
+    EXPECT_LT(m, n + 200) << name;
   }
 }
 // The branch run on the calling thread: the SHA-256 batch when the hash is
@@ -158,7 +215,8 @@ TYPED_TEST(GordieHoweSha256Compare, TableauRate) {
   using P = TypeParam;
   using lib::sha256::sha256_internal::blocks_of;
   Env<P> env;
-  const size_t rate = domain_profile<P>(env.hf, env.rsh).rate;
+  const size_t rate =
+      domain_profile<P>(env.hf, env.rsh, P::kFormat.hash_comparison).rate;
   EXPECT_EQ(h_profile<P>(env, LigeroChoice{}).rate, rate);
   for (const auto *table : {&kListRadius, &kListRadiusUnpacked})
     for (const ListRadiusEntry &e : *table)
@@ -280,6 +338,9 @@ TYPED_TEST(GordieHoweSha256Compare, BatchedOneKiB) {
 // multi-threaded. Each bit-phase batch sends 8 field elements more than
 // without the bit phase (LigeroChoice::bit_phase false).
 TYPED_TEST(GordieHoweSha256Compare, BatchedTwoBlocksBitPhase) {
+  // It sets each adjoint path, which a loaded map (one form per template)
+  // refuses: compiled, not loaded.
+  const compiler::RuntimeRoundtripOff compiled;
   using P = TypeParam;
   using T = ShaSystem<P>;
   Env<P> env;

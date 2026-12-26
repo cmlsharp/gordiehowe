@@ -132,7 +132,8 @@ class LigeroVerifier {
                      const Accumulator* accum = nullptr,
                      size_t subfield_wrows = 0,
                      const std::vector<Elt>* u_ldt_received = nullptr,
-                     LigeroTrace<Hash>* trace = nullptr) {
+                     LigeroTrace<Hash>* trace = nullptr,
+                     parallel::Buffer<Elt>* a_buffer = nullptr) {
     if (why == nullptr) {
       return false;
     }
@@ -238,7 +239,14 @@ class LigeroVerifier {
 
     {
       // linear check
-      std::vector<Elt> A(p.nwqrow * p.w);
+      // Written in full by inner_product_vector, which clears it first: a
+      // parallel::Buffer, on whole huge pages when large. A_BUFFER, when
+      // set, lends its storage (the caller's scratch): its old storage goes
+      // back first when it is too small, so that the two never coexist.
+      parallel::Buffer<Elt> own_A;
+      parallel::Buffer<Elt>& A = a_buffer != nullptr ? *a_buffer : own_A;
+      if (A.capacity() < p.nwqrow * p.w) parallel::Buffer<Elt>().swap(A);
+      A.resize(p.nwqrow * p.w);
 
       {
         profiling::Scope sc(key("bin.v.ligero.rows", "odd.v.ligero.rows"));
@@ -376,7 +384,7 @@ class LigeroVerifier {
     // output row, the product of its left and right entries.
     std::shared_ptr<const LigeroPolynomialTables<Field>> tab;
     std::vector<Elt> yopen(p.nreq), vopen(p.nreq), zopen(p.nreq);
-    std::vector<Elt> all_rows(p.nldt * p.nreq, F.zero());
+    parallel::Buffer<Elt> all_rows(p.nldt * p.nreq, F.zero());
     Elt* const rows = all_rows.data();
     {
       profiling::Scope sc(key("bin.v.ligero.masks", "odd.v.ligero.masks"));
@@ -399,7 +407,9 @@ class LigeroVerifier {
 
     // u at the opened leaves, from Z.
     {
-      std::vector<Elt> A(p.nwqrow * p.w);
+      // Written in full by inner_product_vector, which clears it first: a
+      // parallel::Buffer, on whole huge pages when large.
+      parallel::Buffer<Elt> A(p.nwqrow * p.w);
       {
         profiling::Scope sc(key("bin.v.ligero.rows", "odd.v.ligero.rows"));
         LigeroCommon<Field>::inner_product_vector(&A[0], p, nl, nllterm,
@@ -423,7 +433,7 @@ class LigeroVerifier {
 
     // The opened columns as the tree holds them: the sent entries, u, and
     // each repetition's fstar from its H.
-    std::vector<Elt> req = proof.req;
+    parallel::Buffer<Elt> req(proof.req.begin(), proof.req.end());
     Blas<Field>::copy(p.nreq, &req[p.iu * p.nreq], 1, &rows[0], 1);
     batch_solve(&req[p.ildt * p.nreq], p, proof, &idx[0], batch->data(),
                 all_rows.data(), *tab, yopen, vopen, interpolator, F);
@@ -647,7 +657,7 @@ class LigeroVerifier {
     // witness rows.
     std::shared_ptr<const LigeroPolynomialTables<Field>> tab;
     std::vector<Elt> yopen(p.nreq), vopen(p.nreq);
-    std::vector<Elt> all_rows(p.nldt * p.nreq, F.zero());
+    parallel::Buffer<Elt> all_rows(p.nldt * p.nreq, F.zero());
     Elt* const rows = all_rows.data();
     {
       profiling::Scope sc(key("bin.v.ligero.masks", "odd.v.ligero.masks"));
@@ -661,7 +671,9 @@ class LigeroVerifier {
                         &proof.req_at(p.im, 0), 1);
     }
 
-    std::vector<Elt> A(p.nwqrow * p.w);
+    // Written in full by inner_product_vector, which clears it first: a
+    // parallel::Buffer, on whole huge pages when large.
+    parallel::Buffer<Elt> A(p.nwqrow * p.w);
     {
       profiling::Scope sc(key("bin.v.ligero.rows", "odd.v.ligero.rows"));
       LigeroCommon<Field>::inner_product_vector(
@@ -730,7 +742,7 @@ class LigeroVerifier {
 
     // E and H's part of degree < BLOCK at every position.
     const Elt* const responses[2] = {e, &proof.y_ldt[0]};
-    const std::array<std::vector<Elt>, 2> ext =
+    const std::array<parallel::Buffer<Elt>, 2> ext =
         response_extensions(p, responses, interpolator, F);
 
     // R at the opened leaves, from E's equation there: E, the polynomial of
@@ -764,7 +776,7 @@ class LigeroVerifier {
 
     // The opened columns as the tree holds them: the sent entries, R, and
     // fstar from H.
-    std::vector<Elt> req = proof.req;
+    parallel::Buffer<Elt> req(proof.req.begin(), proof.req.end());
     Blas<Field>::copy(p.nreq, &req[p.iu * p.nreq], 1, &rows[0], 1);
     batch_solve(&req[p.ildt * p.nreq], p, proof, ch.idx.data(), batch->data(),
                 all_rows.data(), *tab, yopen, vopen, interpolator, F,
@@ -797,15 +809,17 @@ class LigeroVerifier {
   // and write a vector each, so they run one per task under the calling
   // thread's runner (util/parallel.h), and in order without one; the values
   // are the same either way.
-  static std::array<std::vector<Elt>, 2> response_extensions(
+  // The two vectors are sized on the calling thread, so that they take its
+  // workspace (util/parallel.h) when it has one.
+  static std::array<parallel::Buffer<Elt>, 2> response_extensions(
       const LigeroParam<Field, Hash>& p, const Elt* const y[2],
       const InterpolatorFactory& interpolator, const Field& F) {
     profiling::Scope sc(
         key("bin.v.ligero.interpolate", "odd.v.ligero.interpolate"));
-    std::array<std::vector<Elt>, 2> ext;
+    std::array<parallel::Buffer<Elt>, 2> ext;
+    for (auto& e : ext) e.resize(p.block_enc, F.zero());
     const auto interp = interpolator.make(p.block, p.block_enc);
     parallel::for_each(2, 1, [&](size_t i) {
-      ext[i].resize(p.block_enc);
       Blas<Field>::copy(p.block, ext[i].data(), 1, y[i], 1);
       interp->interpolate(ext[i].data());
     });

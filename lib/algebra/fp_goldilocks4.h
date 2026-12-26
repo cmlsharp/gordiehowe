@@ -263,6 +263,19 @@ public:
   std::unique_ptr<Encoder> make(size_t n, size_t m) const {
     return std::make_unique<Encoder>(n, m, base_.make(n, m));
   }
+  // The base encoders' points, distinct as theirs are.
+  static constexpr bool kDistinctPoints = BaseFactory::kDistinctPoints;
+  // Y[i] for i < M: the base encoders' point of position i, in component
+  // zero.
+  void points(Fp64G4::Elt *y, size_t m) const {
+    std::vector<Fp64G::Elt> t(m);
+    base_.points(t.data(), m);
+    for (size_t i = 0; i < m; ++i) {
+      y[i].e[0] = t[i];
+      for (size_t k = 1; k < 4; ++k)
+        y[i].e[k] = {0};
+    }
+  }
 
 private:
   const BaseFactory &base_;

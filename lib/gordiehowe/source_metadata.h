@@ -256,8 +256,10 @@ struct NamedShapeInputs {
   // Whether the frontends read the program's number of challenge phases.
   bool phase_count = false;
   std::vector<ShapeFamilyInput> families = {};
-  // The application's naming schema; empty, the export writes no Names.
-  NamingSchema naming = {};
+  // The application's naming schema, as the function that builds it (null:
+  // the export writes no Names). Only an export calls it
+  // (compiler/program_builder.h), so a compile or a load builds no name.
+  NamingSchema (*naming)() = nullptr;
 };
 
 // The names of S for a system whose MAC named MAC ends in the tail by
@@ -321,6 +323,8 @@ struct NamedSourceRoleDecl {
 
 struct SourceMetadata {
   NamedShapeInputs shapes;
+  // The prefix of the scope that declared SHAPES.naming.
+  std::string naming_scope = {};
   std::vector<ValueShapeAlias> values;
   std::vector<ExprShapeAlias> exprs;
   std::vector<SelectedShapeNode> selected_exprs;
@@ -329,6 +333,30 @@ struct SourceMetadata {
   std::vector<SourceRoleDecl> roles;
   std::vector<NamedSourceRoleDecl> named_roles;
 };
+
+// The naming schema NOTES declare, built here, its source names in the scope
+// that declared it; no fields when none is declared. A count's table, a
+// domain's or field's declaration name and an embedding's name (its data or
+// its challenges' images) are not source paths; an unnamed member selector
+// stays unnamed.
+inline NamingSchema naming_schema(const SourceMetadata &notes) {
+  if (notes.shapes.naming == nullptr) return {};
+  NamingSchema out = notes.shapes.naming();
+  if (notes.naming_scope.empty()) return out;
+  const std::string prefix = notes.naming_scope + ".";
+  using Kind = NamingField::Kind;
+  for (NamingField &f : out.fields) {
+    if (f.kind == Kind::kCount || f.kind == Kind::kDomain || f.kind == Kind::kField ||
+        f.kind == Kind::kEmbedding || f.form == NamingField::Form::kEmbeddingChallenges)
+      continue;
+    for (std::string &n : f.names) n = prefix + n;
+    for (std::string &n : f.v1_members) n = prefix + n;
+    for (ShapeExprSelector &s : f.selector)
+      if (!s.name.empty()) s.name = prefix + s.name;
+    if (!f.before.empty()) f.before = prefix + f.before;
+  }
+  return out;
+}
 
 }  // namespace proofs::gordiehowe
 #endif  // PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_SOURCE_METADATA_H_

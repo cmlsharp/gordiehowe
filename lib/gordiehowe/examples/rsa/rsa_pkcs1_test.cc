@@ -54,6 +54,7 @@
 #include "bench/timing.h"
 #include "gordiehowe/compiler/plan_export.h"
 #include "gordiehowe/compiler/plan_program.h"
+#include "gordiehowe/compiler/test_switches.h"
 #include "gordiehowe/examples/rsa/rsa_pkcs1_testing.h"
 #include "gordiehowe/examples/shared/private_message_testing.h"
 #include "gordiehowe/examples/shared/program_testing.h"
@@ -877,6 +878,8 @@ TYPED_TEST(RsaProfile, OneSystemAllKeys) {
 // and passes the program's checks (conv in the carry equations exported as
 // its source expression; the direct form's products a realization part).
 TYPED_TEST(RsaProfile, ProgramExport) {
+  // It reads the realized program: compiled, not loaded.
+  const compiler::RuntimeRoundtripOff compiled;
   using P = TypeParam;
   using X = Fixture<P>;
   for (ConvRealization v : kVariants) {

@@ -22,6 +22,7 @@
 #include <cstdlib>
 #include <functional>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -31,6 +32,7 @@
 #include <utility>
 #include <vector>
 
+#include "gordiehowe/compiler/index_map.h"
 #include "gordiehowe/core.h"
 #include "gordiehowe/int_interval.h"
 #include "util/panic.h"
@@ -127,6 +129,14 @@ struct OpSpec {
                                            const DepIntervals &deps,
                                            unsigned cap_bits)>
       interval_fn;
+  // The operator's kind, by which a runtime file's loader rebuilds MAKE
+  // (op_kinds; empty: an operator no runtime file can hold), the bytes
+  // the kind's rebuild reads in place of PARAMS, which the file then omits
+  // (empty: it reads PARAMS), and a batched operator's inner operator
+  // (batched).
+  std::string kind;
+  std::vector<uint8_t> rebuild;
+  std::shared_ptr<const OpSpec> inner;
 
   // Whether interval propagation reads the operator (a row bound or an
   // interval method).
@@ -165,6 +175,139 @@ struct OpSpec {
     return std::nullopt;
   }
 };
+
+// ------------------------------------------------- rebuilding operators --
+//
+// A runtime file (compiler/runtime_file.h) holds an operator as data: its
+// kind, name, parameters, shape and dependencies (OpSpec). Its loader
+// rebuilds MAKE through the kind's rebuild, which every operator
+// constructor registers for its field when the binary instantiates it
+// (op_kind): a binary that loads a file links the application, whose
+// operators are thereby registered before main.
+
+// What a kind's rebuild reads: the field, the stored operator, and per
+// dependency its field object and length.
+template <class F>
+struct OpRebuild {
+  const F *f = nullptr;
+  std::string name;
+  std::vector<uint8_t> params, rebuild;
+  size_t rows = 0, cols = 0;
+  std::vector<size_t> deps;
+  std::vector<const void *> dep_fields;
+  std::vector<size_t> dep_n;
+  std::shared_ptr<const OpSpec<F>> inner;
+  // The bytes the rebuild reads: REBUILD, or PARAMS without them.
+  const std::vector<uint8_t> &data() const {
+    return rebuild.empty() ? params : rebuild;
+  }
+};
+// A rebuild: the operator of the stored description, or a CompileError.
+template <class F>
+using OpRebuildFn = std::shared_ptr<const OpSpec<F>> (*)(const OpRebuild<F> &);
+// The registered kinds over F.
+template <class F>
+std::map<std::string, OpRebuildFn<F>> &op_kinds() {
+  static std::map<std::string, OpRebuildFn<F>> m;
+  return m;
+}
+// Registers kind K over F (K::kind(), K::rebuild<F>) at static
+// initialization of a binary that instantiates op_kind<F, K>.
+template <class F, class K>
+struct OpKindRegistration {
+  static const bool done;
+};
+template <class F, class K>
+const bool OpKindRegistration<F, K>::done =
+    (op_kinds<F>().emplace(K::kind(), &K::template rebuild<F>), true);
+// The kind K's name, registering it over F.
+template <class F, class K>
+std::string op_kind() {
+  (void)OpKindRegistration<F, K>::done;
+  return K::kind();
+}
+// The rebuild of the stored operator A, through its kind (a CompileError
+// for a kind the binary does not hold).
+template <class F>
+std::shared_ptr<const OpSpec<F>> rebuild_op(const std::string &kind,
+                                            const OpRebuild<F> &a) {
+  const auto it = op_kinds<F>().find(kind);
+  if (it == op_kinds<F>().end())
+    fail("operator '" + a.name + "' of kind '" + kind +
+         "': no operator of that kind is registered in this binary");
+  auto s = it->second(a);
+  if (s == nullptr || s->rows != a.rows || s->cols != a.cols ||
+      s->deps != a.deps || s->name != a.name ||
+      (a.rebuild.empty() && s->params != a.params))
+    fail("operator '" + a.name + "' of kind '" + kind +
+         "' does not rebuild as stored");
+  return s;
+}
+
+// A reader of an operator's parameters, for the kinds' rebuilds: a
+// malformed read is a CompileError.
+class ParamReader {
+ public:
+  explicit ParamReader(const std::vector<uint8_t> &b) : b_(b) {}
+  uint64_t u64() {
+    need(8);
+    uint64_t x = 0;
+    for (size_t i = 0; i < 8; ++i) x |= uint64_t(b_[at_ + i]) << (8 * i);
+    at_ += 8;
+    return x;
+  }
+  std::string str() {
+    const size_t n = size_t(u64());
+    need(n);
+    std::string s(reinterpret_cast<const char *>(b_.data() + at_), n);
+    at_ += n;
+    return s;
+  }
+  // A bound of two limbs (put_bound of a value below 2^128).
+  Bound bound128() {
+    Bound x = 0;
+    x.set_limb(0, u64());
+    x.set_limb(1, u64());
+    return x;
+  }
+  // A bound of all its limbs (put_bound_full).
+  Bound bound_full() {
+    Bound x = 0;
+    for (size_t i = 0; i < Bound::kLimbs; ++i) x.set_limb(i, u64());
+    return x;
+  }
+  template <class F>
+  typename F::Elt elt(const F &f) {
+    need(F::kBytes);
+    auto e = f.of_bytes_field(b_.data() + at_);
+    at_ += F::kBytes;
+    if (!e) fail("an operator's parameter is not a field element");
+    return *e;
+  }
+  bool done() const { return at_ == b_.size(); }
+  size_t left() const { return b_.size() - at_; }
+
+ private:
+  void need(size_t n) {
+    if (b_.size() - at_ < n) fail("an operator's parameters are truncated");
+  }
+  const std::vector<uint8_t> &b_;
+  size_t at_ = 0;
+};
+// Every limb of X (ParamReader::bound_full).
+inline void put_bound_full(std::vector<uint8_t> &out, const Bound &x) {
+  for (size_t i = 0; i < Bound::kLimbs; ++i) put_u64(out, x.limb(i));
+}
+
+// The kinds of the operators below (defined at the end of this header).
+struct DiagonalKind;
+struct ScaleKind;
+struct ConstDiagonalKind;
+struct SumKind;
+struct ZeroExtendKind;
+struct GatherKind;
+struct BatchedKind;
+struct FromDigitsKind;
 
 namespace internal {
 // The lock of every run's operator map (instantiate). One for all fields:
@@ -575,6 +718,11 @@ struct LinearOpDef {
                                            const DepIntervals &, unsigned)>
       interval = {};
   const F *field = nullptr;
+  // The operator's kind (op_kind), when a runtime file may hold it.
+  std::string kind = {};
+  // The bytes its rebuild reads in place of the parameters
+  // (OpSpec::rebuild).
+  std::vector<uint8_t> rebuild = {};
 };
 
 // The operator a definition describes, as an Op: op(x) applies it.
@@ -600,6 +748,8 @@ Op<F> linear_operator(LinearOpDef<F> d) {
   s->abs_row_sum = d.abs_row_sum;
   s->bound_terms = std::move(d.bound_terms);
   s->interval_fn = std::move(d.interval);
+  s->kind = std::move(d.kind);
+  s->rebuild = std::move(d.rebuild);
   return Op<F>{s};
 }
 
@@ -636,6 +786,7 @@ Op<F> Diagonal(Ref<F, T, P> d) {
       .make = [](const F &f, const std::vector<typename F::Elt> &v) {
         return std::make_shared<DiagonalOperator<F>>(f, v);
       },
+      .kind = op_kind<F, DiagonalKind>(),
   });
 }
 
@@ -656,6 +807,7 @@ Op<F> ScaleBy(Ref<F, T, P> c, size_t n) {
         return std::make_shared<DiagonalOperator<F>>(
             f, std::vector<typename F::Elt>(n, v[0]));
       },
+      .kind = op_kind<F, ScaleKind>(),
   });
 }
 
@@ -688,6 +840,7 @@ Op<F> ConstDiagonal(const F &f, std::vector<typename F::Elt> d) {
             return rows;
           },
       .field = &f,
+      .kind = op_kind<F, ConstDiagonalKind>(),
   });
 }
 
@@ -745,6 +898,7 @@ Op<F> Sum(const F &f, size_t n) {
           },
       .row_sum = n,
       .field = &f,
+      .kind = op_kind<F, SumKind>(),
   });
 }
 
@@ -799,6 +953,7 @@ Op<F> ZeroExtend(const F &f, size_t n, size_t m) {
           },
       .row_sum = 1,
       .field = &f,
+      .kind = op_kind<F, ZeroExtendKind>(),
   });
 }
 
@@ -807,66 +962,117 @@ Op<F> ZeroExtend(const F &f, size_t n, size_t m) {
 // matrix of a concatenation or a wiring permutation (Domain::concat,
 // Domain::gather). It has a circuit expansion.
 constexpr size_t kGatherNone = SIZE_MAX;
+// A gather's index as the operator holds it, shared by its spec's
+// closures: by run (compiler/index_map.h), kNoIndex for kGatherNone.
+using GatherIndex = compiler::IndexMap;
 template <class F>
 class GatherOperator final : public LinearOperator<F> {
   using Elt = typename F::Elt;
 
  public:
-  GatherOperator(const F &f, std::vector<size_t> idx, size_t m)
+  GatherOperator(const F &f, std::shared_ptr<const GatherIndex> idx, size_t m)
       : f_(f), idx_(std::move(idx)), m_(m) {}
-  size_t rows() const override { return idx_.size(); }
+  size_t rows() const override { return idx_->size(); }
   size_t cols() const override { return m_; }
   void apply(const Elt *x, Elt *y) const override {
-    for (size_t i = 0; i < idx_.size(); ++i)
-      y[i] = idx_[i] == kGatherNone ? f_.zero() : x[idx_[i]];
+    idx_->each([&](size_t i, uint32_t j, size_t n, int32_t step) {
+      if (j == compiler::kNoIndex)
+        std::fill_n(y + i, n, f_.zero());
+      else if (step == 1)
+        std::copy_n(x + j, n, y + i);
+      else
+        for (size_t k = 0; k < n; ++k) y[i + k] = x[j + ptrdiff_t(k) * step];
+    });
   }
   void transpose_apply(const Elt *y, Elt *x) const override {
     for (size_t j = 0; j < m_; ++j) x[j] = f_.zero();
-    for (size_t i = 0; i < idx_.size(); ++i)
-      if (idx_[i] != kGatherNone) f_.add(x[idx_[i]], y[i]);
+    idx_->each([&](size_t i, uint32_t j, size_t n, int32_t step) {
+      if (j == compiler::kNoIndex) return;
+      for (size_t k = 0; k < n; ++k)
+        f_.add(x[j + ptrdiff_t(k) * step], y[i + k]);
+    });
   }
   void transpose_accumulate(const F &f, const Elt *y, const Elt &scale,
                             Elt *A) const override {
-    for (size_t i = 0; i < idx_.size(); ++i)
-      if (idx_[i] != kGatherNone) f.add(A[idx_[i]], f.mulf(scale, y[i]));
+    idx_->each([&](size_t i, uint32_t j, size_t n, int32_t step) {
+      if (j == compiler::kNoIndex) return;
+      for (size_t k = 0; k < n; ++k)
+        f.add(A[j + ptrdiff_t(k) * step], f.mulf(scale, y[i + k]));
+    });
   }
 
  private:
   const F &f_;
-  std::vector<size_t> idx_;
+  std::shared_ptr<const GatherIndex> idx_;
   size_t m_;
 };
 
-template <class F>
-Op<F> Gather(const F &f, std::vector<size_t> idx, size_t m) {
-  for (size_t j : idx)
+// The index IDX of a gather from M coordinates as the operator holds it.
+inline std::shared_ptr<const GatherIndex> gather_index(
+    const std::vector<size_t> &idx, size_t m) {
+  if (m >= size_t(compiler::kNoIndex))
+    throw CompileError("Gather: an input of 2^32 - 1 coordinates or more");
+  std::vector<uint32_t> ix(idx.size());
+  for (size_t i = 0; i < idx.size(); ++i) {
+    const size_t j = idx[i];
     if (j != kGatherNone && j >= m)
       throw CompileError("Gather: an index past the input");
+    ix[i] = j == kGatherNone ? compiler::kNoIndex : uint32_t(j);
+  }
+  return std::make_shared<GatherIndex>(GatherIndex::of(std::move(ix)));
+}
+
+namespace internal {
+// The gather of index CIX from M coordinates, with its parameters and
+// circuit expansion when DESCRIBED (a witness pass and a loaded operator
+// read neither: Gather, GatherKind).
+template <class F>
+Op<F> gather(const F &f, std::shared_ptr<const GatherIndex> cix, size_t m,
+             bool described) {
   std::vector<uint8_t> params;
-  put_u64(params, m);
-  put_u64(params, idx.size());
-  for (size_t j : idx) put_u64(params, j == kGatherNone ? m : j);
-  const F *pf = &f;
-  const size_t rows = idx.size();
+  std::function<typename OpSpec<F>::SparseRows()> emit;
+  if (described) {
+    put_u64(params, m);
+    put_u64(params, cix->size());
+    cix->each([&](size_t, uint32_t j, size_t n, int32_t step) {
+      for (size_t k = 0; k < n; ++k)
+        put_u64(params, j == compiler::kNoIndex ? m : j + ptrdiff_t(k) * step);
+    });
+    const F *pf = &f;
+    emit = [pf, cix]() {
+      typename OpSpec<F>::SparseRows rows(cix->size());
+      cix->each([&](size_t i, uint32_t j, size_t n, int32_t step) {
+        if (j == compiler::kNoIndex) return;
+        for (size_t k = 0; k < n; ++k)
+          rows[i + k].push_back({size_t(j + ptrdiff_t(k) * step), pf->one()});
+      });
+      return rows;
+    };
+  }
+  const size_t rows = cix->size();
   return linear_operator<F>({
       .name = "gather",
       .params = std::move(params),
       .rows = rows,
       .cols = m,
       .make =
-          [idx, m](const F &f) {
-            return std::make_shared<GatherOperator<F>>(f, idx, m);
+          [cix, m](const F &f) {
+            return std::make_shared<GatherOperator<F>>(f, cix, m);
           },
-      .emit =
-          [pf, idx]() {
-            typename OpSpec<F>::SparseRows rows(idx.size());
-            for (size_t i = 0; i < idx.size(); ++i)
-              if (idx[i] != kGatherNone) rows[i].push_back({idx[i], pf->one()});
-            return rows;
-          },
+      .emit = std::move(emit),
       .row_sum = 1,
       .field = &f,
+      .kind = op_kind<F, GatherKind>(),
+      .rebuild = cix->bytes(),
   });
+}
+}  // namespace internal
+
+// Gather(idx, m). A witness pass (core.h) gives it no parameters and no
+// circuit expansion: it declares the relation and reads neither.
+template <class F>
+Op<F> Gather(const F &f, const std::vector<size_t> &idx, size_t m) {
+  return internal::gather(f, gather_index(idx, m), m, !in_witness_pass());
 }
 
 // batched(op, B): op on each of B consecutive slices (block diagonal).
@@ -910,6 +1116,9 @@ std::shared_ptr<const OpSpec<F>> batched(std::shared_ptr<const OpSpec<F>> op,
   s->bound_terms = op->bound_terms;
   // Each block is the operator's own: the same interval.
   s->interval_fn = op->interval_fn;
+  s->kind = op_kind<F, BatchedKind>();
+  put_u64(s->rebuild, b);
+  s->inner = op;
   s->make = [op, b](const OpArgs &a) {
     return std::make_shared<BatchedOperator<F>>(op->make(a), b);
   };
@@ -1022,6 +1231,7 @@ Op<F> FromDigits(const F &f, size_t k, const typename F::Elt &base) {
             return rows;
           },
       .field = &f,
+      .kind = op_kind<F, FromDigitsKind>(),
   });
 }
 // The integers of the digit vectors on the last axis of E in BASE
@@ -1069,8 +1279,10 @@ std::vector<typename F::Elt> eval_lin(const Lin<F> &e, const ValueReader &v) {
   std::vector<typename F::Elt> out(e.n, f.zero());
   std::vector<typename F::Elt> x, y;
   for (const auto &t : e.terms) {
-    // The term's operator chain reads the node's elements in place.
-    const typename F::Elt *xp = v.template get<F>(t.node).data();
+    // The term's operator chain reads the node's elements in place (a bit
+    // view's unpacked, NodeElements).
+    const NodeElements<F> elts(v, f, t.node);
+    const typename F::Elt *xp = elts->data();
     for (const auto &spec : t.chain) {
       y.resize(spec->rows);
       instantiate(*spec, v)->apply(xp, y.data());
@@ -1086,6 +1298,90 @@ std::vector<typename F::Elt> eval_lin(const Lin<F> &e, const ValueReader &v) {
   }
   return out;
 }
+
+// ------------------------------------------------- the operators' kinds --
+
+struct DiagonalKind {
+  static std::string kind() { return "diagonal"; }
+  template <class F>
+  static std::shared_ptr<const OpSpec<F>> rebuild(const OpRebuild<F> &a) {
+    if (a.deps.size() != 1) fail("diagonal: one dependency");
+    return Diagonal(Ref<F, Field, Public>(a.deps[0], a.dep_n.at(0), a.f)).spec;
+  }
+};
+struct ScaleKind {
+  static std::string kind() { return "scale"; }
+  template <class F>
+  static std::shared_ptr<const OpSpec<F>> rebuild(const OpRebuild<F> &a) {
+    ParamReader r(a.data());
+    const size_t n = r.u64();
+    if (a.deps.size() != 1) fail("scale: one dependency");
+    return ScaleBy(Ref<F, Field, Public>(a.deps[0], a.dep_n.at(0), a.f), n)
+        .spec;
+  }
+};
+struct ConstDiagonalKind {
+  static std::string kind() { return "const_diagonal"; }
+  template <class F>
+  static std::shared_ptr<const OpSpec<F>> rebuild(const OpRebuild<F> &a) {
+    ParamReader r(a.data());
+    std::vector<typename F::Elt> d(r.u64());
+    for (auto &x : d) x = r.elt(*a.f);
+    return ConstDiagonal(*a.f, std::move(d)).spec;
+  }
+};
+struct SumKind {
+  static std::string kind() { return "sum"; }
+  template <class F>
+  static std::shared_ptr<const OpSpec<F>> rebuild(const OpRebuild<F> &a) {
+    ParamReader r(a.data());
+    return Sum(*a.f, size_t(r.u64())).spec;
+  }
+};
+struct ZeroExtendKind {
+  static std::string kind() { return "zero_extend"; }
+  template <class F>
+  static std::shared_ptr<const OpSpec<F>> rebuild(const OpRebuild<F> &a) {
+    ParamReader r(a.data());
+    const size_t n = r.u64();
+    const size_t m = r.u64();
+    return ZeroExtend(*a.f, n, m).spec;
+  }
+};
+struct GatherKind {
+  static std::string kind() { return "gather"; }
+  template <class F>
+  static std::shared_ptr<const OpSpec<F>> rebuild(const OpRebuild<F> &a) {
+    auto idx = GatherIndex::of_bytes(a.rebuild);
+    if (!idx || !idx->all_runs(
+                    [&](uint32_t, uint32_t last) { return last < a.cols; }))
+      fail("gather: its stored index is malformed");
+    return internal::gather(
+               *a.f, std::make_shared<const GatherIndex>(std::move(*idx)),
+               a.cols, false)
+        .spec;
+  }
+};
+struct BatchedKind {
+  static std::string kind() { return "batched"; }
+  template <class F>
+  static std::shared_ptr<const OpSpec<F>> rebuild(const OpRebuild<F> &a) {
+    ParamReader r(a.data());
+    const size_t b = r.u64();
+    if (a.inner == nullptr) fail("batched: no inner operator");
+    return batched<F>(a.inner, b);
+  }
+};
+struct FromDigitsKind {
+  static std::string kind() { return "from_digits"; }
+  template <class F>
+  static std::shared_ptr<const OpSpec<F>> rebuild(const OpRebuild<F> &a) {
+    ParamReader r(a.data());
+    const size_t k = r.u64();
+    const auto base = r.elt(*a.f);
+    return FromDigits(*a.f, k, base).spec;
+  }
+};
 
 }  // namespace proofs::gordiehowe
 

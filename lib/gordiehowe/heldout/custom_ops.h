@@ -73,6 +73,18 @@ inline int hadamard_sign(size_t i, size_t j) {
 // EMIT gives the sparse rows; without them the operator is applied in
 // affine rows only.
 template <class F>
+Op<F> Hadamard(const F &f, size_t n, bool emit);
+// Its kind (linear.h's op_kind): the rebuild applies the operator in
+// affine rows, where a loaded system reads it.
+struct HadamardKind {
+  static std::string kind() { return "hadamard"; }
+  template <class F>
+  static std::shared_ptr<const OpSpec<F>> rebuild(const OpRebuild<F> &a) {
+    if (a.params.size() != 1) fail("hadamard: its parameters");
+    return Hadamard(*a.f, a.params[0], false).spec;
+  }
+};
+template <class F>
 Op<F> Hadamard(const F &f, size_t n, bool emit) {
   if (!emit)
     return linear_operator<F>({
@@ -84,6 +96,7 @@ Op<F> Hadamard(const F &f, size_t n, bool emit) {
           return std::make_shared<HadamardOp<F>>(g, n);
         },
         .field = &f,
+        .kind = op_kind<F, HadamardKind>(),
     });
   return linear_operator<F>({
       .name = "hadamard",
@@ -101,6 +114,7 @@ Op<F> Hadamard(const F &f, size_t n, bool emit) {
             return rows;
           },
       .field = &f,
+      .kind = op_kind<F, HadamardKind>(),
   });
 }
 
@@ -188,6 +202,18 @@ class CyclicConvOp final : public LinearOperator<F> {
 // (dep_rows), which the realized program states as `.linear` rows with
 // `Coef.node`.
 template <class F, class T, class Pl>
+Op<F> CyclicConv(Ref<F, T, Pl> c);
+// Its kind (linear.h's op_kind).
+struct CyclicConvKind {
+  static std::string kind() { return "cyclic_conv"; }
+  template <class F>
+  static std::shared_ptr<const OpSpec<F>> rebuild(const OpRebuild<F> &a) {
+    if (a.deps.size() != 1) fail("cyclic_conv: one dependency");
+    return CyclicConv(Ref<F, Field, Public>(a.deps[0], a.dep_n.at(0), a.f))
+        .spec;
+  }
+};
+template <class F, class T, class Pl>
 Op<F> CyclicConv(Ref<F, T, Pl> c) {
   const size_t n = c.n;
   return linear_operator<F>({
@@ -212,6 +238,7 @@ Op<F> CyclicConv(Ref<F, T, Pl> c) {
               }
             return rows;
           },
+      .kind = op_kind<F, CyclicConvKind>(),
   });
 }
 

@@ -166,16 +166,21 @@ std::vector<Ref<F, Bit, Committed>> keccak_p(Domain<F> &H,
   std::vector<Ref<F, Bit, Committed>> states;
   Expr<F, Bit> x = in;
   for (size_t j = 0; j < rounds / k; ++j) {
-    const Expr<F, Bit> before = x;
-    for (size_t r = 0; r < k; ++r) x = keccak_round(x, r0 + j * k + r);
     HostStep<F> step;
-    step.base = before.node;
-    step.fn = [r0, j, k](const uint64_t *in_lanes, uint64_t *out) {
+    step.base = x.node;
+    // Two words of captures, which a std::function holds in place.
+    step.fn = [r1 = r0 + j * k, k](const uint64_t *in_lanes, uint64_t *out) {
       std::copy(in_lanes, in_lanes + 25, out);
-      for (size_t r = 0; r < k; ++r) keccak_round_lanes(out, r0 + j * k + r);
+      for (size_t r = 0; r < k; ++r) keccak_round_lanes(out, r1 + r);
     };
-    states.push_back(
-        H.priv(name + ".r" + std::to_string(first + j), x, step));
+    states.push_back(internal::step_priv(
+        H, name + ".r" + std::to_string(first + j), Shape{5, 5, 64}, step,
+        [](const Expr<F, Bit> &x, size_t r1, size_t k) {
+          Expr<F, Bit> y = x;
+          for (size_t r = 0; r < k; ++r) y = keccak_round(y, r1 + r);
+          return y;
+        },
+        x, r0 + j * k, k));
     x = states.back();
   }
   return states;
@@ -532,6 +537,76 @@ SpongeCall<F> shake256(const ScopedDomain<F> &H, const std::string &name,
 
 // ------------------------------------------------------ private length --
 
+namespace keccak_internal {
+// The padding's and the output's predicates of sponge_varlen (below), over
+// the blocks' outputs OUTS and the output (or selected state) OUT.
+template <class F, class PF, class Outs>
+void varlen_constraints(const Domain<F> &H, const std::string &name,
+                        const SpongeSpec &spec, const SpongeInput<F> &buf,
+                        const Ref<F, Bit, PF> &in_message, size_t min_bytes,
+                        size_t max_bytes, const Outs &outs,
+                        const Ref<F, Bit, Committed> &out) {
+  using Elt = typename F::Elt;
+  const F *pf = &H.field();
+  const size_t rate = spec.rate, n = in_message.n, N = n / rate;
+  const size_t ob = out.n;
+  // The padding's predicates (above), over the buffer's byte values and the
+  // flags, each pinned to the GKR circuit.
+  const Expr<F, Bit> bbits = buf.flat();
+  const Expr<F, Bit> fw = in_message;
+  const auto one = H.constant(Bit{}, std::vector<uint64_t>{1});
+  const auto zero = H.constant(Bit{}, std::vector<uint64_t>{0});
+  std::vector<Elt> beta8(8);
+  for (size_t c = 0; c < 8; ++c) beta8[c] = pf->beta(c);
+  // Byte values: sum_t beta_t bit_t.
+  const Expr<F> B =
+      (Expr<F>(bbits.reshape({n, 8})) * H.constant(beta8)).sum(1);
+  const Expr<F, Bit> fprev = one.concat(fw.slice(0, n - 1));
+  assert_zero(fw.slice(1, n) & (fw.slice(0, n - 1) ^ 1),
+              Name(name + ".padding.monotone"))
+      .pin(Placement::kCircuit);
+  assert_zero(fw.slice(max_bytes, max_bytes + 1), Name(name + ".padding.max"))
+      .pin(Placement::kCircuit);
+  assert_zero(fw.slice(min_bytes - 1, min_bytes) ^ 1,
+              Name(name + ".padding.min"))
+      .pin(Placement::kCircuit);
+  std::vector<size_t> gi;
+  for (size_t bk = 1; bk < N; ++bk) gi.push_back(rate * bk - 1);
+  const Expr<F, Bit> G =
+      N > 1 ? Expr<F, Bit>(one.concat(fw.reindex(gi)).concat(zero))
+            : Expr<F, Bit>(one.concat(zero));
+  const Expr<F, Bit> sigma = G.slice(0, N) ^ G.slice(1, N + 1);
+  const Expr<F, Bit> g = fprev ^ fw;
+  // At offset o < rate - 1: g (B + suffix) = 0 and z B = 0; at offset rate
+  // - 1 of block b: g (B + suffix + 0x80) = 0 and z (B + sigma_b 0x80) = 0.
+  std::vector<Elt> want(n), last(n);
+  std::vector<size_t> bi(n);
+  for (size_t i = 0; i < n; ++i) {
+    const bool end = i % rate == rate - 1;
+    want[i] = pf->of_scalar(end ? spec.suffix ^ 0x80 : spec.suffix);
+    last[i] = end ? pf->of_scalar(0x80) : pf->zero();
+    bi[i] = i / rate;
+  }
+  assert_zero(g * (B + H.constant(want)), Name(name + ".padding.suffix"))
+      .pin(Placement::kCircuit);
+  assert_zero(
+      (fprev ^ 1) * (B + Expr<F>(sigma.reindex(bi)) * H.constant(last)),
+      Name(name + ".padding.zeros"))
+      .pin(Placement::kCircuit);
+  // The output: sigma_b (out + O_b) = 0 for every block b and output bit.
+  std::vector<size_t> row, col;
+  for (size_t bk = 0; bk < N; ++bk)
+    for (size_t q = 0; q < ob; ++q) {
+      row.push_back(bk);
+      col.push_back(q);
+    }
+  assert_zero(sigma.reindex(row) &
+                  (Expr<F, Bit>(out).reindex(col) ^
+                   Expr<F, Bit>(outs).flat()),
+              Name(name + ".padding.output"));
+}
+}  // namespace keccak_internal
+
 // SPEC(M) squeezed to OUT_BYTES, for a message M of private length L in a
 // buffer BUF of N = |BUF| / rate whole blocks, added to batch B: the sponge
 // counterpart of sha256_varlen (sha256.h). BUF holds the message,
@@ -636,58 +711,9 @@ Ref<F, Bit, Committed> sponge_varlen(const SpongeBatch<F> &b,
         return r;
       });
 
-  // The padding's predicates (above), over the buffer's byte values and the
-  // flags, each pinned to the GKR circuit.
-  const Expr<F, Bit> bbits = buf.flat();
-  const Expr<F, Bit> fw = in_message;
-  const auto one = H.constant(Bit{}, std::vector<uint64_t>{1});
-  const auto zero = H.constant(Bit{}, std::vector<uint64_t>{0});
-  std::vector<Elt> beta8(8);
-  for (size_t c = 0; c < 8; ++c) beta8[c] = pf->beta(c);
-  // Byte values: sum_t beta_t bit_t.
-  const Expr<F> B = (Expr<F>(bbits.reshape({n, 8})) * H.constant(beta8)).sum(1);
-  const Expr<F, Bit> fprev = one.concat(fw.slice(0, n - 1));
-  assert_zero(fw.slice(1, n) & (fw.slice(0, n - 1) ^ 1),
-              Name(name + ".padding.monotone"))
-      .pin(Placement::kCircuit);
-  assert_zero(fw.slice(max_bytes, max_bytes + 1), Name(name + ".padding.max"))
-      .pin(Placement::kCircuit);
-  assert_zero(fw.slice(min_bytes - 1, min_bytes) ^ 1,
-              Name(name + ".padding.min"))
-      .pin(Placement::kCircuit);
-  std::vector<size_t> gi;
-  for (size_t bk = 1; bk < N; ++bk) gi.push_back(rate * bk - 1);
-  const Expr<F, Bit> G =
-      N > 1 ? Expr<F, Bit>(one.concat(fw.reindex(gi)).concat(zero))
-            : Expr<F, Bit>(one.concat(zero));
-  const Expr<F, Bit> sigma = G.slice(0, N) ^ G.slice(1, N + 1);
-  const Expr<F, Bit> g = fprev ^ fw;
-  // At offset o < rate - 1: g (B + suffix) = 0 and z B = 0; at offset rate
-  // - 1 of block b: g (B + suffix + 0x80) = 0 and z (B + sigma_b 0x80) = 0.
-  std::vector<Elt> want(n), last(n);
-  std::vector<size_t> bi(n);
-  for (size_t i = 0; i < n; ++i) {
-    const bool end = i % rate == rate - 1;
-    want[i] = pf->of_scalar(end ? spec.suffix ^ 0x80 : spec.suffix);
-    last[i] = end ? pf->of_scalar(0x80) : pf->zero();
-    bi[i] = i / rate;
-  }
-  assert_zero(g * (B + H.constant(want)), Name(name + ".padding.suffix"))
-      .pin(Placement::kCircuit);
-  assert_zero(
-      (fprev ^ 1) * (B + Expr<F>(sigma.reindex(bi)) * H.constant(last)),
-      Name(name + ".padding.zeros"))
-      .pin(Placement::kCircuit);
-  // The output: sigma_b (out + O_b) = 0 for every block b and output bit.
-  std::vector<size_t> row, col;
-  for (size_t bk = 0; bk < N; ++bk)
-    for (size_t q = 0; q < ob; ++q) {
-      row.push_back(bk);
-      col.push_back(q);
-    }
-  assert_zero(sigma.reindex(row) &
-                  (Expr<F, Bit>(out).reindex(col) ^ Expr<F, Bit>(outs).flat()),
-              Name(name + ".padding.output"));
+  internal::assertion(
+      H, [](const auto &...in) { keccak_internal::varlen_constraints(in...); },
+      H, name, spec, buf, in_message, min_bytes, max_bytes, outs, out);
   internal::predicate_scope(internal::operand_graph(out), Name(),
                             "sponge_varlen")
       .note("sponge-varlen", name,

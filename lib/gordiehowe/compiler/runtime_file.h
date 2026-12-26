@@ -13,7 +13,8 @@
 // SHA-256, then the SHA-256 of the directory's bytes before it. The
 // sections follow in the directory's order. Which sections a
 // file has and what they hold is system.h's (the header, the realized
-// program) and compiled_domain.h's (each domain's stored state).
+// program) and compiled_domain.h's (each domain's stored state and GKR
+// indexes).
 //
 // Trust. A runtime file is a trusted input of both parties: it is the
 // compiled system, as a compiler's output would be (deployments distribute
@@ -28,6 +29,8 @@
 #define PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_COMPILER_RUNTIME_FILE_H_
 
 #include <array>
+#include <bit>
+#include <cerrno>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -39,9 +42,12 @@
 #include <stdexcept>
 #include <string>
 #include <system_error>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <zstd.h>
 
@@ -49,6 +55,7 @@
 #include "gordiehowe/core.h"
 #include "sumcheck/circuit.h"
 #include "sumcheck/quad.h"
+#include "util/aligned_bytes.h"
 #include "util/crypto.h"
 
 namespace proofs::gordiehowe {
@@ -68,7 +75,7 @@ struct RuntimeFileError : std::runtime_error {
 namespace compiler {
 
 // The runtime file's format; bumped when a section's layout changes.
-inline constexpr uint64_t kRuntimeFormat = 2;
+inline constexpr uint64_t kRuntimeFormat = 21;
 inline constexpr const char kRuntimeKind[] = "gordiehowe.runtime";
 
 // Which party reads a section.
@@ -225,36 +232,54 @@ inline std::string hex(const uint8_t *p, size_t n) {
   return s;
 }
 
-// BYTES compressed by zstd (level 3), with its length first; and back
-// (nothing when malformed).
-inline std::vector<uint8_t> zstd_pack(const std::vector<uint8_t> &bytes) {
-  std::vector<uint8_t> z(ZSTD_compressBound(bytes.size()));
-  const size_t zn = ZSTD_compress(z.data(), z.size(), bytes.data(), bytes.size(), 3);
+// The N bytes at P compressed by zstd (level 3), with its length first;
+// and back: a block of the length the frame states, every byte of it
+// written, or nothing when the frame is malformed or holds another length.
+inline std::vector<uint8_t> zstd_pack(const uint8_t *p, size_t n) {
+  std::vector<uint8_t> z(ZSTD_compressBound(n));
+  const size_t zn = ZSTD_compress(z.data(), z.size(), p, n, 3);
   if (ZSTD_isError(zn)) throw std::runtime_error("zstd compression failed");
   z.resize(zn);
   return z;
 }
-inline std::optional<std::vector<uint8_t>> zstd_unpack(const uint8_t *z, size_t zn) {
+inline std::vector<uint8_t> zstd_pack(const std::vector<uint8_t> &bytes) {
+  return zstd_pack(bytes.data(), bytes.size());
+}
+inline std::optional<AlignedBytes> zstd_unpack(const uint8_t *z, size_t zn) {
   const unsigned long long n = ZSTD_getFrameContentSize(z, zn);
   if (n == ZSTD_CONTENTSIZE_ERROR || n == ZSTD_CONTENTSIZE_UNKNOWN || n > (uint64_t(1) << 40))
     return std::nullopt;
-  std::vector<uint8_t> out(static_cast<size_t>(n));
+  AlignedBytes out = AlignedBytes::for_overwrite(static_cast<size_t>(n));
   const size_t got = ZSTD_decompress(out.data(), out.size(), z, zn);
   if (ZSTD_isError(got) || got != n) return std::nullopt;
   return out;
 }
 
-inline std::optional<std::vector<uint8_t>> read_file(const std::string &path) {
-  std::FILE *f = std::fopen(path.c_str(), "rb");
-  if (f == nullptr) return std::nullopt;
-  std::vector<uint8_t> b;
-  uint8_t buf[1 << 16];
-  size_t n;
-  while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0)
-    b.insert(b.end(), buf, buf + n);
-  const bool err = std::ferror(f) != 0;
-  std::fclose(f);
-  if (err) return std::nullopt;
+// The next N bytes of the open file FD into P; false when a read fails or
+// the file ends before them.
+inline bool read_exact(int fd, uint8_t *p, size_t n) {
+  size_t at = 0;
+  while (at < n) {
+    const ssize_t got = ::read(fd, p + at, n - at);
+    if (got < 0 && errno == EINTR) continue;
+    if (got <= 0) return false;
+    at += static_cast<size_t>(got);
+  }
+  return true;
+}
+
+// The regular file at PATH, read once into a block of its size; nothing
+// when it cannot be read in full.
+inline std::optional<AlignedBytes> read_file(const std::string &path) {
+  const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+  if (fd < 0) return std::nullopt;
+  std::optional<AlignedBytes> b;
+  struct stat st;
+  if (::fstat(fd, &st) == 0 && S_ISREG(st.st_mode)) {
+    b = AlignedBytes::for_overwrite(static_cast<size_t>(st.st_size));
+    if (!read_exact(fd, b->data(), b->size())) b.reset();
+  }
+  ::close(fd);
   return b;
 }
 
@@ -386,12 +411,12 @@ class RuntimeFile {
   // runtime kind and format, listing every later section in order with its
   // size and SHA-256 and ending in its own SHA-256. Any failure is a
   // RuntimeFileError.
-  static RuntimeFile parse(std::vector<uint8_t> bytes) {
+  static RuntimeFile parse(AlignedBytes bytes) {
     RuntimeFile f;
-    f.file_ = std::make_shared<const std::vector<uint8_t>>(std::move(bytes));
+    f.file_ = std::make_shared<const AlignedBytes>(std::move(bytes));
     f.file_size_ = f.file_->size();
-    const std::vector<uint8_t> &b = *f.file_;
-    if (b.size() < 4 || b[0] != 0x47 || b[1] != 0x48 || b[2] != 0x43 || b[3] != 3)
+    const AlignedBytes &b = *f.file_;
+    if (b.size() < 4 || std::memcmp(b.data(), "GHC\x03", 4) != 0)
       throw RuntimeFileError("runtime file: not a .ghc version 3 file");
     struct Raw {
       std::string name;
@@ -479,11 +504,17 @@ class RuntimeFile {
     if (!r.done()) throw RuntimeFileError("runtime file: a malformed directory");
     return f;
   }
+  // The same, of a copy of BYTES.
+  static RuntimeFile parse(const std::vector<uint8_t> &bytes) {
+    AlignedBytes b = AlignedBytes::for_overwrite(bytes.size());
+    if (!bytes.empty()) std::memcpy(b.data(), bytes.data(), bytes.size());
+    return parse(std::move(b));
+  }
 
  private:
   std::vector<Entry> entries_;
   // A parsed file's bytes, which its entries point into.
-  std::shared_ptr<const std::vector<uint8_t>> file_;
+  std::shared_ptr<const AlignedBytes> file_;
   size_t file_size_ = 0;
 };
 
@@ -535,7 +566,8 @@ std::vector<uint8_t> circuit_record(const F &f, const Circuit<F> &c,
       put_u32(out, uint32_t(static_cast<uint32_t>(d.dh[1])));
       put_u32(out, d.vi);
     }
-    for (uint32_t i : q.delta_indices()) put_u32(out, i);
+    for (size_t i = 0; i < size_t(q.size()); ++i)
+      put_u32(out, q.delta_index(typename Quad<F>::index_t(i)));
   }
   return out;
 }
@@ -543,13 +575,17 @@ std::vector<uint8_t> circuit_record(const F &f, const Circuit<F> &c,
 // The scheduled circuit of a record, with its id and its packed bits (also
 // in PACKED); null when the record is malformed (a delta or constant index
 // out of range among them).
+// The record is read in place from R, which ends past it; each layer's
+// arrays are filled from the record's bytes directly.
 template <class F>
 std::unique_ptr<Circuit<F>> circuit_of_record(
-    const F &f, const std::vector<uint8_t> &rec,
-    std::vector<std::pair<size_t, size_t>> &packed) {
+    const F &f, ByteReader &r, std::vector<std::pair<size_t, size_t>> &packed) {
   using Q = Quad<F>;
-  using QC = typename Q::quad_corner_t;
-  ByteReader r(rec);
+  using DC = typename Q::delta_corner;
+  static_assert(sizeof(DC) == 16 && std::is_trivially_copyable_v<DC>,
+                "a delta table entry is the record's four u32");
+  static_assert(std::endian::native == std::endian::little,
+                "the record's integers are little-endian");
   auto c = std::make_unique<Circuit<F>>();
   c->nv = r.u64();
   c->logv = r.u64();
@@ -587,27 +623,71 @@ std::unique_ptr<Circuit<F>> circuit_of_record(
       kv->push_back(v.value());
     }
     const size_t nd = r.count(16);
-    auto dt = std::make_shared<typename Q::delta_table_t>();
-    dt->reserve(nd);
-    for (size_t i = 0; r.ok() && i < nd; ++i) {
-      const uint32_t dg = r.u32(), h0 = r.u32(), h1 = r.u32(), vi = r.u32();
-      if (vi >= nk) return nullptr;
-      dt->push_back({QC(dg), {QC(h0), QC(h1)}, vi});
-    }
+    const uint8_t *db = r.bytes(nd * 16);
+    if (db == nullptr) return nullptr;
+    auto dt = std::make_shared<typename Q::delta_table_t>(nd);
+    std::memcpy(static_cast<void *>(dt->data()), db, nd * 16);
+    for (const DC &d : *dt)
+      if (d.vi >= nk) return nullptr;
     const uint8_t *ib = r.bytes(size_t(nq) * 4);
     if (ib == nullptr) return nullptr;
-    std::vector<uint32_t> vc(nq);
-    for (size_t i = 0; i < nq; ++i) {
-      uint32_t x = 0;
-      for (size_t j = 0; j < 4; ++j) x |= uint32_t(ib[4 * i + j]) << (8 * j);
-      if (x >= nd) return nullptr;
-      vc[i] = x;
-    }
     auto q = std::make_unique<Q>(typename Q::index_t(nq), std::move(kv),
                                  std::move(dt));
-    q->assign_all(std::move(vc));
+    const bool in_range = q->assign_all([&](size_t i) {
+      uint32_t x;
+      std::memcpy(&x, ib + 4 * i, 4);
+      return x;
+    });
+    if (!in_range) return nullptr;
     layer.quad = std::move(q);
     c->l.push_back(std::move(layer));
+  }
+  if (!r.ok()) return nullptr;
+  return c;
+}
+template <class F>
+std::unique_ptr<Circuit<F>> circuit_of_record(
+    const F &f, const std::vector<uint8_t> &rec,
+    std::vector<std::pair<size_t, size_t>> &packed) {
+  ByteReader r(rec);
+  auto c = circuit_of_record(f, r, packed);
+  return c != nullptr && r.done() ? std::move(c) : nullptr;
+}
+
+// A domain's final circuit C as a runtime file stores it: its record
+// (circuit_record, with C's packed bits), then what the domain added to the
+// scheduler's circuit (the extension packing and the input products). Empty
+// when the record is. The packed input aliases are the layout's
+// (TreeInputs::alias_group), which the state holds: the read circuit has
+// none.
+template <class F>
+std::vector<uint8_t> final_circuit_record(const F &f, const Circuit<F> &c) {
+  std::vector<uint8_t> out = circuit_record(f, c, c.packed_bits);
+  if (out.empty()) return out;
+  put_u64(out, c.extension_packing ? 1 : 0);
+  put_u64(out, c.input_products.size());
+  for (const auto &p : c.input_products)
+    for (size_t x : p) put_var(out, x);
+  return out;
+}
+
+// The circuit of a final_circuit_record REC, or null when it is malformed.
+template <class F>
+std::unique_ptr<Circuit<F>> circuit_of_final_record(const F &f,
+                                                    const uint8_t *rec,
+                                                    size_t size) {
+  if (rec == nullptr) return nullptr;
+  ByteReader r(rec, size);
+  // The record's own part, read in place, then the additions.
+  std::vector<std::pair<size_t, size_t>> packed;
+  auto c = circuit_of_record(f, r, packed);
+  if (c == nullptr) return nullptr;
+  c->extension_packing = r.u64() != 0;
+  const size_t np = r.count(3);
+  for (size_t i = 0; r.ok() && i < np; ++i) {
+    std::array<size_t, 3> p;
+    for (size_t &x : p) x = r.var();
+    c->input_products.push_back(p);
   }
   if (!r.done()) return nullptr;
   return c;

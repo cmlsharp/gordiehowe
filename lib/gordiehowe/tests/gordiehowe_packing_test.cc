@@ -6,6 +6,7 @@
 // field skip.
 
 #include "gordiehowe/tests/gordiehowe_test.h"
+#include "gordiehowe/threads.h"
 
 namespace proofs::gordiehowe {
 namespace {
@@ -481,7 +482,7 @@ TEST(GordieHowe, ThreeLevelTree) {
 
 // ThreeLevelTree's system without bits: GF(2^16) < GF(2^32) < K, where only
 // the GKR input row reads y's GF(2^16) region, so the GF(2^16) stage routes
-// that one row.
+// that one row. SINGLE_HAND: GKR is the single-hand sumcheck.
 struct LoneRowSystem {
   using KF = GF2_128<>;
   using KElt = KF::Elt;
@@ -496,7 +497,8 @@ struct LoneRowSystem {
   Ref<KF, Field, Public> out;
   decltype(compile(std::declval<KSys &>())) c;
 
-  LoneRowSystem() {
+  explicit LoneRowSystem(bool single_hand = false) {
+    p.single_hand = single_hand;
     p.f = &kf;
     p.rsf = &krs;
     p.field_name = "GF(2^128)";
@@ -562,8 +564,11 @@ TEST(GordieHowe, LoneRowStageDrawsNoWeight) {
 // alike; y = 0, so the row still holds) the row still reads y's region: the
 // GF(2^16) stage runs it as before, and the proof verifies. (Routing by
 // coefficient values would leave the stage no row, and the proof would fail.)
-TEST(GordieHowe, StageRoutingIgnoresZeroCoefficients) {
-  LoneRowSystem t;
+// For the input rows of both sumchecks (gkr_rows, gkr_rows_single). With the
+// coefficients zero, the row still binds the public output: a wrong one is
+// rejected.
+void stage_routing_ignores_zero_coefficients(bool single_hand) {
+  LoneRowSystem t(single_hand);
   using KElt = LoneRowSystem::KElt;
   const std::vector<KElt> yv = {t.kf.zero(), t.kf.zero()};
   typename LoneRowSystem::KSys::Assignment st, wit;
@@ -586,6 +591,10 @@ TEST(GordieHowe, StageRoutingIgnoresZeroCoefficients) {
     const auto proof = prep.prove(wit, rng);
     const size_t proved = d.size();
     EXPECT_TRUE(prep.verify(proof)) << "zero coefficients " << zero;
+    hooks.stage_draws = nullptr;
+    typename LoneRowSystem::KSys::Assignment bad = st;
+    bad.set(t.out, std::vector<KElt>{t.kf.addf(t.output(yv), t.kf.one())});
+    EXPECT_FALSE(t.c->prepare(bad).verify(proof)) << "zero coefficients " << zero;
     hooks.zero_inputs = nullptr;
     hooks.stage_draws = nullptr;
     EXPECT_EQ(proved, 1u);
@@ -597,6 +606,12 @@ TEST(GordieHowe, StageRoutingIgnoresZeroCoefficients) {
   };
   const auto honest = draws(false);
   EXPECT_EQ(draws(true), honest);
+}
+TEST(GordieHowe, StageRoutingIgnoresZeroCoefficients) {
+  stage_routing_ignores_zero_coefficients(false);
+}
+TEST(GordieHowe, StageRoutingIgnoresZeroCoefficientsSingleHand) {
+  stage_routing_ignores_zero_coefficients(true);
 }
 
 // GF(2^8) values in GF(2^128), whose base the prefix-row test in GF(2^16)
@@ -635,7 +650,8 @@ TEST(GordieHowe, SquaringChainStageOverGF256) {
     compiler::FieldRelation<KF> abc{
         "ab+c", 3, {{kf.one(), {0, 1}}, {kf.one(), {2}}}};
     H.batch("words", std::vector<Ref<KF, Subfield<GF<8>>, Committed>>{T}, abc,
-            compiler::AffineOperandMap<KF>::columns(kf, "columns", 3, n), 4);
+            std::make_shared<const compiler::ColumnMap<KF>>(
+                kf, "columns", 3, n), 4);
     H.affine("x2 = x0 + x1", x.at(0, 2) - x.at(0, 0) - x.at(0, 1));
     std::vector<Ref<KF, Bit, Committed>> bits;
     std::vector<Ref<KF, Subfield<>, Committed>> ys;
@@ -918,7 +934,8 @@ TEST(GordieHowe, OddCharacteristicBatches) {
   compiler::FieldRelation<AF> abc{
       "abc-d", 4, {{af.one(), {0, 1, 2}}, {af.mone(), {3}}}};
   cs.batch("abc", std::vector<Ref<AF, Subfield<>, Committed>>{T}, abc,
-          compiler::AffineOperandMap<AF>::columns(af, "columns", 4, n), 4);
+          std::make_shared<const compiler::ColumnMap<AF>>(
+              af, "columns", 4, n), 4);
   compiler::FieldRelation<AF> sq{
       "u0^2-u1", 2, {{af.one(), {0, 0}}, {af.mone(), {1}}}};
   compiler::FieldRelation<AF> prod{
@@ -926,8 +943,10 @@ TEST(GordieHowe, OddCharacteristicBatches) {
   A.batch(
       "merged", std::vector<Ref<AF, Subfield<>, Committed>>{U, V},
       std::vector<compiler::FieldBatchPart<AF>>{
-          {sq, compiler::AffineOperandMap<AF>::columns(af, "columns", 2, m)},
-          {prod, compiler::AffineOperandMap<AF>::columns(af, "columns", 3, m)}},
+          {sq, std::make_shared<const compiler::ColumnMap<AF>>(
+              af, "columns", 2, m)},
+          {prod, std::make_shared<const compiler::ColumnMap<AF>>(
+              af, "columns", 3, m)}},
       2);
   // A circuit on the first instance (each domain has a GKR kernel).
   assert_equal(T[0] * T[n] * T[2 * n], T[3 * n], "first instance")
@@ -995,10 +1014,12 @@ TEST(GordieHowe, MergedBatchChallengePoints) {
   // rounds, of one relation and of the two merged.
   auto points = [&](size_t parts) {
     std::vector<compiler::FieldBatchPart<AF>> ps = {
-        {sq, compiler::AffineOperandMap<AF>::columns(af, "columns", 2, m)}};
+        {sq, std::make_shared<const compiler::ColumnMap<AF>>(
+            af, "columns", 2, m)}};
     if (parts == 2)
       ps.push_back(
-          {prod, compiler::AffineOperandMap<AF>::columns(af, "columns", 3, m)});
+          {prod, std::make_shared<const compiler::ColumnMap<AF>>(
+              af, "columns", 3, m)});
     const auto kb = compiler::make_field_batch<SHA384>(af, ps, 2, 1);
     std::mt19937_64 g(5);
     std::vector<AF::Elt> words;
@@ -1020,7 +1041,8 @@ TEST(GordieHowe, MergedBatchChallengePoints) {
     BasicTranscript<SHA384> t(kLabel, sizeof(kLabel) - 1, seed);
     const size_t before = t.stats().points;
     std::vector<AF::Elt> msgs;
-    (void)kb->reduce(t, msgs, words.size(), &words, pads.data(), {});
+    const auto tw = compiler::TableWords<AF>::of(af, words);
+    (void)kb->reduce(t, msgs, words.size(), &tw, pads.data(), {});
     return std::make_pair(t.stats().points - before, kb->shape().rounds);
   };
   const auto one = points(1), two = points(2);
@@ -1120,10 +1142,12 @@ TEST(GordieHowe, FieldBatchRowsHold) {
       "v0v1-v2", 3, {{f.one(), {0, 1}}, {f.mone(), {2}}}};
   for (size_t parts : {1, 2}) {
     std::vector<compiler::FieldBatchPart<AF>> ps = {
-        {sq, compiler::AffineOperandMap<AF>::columns(f, "columns", 2, m)}};
+        {sq, std::make_shared<const compiler::ColumnMap<AF>>(
+            f, "columns", 2, m)}};
     if (parts == 2)
       ps.push_back(
-          {prod, compiler::AffineOperandMap<AF>::columns(f, "columns", 3, m)});
+          {prod, std::make_shared<const compiler::ColumnMap<AF>>(
+              f, "columns", 3, m)});
     const auto pkb = compiler::make_field_batch<SHA384>(f, ps, 2, 1);
     const auto &kb = *pkb;
     std::mt19937_64 g(5);
@@ -1145,8 +1169,8 @@ TEST(GordieHowe, FieldBatchRowsHold) {
     std::memset(seed.bytes, 0, sizeof(seed.bytes));
     BasicTranscript<SHA384> tp(kLabel, sizeof(kLabel) - 1, seed);
     std::vector<E> msgs;
-    const auto rows =
-        kb.reduce(tp, msgs, words.size(), &words, pads.data(), {});
+    const auto tw = compiler::TableWords<AF>::of(f, words);
+    const auto rows = kb.reduce(tp, msgs, words.size(), &tw, pads.data(), {});
     std::vector<E> lhs(rows.b.size(), f.zero());
     for (const auto &t : rows.a) f.add(lhs[t.c], f.mulf(t.k, w[t.w]));
     for (size_t y = 0; y < words.size(); ++y)
@@ -1154,6 +1178,165 @@ TEST(GordieHowe, FieldBatchRowsHold) {
     for (size_t r = 0; r < rows.b.size(); ++r)
       EXPECT_EQ(lhs[r], rows.b[r]) << parts << " row " << r;
   }
+}
+
+compiler::IndexMap positions_map(const std::vector<size_t> &at) {
+  compiler::IndexMap m;
+  for (size_t x : at) push_positions(m, x);
+  return m;
+}
+
+// A region's group positions (TreeLayout::place_groups) and the runs of its
+// words (Region::each_word), against the rule group by group: words from
+// the first position on, an aliased group at its target, and under the
+// root an untargeted aliased group at a place of its own.
+TEST(GordieHowe, RegionGroupPositions) {
+  using Layout = compiler::TreeLayout<GF2_128<>>;
+  std::mt19937_64 rng(6);
+  for (int round = 0; round < 200; ++round) {
+    const bool every = round % 2;
+    Layout::Region r;
+    r.groups = 1 + rng() % 50;
+    std::vector<typename Layout::Region::Groups> aliased;
+    std::vector<Layout::Target> target;
+    std::vector<size_t> want(r.groups);
+    std::vector<bool> is_alias(r.groups);
+    size_t at = 100;
+    for (size_t g = 0; g < r.groups; ++g) {
+      const bool alias = rng() % 3 == 0;
+      if (alias) aliased.push_back({g, 1});
+      is_alias[g] = alias;
+      want[g] = alias && !every ? Layout::kNone : at++;
+      if (!alias || rng() % 4 == 0) continue;
+      // A target of its own, or the last one's next position.
+      if (!target.empty() && target.back().group + target.back().n == g &&
+          rng() % 2) {
+        want[g] = target.back().at + target.back().n++;
+      } else {
+        want[g] = 1000 + rng() % 1000;
+        target.push_back({g, want[g], 1});
+      }
+    }
+    std::shuffle(aliased.begin(), aliased.end(), rng);
+    std::shuffle(target.begin(), target.end(), rng);
+    r.set_alias(aliased);
+    EXPECT_EQ(r.words, r.groups - aliased.size());
+    Layout::place_groups(r, 100, every, target);
+    ASSERT_EQ(r.group_at.size(), r.groups);
+    for (size_t g = 0; g < r.groups; ++g) EXPECT_EQ(r.group_at[g], want[g]);
+    const size_t b = rng() % r.groups, e = b + rng() % (r.groups - b + 1);
+    std::vector<size_t> words, got;
+    for (size_t g = b; g < e; ++g)
+      if (!is_alias[g]) words.push_back(g);
+    r.each_word(b, e, [&](size_t g, size_t p, size_t n) {
+      for (size_t i = 0; i < n; ++i) {
+        got.push_back(g + i);
+        EXPECT_EQ(p + i, want[g + i]);
+      }
+    });
+    EXPECT_EQ(got, words);
+  }
+}
+
+// The inputs' nodes by run (TreeInputs), against each input's: the runs
+// outside the packed run, in order.
+TEST(GordieHowe, TreeInputNodeRuns) {
+  std::mt19937_64 rng(7);
+  for (int round = 0; round < 200; ++round) {
+    std::vector<int> node(1 + rng() % 60);
+    for (size_t i = 0; i < node.size(); ++i)
+      node[i] = i > 0 && rng() % 4 ? node[i - 1] : int(rng() % 3) - 1;
+    compiler::TreeInputs in;
+    in.run_begin = rng() % node.size();
+    in.run_end = in.run_begin + rng() % (node.size() - in.run_begin + 1);
+    in.set_nodes(node);
+    const size_t from = rng() % node.size();
+    std::vector<size_t> want, got;
+    for (size_t i = from; i < node.size(); ++i)
+      if (i < in.run_begin || i >= in.run_end) want.push_back(i);
+    in.each_run(from, [&](size_t first, size_t n, int nd) {
+      EXPECT_GT(n, 0u);
+      for (size_t i = 0; i < n; ++i) {
+        got.push_back(first + i);
+        EXPECT_EQ(node[first + i], nd);
+      }
+    });
+    EXPECT_EQ(got, want);
+  }
+}
+
+// Inputs that no layout has (TreeInputs::malformed), each a change to a
+// sound set: 16 public inputs, 4 words of GF(2^16), 8 zeros, then 64 packed
+// bits, whose groups 1 and 2 are bits of the words 1 and 2.
+TEST(GordieHowe, MalformedTreeInputs) {
+  using compiler::kNoIndex;
+  const auto tree = compiler::PackingTree::plan(128, 16, true, {16, 1});
+  const uint32_t bit = uint32_t(tree.node_of(1)), word = uint32_t(tree.node_of(16));
+  constexpr size_t kInputs = 96, kPublic = 16;
+  auto sound = [&] {
+    compiler::TreeInputs in;
+    in.nodes.push(kNoIndex, kPublic, 0);
+    in.nodes.push(word, 4, 0);
+    in.nodes.push(0, 12, 0);
+    in.nodes.push(bit, 64, 0);
+    in.run_begin = 32;
+    in.run_end = 96;
+    in.set_aliases({{48, 17}, {64, 18}}, 16);
+    return in;
+  };
+  auto refused = [&](auto change) {
+    compiler::TreeInputs in = sound();
+    change(in);
+    return !in.malformed(tree, kInputs, kPublic).empty();
+  };
+  using In = compiler::TreeInputs;
+  EXPECT_EQ(sound().malformed(tree, kInputs, kPublic), "");
+  EXPECT_EQ(sound().alias_group.size(), 2u);
+  EXPECT_TRUE(refused([](In &in) { in.nodes.push(0, 1, 0); }));
+  EXPECT_TRUE(refused([](In &in) { in.run_end = 97; }));
+  EXPECT_TRUE(refused([](In &in) { in.run_begin = 97; }));
+  EXPECT_TRUE(refused([](In &in) { in.run_begin = 40; }));
+  EXPECT_TRUE(refused([](In &in) { in.run_begin = 0; }));
+  EXPECT_TRUE(refused([](In &in) { in.run_begin = in.run_end; }));
+  EXPECT_TRUE(refused([](In &in) { in.run_begin = 16; }));  // not the bits
+  EXPECT_TRUE(refused([](In &in) {  // a private input in no node
+    in.nodes = {};
+    in.nodes.push(kNoIndex, kInputs, 0);
+  }));
+  EXPECT_TRUE(refused([&](In &in) {  // no such node
+    in.nodes = {};
+    in.nodes.push(uint32_t(tree.nodes.size()), kInputs, 0);
+  }));
+  EXPECT_TRUE(refused([](In &in) {  // a run over several nodes
+    in.nodes = {};
+    in.nodes.push(0, kInputs, 1);
+  }));
+  // Aliases (group, input) that are not views of private words.
+  auto alias = [&](std::vector<uint32_t> g, std::vector<uint32_t> x) {
+    return refused([&](In &in) {
+      in.alias_group = compiler::IndexMap::of(g);
+      in.alias_target = compiler::IndexMap::of(x);
+    });
+  };
+  EXPECT_FALSE(alias({0, 3}, {19, 16}));
+  EXPECT_TRUE(alias({0, 3}, {19}));
+  EXPECT_TRUE(alias({0, 4}, {19, 16}));   // past the run
+  EXPECT_TRUE(alias({3, 0}, {19, 16}));   // not ascending
+  EXPECT_TRUE(alias({3, 3}, {19, 16}));   // one group twice
+  EXPECT_TRUE(alias({0}, {15}));          // public
+  EXPECT_TRUE(alias({0}, {32}));          // a packed bit
+  EXPECT_TRUE(alias({0}, {96}));          // no input
+  EXPECT_TRUE(alias({0, kNoIndex}, {19, 16}));
+  EXPECT_TRUE(alias({0}, {kNoIndex}));
+  auto composed = [&](size_t first, size_t target, size_t degree) {
+    return refused([&](In &in) { in.composed = {{first, target, degree}}; });
+  };
+  EXPECT_FALSE(composed(80, 19, 16));
+  EXPECT_TRUE(composed(64, 19, 16));  // a group already viewed
+  EXPECT_TRUE(composed(81, 19, 16));
+  EXPECT_TRUE(composed(80, 19, 32));
+  EXPECT_TRUE(composed(80, 19, 0));
+  EXPECT_TRUE(composed(80, 40, 16));
 }
 
 // The bit stage's measurement by bit planes (compiler/bit_planes.h) equals
@@ -1188,7 +1371,12 @@ void bit_plane_dots(const F &f) {
         f.add(want, f.mulf(a[y], vals[at[y]]));
       }
       std::vector<uint8_t> piv(2 * n);
-      planes.pivots(at, vals, 0, n, piv.data());
+      std::vector<Elt> words;
+      for (size_t y : at) words.push_back(vals[y]);
+      // In two ranges of the words.
+      const size_t half = n / 2;
+      planes.pivots(words.data(), 0, half, n, piv.data());
+      planes.pivots(words.data() + half, half, n, n, piv.data());
       EXPECT_EQ(planes.dot(f, a.data(), piv.data(), n), want)
           << "pattern " << pattern << ", " << n << " words";
       // The sums over ranges of the words add up to the sums over all.
@@ -1327,20 +1515,155 @@ void composed_product_maps(const F &f, size_t base) {
   }
 }
 // add_word_maps (compiler/stage.h) against v[g] += M_j(alpha[y]) word by
-// word: whole groups at consecutive positions (its tiles), groups out of
-// order or split, positions off a group boundary, a lone word, short
-// lists; on one chunk and in chunks under a runner.
+// word, serially: whole groups at consecutive positions (its tiles),
+// groups out of order or split, positions off a group boundary, a lone
+// word, short lists, and position runs (cut at random lengths) that go
+// backwards, interleave two streams, or split a group between runs far
+// apart in the list (so its words fall in two chunks of words). Each on no
+// runner, on pools of 2 and 8 threads, and on a serial runner that checks
+// the chunks' groups: no group of V changes in two chunks (two chunks
+// adding into one group would race).
 struct InlineRunner : parallel::Runner {
   void run(size_t n, const std::function<void(size_t)> &fn) override {
     for (size_t i = n; i-- > 0;) fn(i);
   }
 };
+// Runs chunks serially in reverse, recording which entries of *V each one
+// changes; OVERLAP counts entries two chunks changed.
+// The positions OFF + p of NY words (at most NG D for layouts 5 to 7) over
+// NG groups of D positions, in one of eight layouts.
+std::vector<size_t> word_map_layout(int layout, size_t d, size_t ny, size_t ng,
+                                    size_t off, std::mt19937_64 &rng) {
+  std::vector<size_t> at;
+  for (size_t i = 0; at.size() < ny; ++i) {
+    // 0: consecutive from a group boundary; 1: from position 3;
+    // 2: shuffled; 3: consecutive with every fifth group reversed;
+    // 4: every other position.
+    const size_t g = (i / d) % ng;
+    size_t pos = g * d + i % d;
+    if (layout == 1) pos = (pos + 3) % (ng * d);
+    if (layout == 3 && g % 5 == 0) pos = g * d + (d - 1 - i % d);
+    if (layout == 4) pos = (2 * i) % (ng * d);
+    at.push_back(off + pos);
+  }
+  if (layout == 2) std::shuffle(at.begin(), at.end(), rng);
+  if (layout >= 5) {
+    // Runs of 1 to 3d - 1 consecutive positions over [0, ng d),
+    // then: 5: in reverse order; 6: two streams (the lower and upper
+    // halves) alternating; 7: shuffled, and each run's second half
+    // moved to the list's end.
+    std::vector<std::pair<size_t, size_t>> runs;
+    for (size_t p = 0; p < ng * d;) {
+      const size_t n = std::min(ng * d - p, 1 + rng() % (3 * d - 1));
+      runs.push_back({p, n});
+      p += n;
+    }
+    std::vector<std::pair<size_t, size_t>> order;
+    if (layout == 5) order.assign(runs.rbegin(), runs.rend());
+    if (layout == 6) {
+      const size_t h = runs.size() / 2;
+      for (size_t k = 0; k < h || h + k < runs.size(); ++k) {
+        if (k < h) order.push_back(runs[k]);
+        if (h + k < runs.size()) order.push_back(runs[h + k]);
+      }
+    }
+    std::vector<std::pair<size_t, size_t>> tail;
+    if (layout == 7) {
+      std::shuffle(runs.begin(), runs.end(), rng);
+      for (const auto &[p, n] : runs) {
+        order.push_back({p, (n + 1) / 2});
+        if (n > 1) tail.push_back({p + (n + 1) / 2, n / 2});
+      }
+      order.insert(order.end(), tail.begin(), tail.end());
+    }
+    at.clear();
+    for (const auto &[p, n] : order)
+      for (size_t k = 0; k < n && at.size() < ny; ++k)
+        at.push_back(off + p + k);
+  }
+  return at;
+}
+
+template <class Elt>
+struct GroupCheckRunner : parallel::Runner {
+  const std::vector<Elt> *v = nullptr;
+  size_t overlap = 0, runs = 0;
+  void run(size_t n, const std::function<void(size_t)> &fn) override {
+    std::vector<bool> touched(v->size(), false);
+    ++runs;
+    for (size_t i = n; i-- > 0;) {
+      const std::vector<Elt> before = *v;
+      fn(i);
+      for (size_t g = 0; g < v->size(); ++g)
+        if (!((*v)[g] == before[g])) {
+          overlap += touched[g] ? 1 : 0;
+          touched[g] = true;
+        }
+    }
+  }
+};
+// add_word_maps' chunk cuts, without threads: over every layout and 1 to
+// 40 chunks, each group's words (word_cuts, AT not decreasing) or positions
+// (group_cuts) fall in one chunk, and the chunks take every word once.
+TEST(GordieHowe, WordMapCuts) {
+  std::mt19937_64 rng(44);
+  const size_t off = 1000, ng = 300;
+  for (size_t d : {2, 8, 16})
+    for (int layout = 0; layout < 8; ++layout)
+      for (size_t ny : {1, 7, 64, 2000}) {
+        const std::vector<size_t> at = word_map_layout(layout, d, ny, ng, off, rng);
+        const auto map = positions_map(at);
+        const compiler::Positions pos = map;
+        const std::string what = "d " + std::to_string(d) + ", layout " +
+                                 std::to_string(layout) + ", " +
+                                 std::to_string(at.size()) + " words, ";
+        for (size_t nc = 1; nc <= 40; ++nc) {
+          std::vector<size_t> owner(ng, SIZE_MAX), seen(at.size(), 0);
+          size_t shared = 0;
+          auto take = [&](size_t c, size_t y) {
+            ++seen[y];
+            const size_t g = (at[y] - off) / d;
+            if (owner[g] != SIZE_MAX && owner[g] != c) ++shared;
+            owner[g] = c;
+          };
+          const auto pc = compiler::group_cuts(pos, nc, off, d);
+          ASSERT_EQ(pc.size(), nc + 1) << what << nc << " chunks";
+          for (size_t c = 0; c < nc; ++c) {
+            EXPECT_LE(pc[c], pc[c + 1]) << what << nc << " chunks";
+            if (c > 0) EXPECT_EQ((pc[c] - off) % d, 0u) << what << nc << " chunks";
+          }
+          for (size_t y = 0; y < at.size(); ++y) {
+            const size_t c = std::upper_bound(pc.begin(), pc.end(), at[y]) - pc.begin() - 1;
+            take(c, y);
+          }
+          EXPECT_EQ(shared, 0u) << what << nc << " position chunks";
+          for (size_t y = 0; y < at.size(); ++y)
+            EXPECT_EQ(seen[y], 1u) << what << nc << " position chunks, word " << y;
+          if (!pos.nondecreasing()) continue;
+          std::fill(owner.begin(), owner.end(), SIZE_MAX);
+          std::fill(seen.begin(), seen.end(), 0);
+          shared = 0;
+          const size_t grain = (at.size() + nc - 1) / nc;
+          const auto wc = compiler::word_cuts(pos, nc, grain, off, d);
+          ASSERT_EQ(wc.front(), 0u);
+          ASSERT_EQ(wc.back(), at.size());
+          for (size_t c = 0; c < nc; ++c) {
+            EXPECT_LE(wc[c], wc[c + 1]) << what << nc << " chunks";
+            for (size_t y = wc[c]; y < wc[c + 1]; ++y) take(c, y);
+          }
+          EXPECT_EQ(shared, 0u) << what << nc << " word chunks";
+          for (size_t y = 0; y < at.size(); ++y)
+            EXPECT_EQ(seen[y], 1u) << what << nc << " word chunks, word " << y;
+        }
+      }
+}
 TEST(GordieHowe, WordMaps) {
   using F = GF2_128<>;
   using Elt = F::Elt;
   const F f;
   auto elt = binary_elts(f, 41);
   std::mt19937_64 rng(43);
+  internal::TaskPool two(1), eight(7);
   for (size_t d : {2, 8, 16}) {
     std::vector<compiler::LinearMap<F>> m;
     std::vector<Elt> col(128);
@@ -1349,21 +1672,11 @@ TEST(GordieHowe, WordMaps) {
       m.push_back(compiler::LinearMap<F>::of_columns(f, col.data()));
     }
     const size_t off = 1000, ng = 300;
-    for (int layout = 0; layout < 5; ++layout)
+    for (int layout = 0; layout < 8; ++layout)
       for (size_t ny : {1, 7, 64, 2000}) {
-        std::vector<size_t> at;
-        for (size_t i = 0; at.size() < ny; ++i) {
-          // 0: consecutive from a group boundary; 1: from position 3;
-          // 2: shuffled; 3: consecutive with every fifth group reversed;
-          // 4: every other position.
-          const size_t g = (i / d) % ng;
-          size_t pos = g * d + i % d;
-          if (layout == 1) pos = (pos + 3) % (ng * d);
-          if (layout == 3 && g % 5 == 0) pos = g * d + (d - 1 - i % d);
-          if (layout == 4) pos = (2 * i) % (ng * d);
-          at.push_back(off + pos);
-        }
-        if (layout == 2) std::shuffle(at.begin(), at.end(), rng);
+        std::vector<size_t> at = word_map_layout(layout, d, ny, ng, off, rng);
+        // Layouts 5 to 7 hold at most ng d words.
+        ny = at.size();
         std::vector<Elt> alpha(ny);
         for (auto &x : alpha) x = elt();
         std::vector<Elt> want(ng, f.zero());
@@ -1372,13 +1685,25 @@ TEST(GordieHowe, WordMaps) {
           m[(at[y] - off) % d].apply(&alpha[y], &z, 1);
           f.add(want[(at[y] - off) / d], z);
         }
-        for (bool chunks : {false, true}) {
-          InlineRunner runner;
-          parallel::Scope scope(chunks ? &runner : nullptr);
+        const auto map = positions_map(at);
+        for (int mode = 0; mode < 5; ++mode) {
+          // 0: no runner; 1: reverse inline; 2, 3: pools of 2 and 8
+          // threads; 4: the group check.
           std::vector<Elt> v(ng, f.zero());
-          compiler::add_word_maps(f, m, off, at, alpha.data(), v.data());
+          InlineRunner inline_runner;
+          GroupCheckRunner<Elt> check;
+          check.v = &v;
+          parallel::Runner *const r[] = {nullptr, &inline_runner, &two, &eight,
+                                         &check};
+          {
+            parallel::Scope scope(r[mode]);
+            compiler::add_word_maps(f, m, off, map, alpha.data(), v.data());
+          }
           EXPECT_EQ(v, want) << "d " << d << ", layout " << layout << ", "
-                             << ny << " words" << (chunks ? ", chunks" : "");
+                             << ny << " words, mode " << mode;
+          if (mode == 4)
+            EXPECT_EQ(check.overlap, 0u)
+                << "d " << d << ", layout " << layout << ", " << ny << " words";
         }
       }
   }

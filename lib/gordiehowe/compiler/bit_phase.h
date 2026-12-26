@@ -80,7 +80,7 @@ struct BitPhaseShape {
 // stage's, phi = Frob, phi^k(beta*_b) = Frob^k(DUAL[b]).
 template <class F>
 ProductClaim<F> bit_product_claim(const F &f,
-                                  std::vector<typename F::Elt> alpha,
+                                  parallel::Buffer<typename F::Elt> alpha,
                                   const std::vector<typename F::Elt> &eq,
                                   const std::vector<typename F::Elt> &dual) {
   using Elt = typename F::Elt;

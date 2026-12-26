@@ -481,6 +481,11 @@ def run(args, spec):
                 if "verify" in system and proof.exists():
                     bad = artifacts / f"proof.{th}.tampered"
                     flip_byte(proof, bad)
+                    # The proof's statement, which GordieHowe's verifier reads
+                    # beside it, unchanged.
+                    st = pathlib.Path(f"{proof}.statement")
+                    if st.exists():
+                        shutil.copyfile(st, f"{bad}.statement")
                     rec = record("tamper", th, 0, measure(
                         expand(system["verify"], dict(v, proof=str(bad))), env,
                         cpus, out / "logs" / f"{label}.{th}.tamper.log",

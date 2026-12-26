@@ -38,6 +38,11 @@
 //                   system loaded from it (system.h), so that every test
 //                   proves and verifies with loaded systems; the test
 //                   binaries set it from GH_TEST_RUNTIME_ROUNDTRIP=1
+//   stored_forms_check  a bit view map loaded from a runtime file expands
+//                   its templates again from their IR and requires the
+//                   stored forms (BitViewMap::save) to be those bytes; it
+//                   stands in for adjoint_check, which a loaded map (one
+//                   form per template) cannot run
 // The op counts (op_counts.h) read none of them.
 
 #ifndef PRIVACY_PROOFS_ZK_LIB_GORDIEHOWE_COMPILER_TEST_SWITCHES_H_
@@ -62,7 +67,7 @@ enum class AdjointPath { kChosen, kSteps, kFolded };
 //           construction)
 //   kPack   words over the prime subfield of an odd field pack by scalar
 //           multiplications
-//   kTwist  characteristic-2 stages apply phi^-k from per-stage byte tables
+//   kTwist  characteristic-2 stages apply phi^-k by per-stage linear maps
 //   kUnit   a stage with one routed row adds its terms without multiplying
 //           them by its weight, one
 //   kParts  a stage's measurement rows point into its stored forms (one
@@ -85,6 +90,7 @@ struct TestSwitches {
   bool bit_phase_bridge = false;
   bool skip_pairs_off = false;
   bool runtime_roundtrip = false;
+  bool stored_forms_check = false;
   constexpr bool stage_opt_on(StageOpt o) const {
     return (stage_opts_off & uint32_t(o)) == 0;
   }
@@ -97,11 +103,27 @@ inline TestSwitches &test_switches() {
   static TestSwitches s;
   return s;
 }
+// While alive, compiles compile (runtime_roundtrip off): an export reads
+// the realized program, which a system loaded from its runtime file does
+// not hold.
+class RuntimeRoundtripOff {
+ public:
+  RuntimeRoundtripOff() : was_(test_switches().runtime_roundtrip) {
+    test_switches().runtime_roundtrip = false;
+  }
+  ~RuntimeRoundtripOff() { test_switches().runtime_roundtrip = was_; }
+  RuntimeRoundtripOff(const RuntimeRoundtripOff &) = delete;
+  RuntimeRoundtripOff &operator=(const RuntimeRoundtripOff &) = delete;
+
+ private:
+  bool was_;
+};
 #else
 inline constexpr TestSwitches kTestSwitchDefaults{};
 inline constexpr const TestSwitches &test_switches() {
   return kTestSwitchDefaults;
 }
+struct RuntimeRoundtripOff {};
 #endif
 
 }  // namespace proofs::gordiehowe::compiler

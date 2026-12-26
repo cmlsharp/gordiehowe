@@ -174,6 +174,22 @@ bool run_column(const bench::Flags &f, size_t reps) {
   return ok;
 }
 
+// The kListRadius entry of the split stages' column COL at BLOCKS blocks
+// in the profile P. A column with none is a usage error: its block_enc
+// comes from a search that compiles the relation several times, which a
+// prover or verifier that loads the system runs no more.
+template <class P>
+const ListRadiusEntry *split_entry(Column col, size_t blocks) {
+  const ListRadiusEntry *e = list_radius(P::kId, col, blocks);
+  if (e == nullptr)
+    throw bench::UsageError(
+        std::string("split stages: no kListRadius entry for ") + P::kId +
+        " " + name(col) + " at " + std::to_string(blocks) +
+        " blocks (its block_enc comes from a search that compiles the "
+        "relation)");
+  return e;
+}
+
 // The GordieHowe column the flags select (gkr or batched, at --blocks or
 // --bytes, --no-skip), built as run_column builds it and handed to FN as
 // bench_hook's WITH_SYSTEM hands an application's system: the split
@@ -186,15 +202,45 @@ auto systems(const bench::Flags &f) {
       throw bench::UsageError("longfellow is not a GordieHowe system");
     const MessageSize ms = message_size(f, col);
     const bool no_skip = f.on("no-skip");
+    split_entry<P>(col, ms.blocks);
+    const auto start = hook::Clock::now();
     Env<P> env;
     Prepared<P> x(env, ms.blocks, col, /*unpacked=*/false, /*ud_rule=*/false,
                   no_skip, ms.bytes);
     const std::string config = std::string("sha256-") + name(col) + "-" +
                                ms.label + (no_skip ? "-noskip" : "");
     hook::Setup su{config.c_str(), P::kId};
+    su.load_start = start;
     su.build = x.build_ms;
     su.compile = x.compile_ms;
     fn(*x.c, x.t->statement(), [&] { return x.t->witness(); }, su);
+  };
+}
+
+// The verifier's system of the column the flags select (its domain H
+// only, at the block_enc of its kListRadius entry, as Prepared builds it
+// there), handed to FN with its compile profile and setup record.
+// A column with no entry is a usage error: its block_enc comes from a
+// search that compiles the relation.
+auto verifiers(const bench::Flags &f) {
+  return [&f](auto p, auto fn) {
+    using P = decltype(p);
+    const Column col = column(f);
+    if (col == Column::kLongfellow)
+      throw bench::UsageError("longfellow is not a GordieHowe system");
+    const MessageSize ms = message_size(f, col);
+    const bool no_skip = f.on("no-skip");
+    const ListRadiusEntry *e = split_entry<P>(col, ms.blocks);
+    Env<P> env;
+    LigeroChoice l;
+    l.no_skip = no_skip;
+    l.block_enc = e->block_enc;
+    typename Env<P>::Sys s(ShaSystem<P>::kName);
+    s.domain(h_profile<P>(env, l), "H");
+    const std::string config = std::string("sha256-") + name(col) + "-" +
+                               ms.label + (no_skip ? "-noskip" : "");
+    hook::Setup su{config.c_str(), P::kId};
+    fn(s, comparison_profile<P>(ShaSystem<P>::kName), su);
   };
 }
 
@@ -637,7 +683,8 @@ int main(int argc, char **argv) {
              app::add_size_flags(f);
              f.toggle("no-skip", "the batches without the univariate skip");
            },
-           [](const Flags &f) { return app::systems(f); }))
+           [](const Flags &f) { return app::systems(f); },
+           [](const Flags &f) { return app::verifiers(f); }))
     commands.push_back(std::move(c));
   return proofs::bench::run_commands(
       argc, argv, "The SHA-256 comparison's benches.", commands);

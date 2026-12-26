@@ -411,6 +411,17 @@ struct LigeroChoice {
   // COLUMN (its -log2) includes.
   unsigned grind_bits = 0;
 };
+// Its fields for a runtime file (state_io.h).
+template <class A>
+void state_fields(A &a, LineCertificate &x) {
+  a(x.count, x.unique_decoding, x.m, x.bj, x.h);
+}
+template <class A>
+void state_fields(A &a, LigeroChoice &x) {
+  a(x.N, x.k, x.t, x.masking, x.reps, x.half, x.fallback, x.goal_num,
+    x.ip_bits, x.A, x.a, x.l, x.cert, x.commit, x.test, x.column, x.s,
+    x.evaluation, x.eval_rounds, x.eval_first_restricted, x.grind_bits);
+}
 
 namespace ligero_choice_detail {
 

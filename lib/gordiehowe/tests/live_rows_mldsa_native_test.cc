@@ -21,6 +21,9 @@ TYPED_TEST(MLDSANativeLiveRows, SameProof) {
 }
 
 TYPED_TEST(MLDSANativeLiveRows, AdjointPaths) {
+  // It sets each adjoint path, which a loaded map (one form per template)
+  // refuses: compiled, not loaded.
+  const compiler::RuntimeRoundtripOff compiled;
   Fixture<TypeParam> f;
   auto prep = f.c->prepare(f.statement());
   gordiehowe::threads_testing::expect_adjoint_paths_same_proof(prep,

@@ -60,6 +60,7 @@
 #include "gordiehowe/examples/mldsa/mldsa_native_fixture.h"
 #include "gordiehowe/examples/shared/domain_profile.h"
 #include "gordiehowe/proof_bytes.h"
+#include "gordiehowe/tests/gordiehowe_proof_format_test.h"
 #include "gordiehowe/threads_testing.h"
 #include "gtest/gtest.h"
 #include "params/param_sets.h"
@@ -653,13 +654,15 @@ TEST(V2Profile, ProfileLists) {
 // A target's fallback enters a key or digest only where it differs from
 // the rule the ROM and QROM parameter sets' digests were made under.
 // The tracked applications' targets and the V2 sets' policy, pinned: the
-// set's 2^-113.5 and 2^-236 without a fallback; the mDL at 2^-123; the
-// lattice proofs of possession at 2^-123 (ROM-sized) and 2^-251
-// (QROM-sized), ML-DSA native's odd domain QROM-sized with a skip of
-// width 2, Falcon native's odd domain ROM-sized at 2^-108 (Falcon-512) and
-// 2^-107 (Falcon-1024); the native ML-DSA-44 and -65 rings at 2^-123
-// ROM-sized, the native Falcon rings at 2^-107 and 2^-251, the other rings
-// at the set's; the set's policy: no narrower skip.
+// set's 2^-113.5 and 2^-236 without a fallback; the knee, 2^-123
+// (ROM-sized) and 2^-251 (QROM-sized), for the mDL, the lattice proofs of
+// possession, the native ML-DSA-44 ring, the carrier ML-DSA-44 and
+// Falcon-512 rings, the native ML-DSA-65 ring ROM-sized, the native Falcon
+// rings QROM-sized, SLH-DSA and the hash comparisons; the odd domain of
+// ML-DSA native and of the native ML-DSA-44 ring QROM-sized with a skip of
+// width 2; Falcon native's odd domain and the native Falcon rings
+// ROM-sized at 2^-118.5 (Falcon-512) and 2^-107 (Falcon-1024); the other
+// rings at the set's number, named; the set's policy: no narrower skip.
 namespace pins {
 constexpr bool same(const param_sets::DomainRounds &a, uint16_t half,
                     unsigned width = 0) {
@@ -676,7 +679,7 @@ static_assert(same(v2.mldsa_native.hash, 246) &&
 static_assert(same(v2q.mldsa_native.hash, 502) &&
               same(v2q.mldsa_native.odd, 502, 2));
 static_assert(same(v2.falcon_native[0].hash, 246) &&
-              same(v2.falcon_native[0].odd, 216) &&
+              same(v2.falcon_native[0].odd, 237) &&
               same(v2.falcon_native[1].hash, 246) &&
               same(v2.falcon_native[1].odd, 214));
 static_assert(same(v2q.falcon_native[0].hash, 502) &&
@@ -687,26 +690,37 @@ static_assert(same(v2.mldsa_ring_native[0].hash, 246) &&
               same(v2.mldsa_ring_native[0].odd, 246) &&
               same(v2.mldsa_ring_native[1].hash, 246) &&
               same(v2.mldsa_ring_native[1].odd, 246) &&
-              same(v2.mldsa_ring_native[2].hash, 0) &&
-              same(v2.mldsa_ring_native[2].odd, 0));
-static_assert(same(v2q.mldsa_ring_native[0].hash, 478) &&
-              same(v2q.mldsa_ring_native[0].odd, 478) &&
-              same(v2q.mldsa_ring_native[1].odd, 0) &&
-              same(v2q.mldsa_ring_native[2].odd, 0));
-static_assert(same(v2.falcon_ring_native[0].odd, 216) &&
+              same(v2.mldsa_ring_native[2].hash, 227) &&
+              same(v2.mldsa_ring_native[2].odd, 227));
+static_assert(same(v2q.mldsa_ring_native[0].hash, 502) &&
+              same(v2q.mldsa_ring_native[0].odd, 502, 2) &&
+              same(v2q.mldsa_ring_native[1].hash, 472) &&
+              same(v2q.mldsa_ring_native[1].odd, 472) &&
+              same(v2q.mldsa_ring_native[2].hash, 472) &&
+              same(v2q.mldsa_ring_native[2].odd, 472));
+static_assert(same(v2.falcon_ring_native[0].odd, 237) &&
               same(v2.falcon_ring_native[1].odd, 214) &&
               same(v2q.falcon_ring_native[0].odd, 502) &&
               same(v2q.falcon_ring_native[1].odd, 502));
-static_assert(same(v2.mldsa_ring_carrier[0].hash, 0) &&
-              same(v2.mldsa_ring_carrier[0].odd, 0) &&
-              same(v2q.mldsa_ring_carrier[0].hash, 482) &&
-              same(v2q.mldsa_ring_carrier[0].odd, 482) &&
-              same(v2q.mldsa_ring_carrier[1].odd, 0) &&
-              same(v2q.mldsa_ring_carrier[2].odd, 0));
-static_assert(same(v2.falcon_ring_carrier[0].odd, 229) &&
-              same(v2.falcon_ring_carrier[1].odd, 0) &&
-              same(v2q.falcon_ring_carrier[0].odd, 485) &&
-              same(v2q.falcon_ring_carrier[1].odd, 0));
+static_assert(same(v2.mldsa_ring_carrier[0].hash, 246) &&
+              same(v2.mldsa_ring_carrier[0].odd, 246) &&
+              same(v2.mldsa_ring_carrier[1].hash, 227) &&
+              same(v2.mldsa_ring_carrier[1].odd, 227) &&
+              same(v2.mldsa_ring_carrier[2].hash, 227) &&
+              same(v2.mldsa_ring_carrier[2].odd, 227) &&
+              same(v2q.mldsa_ring_carrier[0].hash, 502) &&
+              same(v2q.mldsa_ring_carrier[0].odd, 502) &&
+              same(v2q.mldsa_ring_carrier[1].hash, 472) &&
+              same(v2q.mldsa_ring_carrier[1].odd, 472) &&
+              same(v2q.mldsa_ring_carrier[2].hash, 472) &&
+              same(v2q.mldsa_ring_carrier[2].odd, 472));
+static_assert(same(v2.falcon_ring_carrier[0].odd, 246) &&
+              same(v2.falcon_ring_carrier[1].odd, 227) &&
+              same(v2q.falcon_ring_carrier[0].odd, 502) &&
+              same(v2q.falcon_ring_carrier[1].odd, 472));
+static_assert(same(v2.slh_dsa, 246) && same(v2q.slh_dsa, 502));
+static_assert(same(v2.hash_comparison, 246) &&
+              same(v2q.hash_comparison, 502));
 // The published sets name no application target and no policy.
 constexpr const param_sets::ProofFormat &rom = ROMParams::kFormat;
 constexpr const param_sets::ProofFormat &qrom = QROMParams::kFormat;
@@ -719,7 +733,10 @@ static_assert(same(rom.lattice_emulated.hash, 0) &&
               same(rom.mldsa_ring_native[0].odd, 0) &&
               same(rom.falcon_ring_native[0].odd, 0) &&
               same(rom.mldsa_ring_carrier[0].odd, 0) &&
-              same(rom.falcon_ring_carrier[0].odd, 0));
+              same(rom.falcon_ring_carrier[0].odd, 0) &&
+              same(rom.slh_dsa, 0) && same(qrom.slh_dsa, 0) &&
+              same(rom.hash_comparison, 0) &&
+              same(qrom.hash_comparison, 0));
 static_assert(same(qrom.lattice_emulated.hash, 0) &&
               same(qrom.lattice_emulated.odd, 0) &&
               same(qrom.mldsa_native.hash, 0) &&
@@ -751,6 +768,59 @@ static_assert(V2Params::kFormat.column_grind_bits ==
 static_assert(ROMParams::kFormat.min_skip_width == 1 &&
               ROMParams::kFormat.mdoc_target_half == 0 &&
               ROMParams::kFormat.falcon_native_field_target_half == 0);
+
+// A V2 set has no default target: a domain that names none is refused, also
+// under the measurement's override; a published set's takes the set's.
+static_assert(V2Params::kTargets.named_only && V2QParams::kTargets.named_only &&
+              !ROMParams::kTargets.named_only &&
+              !QROMParams::kTargets.named_only);
+template <class P>
+void expect_named_only() {
+  EXPECT_THROW(domain_target<P>(0), std::runtime_error);
+  EXPECT_EQ(domain_target<P>(246), (compiler::LigeroTarget{246, false}));
+  EXPECT_EQ((published_rounds<P, typename P::HashField>().target_half),
+            P::kTargets.ligero_half);
+  const mldsa::Env<P> env;
+  EXPECT_THROW(
+      domain_profile<P>(env.hf, env.rsh, param_sets::DomainRounds{}),
+      std::runtime_error);
+}
+TEST(V2Profile, DomainsNameTheirTarget) {
+  expect_named_only<V2Params>();
+  expect_named_only<V2QParams>();
+  EXPECT_EQ(domain_target<ROMParams>(0), ligero_target<ROMParams>());
+  EXPECT_EQ(domain_target<QROMParams>(0), ligero_target<QROMParams>());
+}
+
+// The benches' records at a V2 set P name a system with P's seal and label
+// only: any other is refused, unless the invocation names it a measurement.
+template <class P>
+void expect_set_required() {
+  using System = format_testing::OneDomain<P>;
+  const auto refused = [](const CompileProfile &cp) {
+    const System t(16, cp);
+    EXPECT_THROW(bench_hook::require_set(*t.c, P::kId), bench::UsageError);
+    // The name of another set asks for nothing of this one.
+    EXPECT_NO_THROW(bench_hook::require_set(*t.c, ROMParams::kId));
+    bench::unsealed_ablation() = true;
+    EXPECT_NO_THROW(bench_hook::require_set(*t.c, P::kId));
+    bench::unsealed_ablation() = false;
+  };
+  const CompileProfile set = mac_profile<P>("gh-set-test");
+  EXPECT_NO_THROW(
+      bench_hook::require_set(*System(16, set).c, P::kId));
+  refused(CompileProfile{});
+  CompileProfile unsealed = set;
+  unsealed.seal = false;
+  refused(unsealed);
+  CompileProfile unlabelled = set;
+  unlabelled.param_set.clear();
+  refused(unlabelled);
+}
+TEST(V2Profile, BenchRefusesAnotherSystem) {
+  expect_set_required<V2Params>();
+  expect_set_required<V2QParams>();
+}
 
 TEST(V2Profile, TargetFallbackInDigests) {
   using compiler::LigeroTarget;

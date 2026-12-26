@@ -97,13 +97,12 @@ auto mldsa_native_signature(Sys &cs, DA &A, const PK &pk, const W &w) {
 // the message and the signature), declared into CS. Domain A is declared
 // before domain H because H commits a copy of A's w1 (H.copy_of). PACKING
 // is the packing ablation.
-template <class P, class S>
-void mldsa_native_relation(
-    typename Env<P>::Sys &cs, const Env<P> &env,
-    typename MLDSAInputs<S>::template Statement<In> st,
-    typename MLDSAInputs<S>::template Witness<In> w, size_t max_bytes,
-    PackingAblation packing = PackingAblation::kNone) {
-  using HF = typename Env<P>::HF;
+// The system's domains, A then H, under the packing ablation PACKING: the
+// relation declares them, and so does a verifier that loads the system
+// without it (load_verifier).
+template <class P>
+auto mldsa_native_domains(typename Env<P>::Sys &cs, const Env<P> &env,
+                          PackingAblation packing) {
   auto ap = domain_profile<P>(env.af, env.rsa,
                               P::kFormat.mldsa_native.odd);
   auto hp =
@@ -112,6 +111,22 @@ void mldsa_native_relation(
   apply_packing_ablation(hp, packing);
   auto &A = cs.domain(ap, "A");
   auto &H = cs.domain(hp, "H");
+  return std::tie(A, H);
+}
+// The system's name.
+template <class S>
+std::string mldsa_native_name() {
+  return std::string(S::kName) + "-possession";
+}
+
+template <class P, class S>
+void mldsa_native_relation(
+    typename Env<P>::Sys &cs, const Env<P> &env,
+    typename MLDSAInputs<S>::template Statement<In> st,
+    typename MLDSAInputs<S>::template Witness<In> w, size_t max_bytes,
+    PackingAblation packing = PackingAblation::kNone) {
+  using HF = typename Env<P>::HF;
+  auto [A, H] = mldsa_native_domains<P>(cs, env, packing);
   const auto pk = st.pk;
   const auto sig = mldsa_native_signature<S, HF>(cs, A, pk, w);
   const auto hash = mldsa_hash_domain<S>(cs, H, pk, sig.w1, st.ctx, w.msg,
@@ -121,7 +136,7 @@ void mldsa_native_relation(
   if constexpr (std::is_same_v<S, MLDSA44>) {
     auto shapes = mldsa_native_shape_inputs(cs);
     shapes.phase_count = true;
-    shapes.naming = mldsa_native_names();
+    shapes.naming = mldsa_native_names;
     shapes.families.push_back(mldsa_keccak_rounds(cs));
     for (size_t p = 2; p <= 7; ++p)
       shapes.exprs.push_back("h2c.c_tilde.r" + std::to_string(24 * (p - 1)) + ".shape.absorbed");
@@ -148,7 +163,7 @@ mldsa_native(const Env<P> &env, size_t max_bytes, size_t ctx_bytes,
                                  typename I::template Witness<In> w) {
         mldsa_native_relation<P, S>(cs, env, st, w, max_bytes, packing);
       },
-      std::string(S::kName) + "-possession", I::statement_shape(ctx_bytes),
+      mldsa_native_name<S>(), I::statement_shape(ctx_bytes),
       I::witness_shape(max_bytes, ctx_bytes), build.compile);
 }
 

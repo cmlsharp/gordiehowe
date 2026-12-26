@@ -39,6 +39,7 @@
 #include "params/param_sets_testing.h"
 #include "gordiehowe/compiler/plan_export.h"
 #include "gordiehowe/compiler/plan_program.h"
+#include "gordiehowe/compiler/test_switches.h"
 #include "gordiehowe/examples/composite/composite_testing.h"
 #include "gordiehowe/examples/instances.h"
 #include "gordiehowe/examples/shared/program_testing.h"
@@ -68,6 +69,14 @@ struct Fixture {
 };
 template <class P>
 const Fixture<P> &fixture() {
+  static const Fixture<P> *f = new Fixture<P>;
+  return *f;
+}
+// The same for the tests that export or write its runtime file: compiled,
+// not loaded.
+template <class P>
+const Fixture<P> &compiled_fixture() {
+  const compiler::RuntimeRoundtripOff compiled;
   static const Fixture<P> *f = new Fixture<P>;
   return *f;
 }
@@ -145,7 +154,7 @@ TYPED_TEST(Composite, TwoMacs) {
 
 TYPED_TEST(Composite, ProgramExport) {
   using P = TypeParam;
-  const auto &f = fixture<P>();
+  const auto &f = compiled_fixture<P>();
   const auto &x = test_instance();
   const compiler::ExportMeta meta{"composite", P::kId, "test", "test",
                                   x.msg.size(), x.ctx.size()};
@@ -215,7 +224,7 @@ TYPED_TEST(Composite, PrivateLengths) {
 // by either system verifies under the other.
 TYPED_TEST(Composite, RuntimeFile) {
   using P = TypeParam;
-  const auto &f = fixture<P>();
+  const auto &f = compiled_fixture<P>();
   const auto &fresh = f.s.typed().compiled();
   CompileOptions load;
   load.runtime = std::make_shared<const compiler::RuntimeFile>(

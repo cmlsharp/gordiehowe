@@ -568,7 +568,7 @@ class TableBuilder : Lowering {
   using Walk = EmitWalk<F>;
   // CIRC is the index in P of the circuit emitted (emitted_circuit).
   TableBuilder(const PB &pb, const ir::Program &p, size_t circ, const Domain<F> &d,
-               const std::vector<Node> &N, const EmitWalk<F> &walk)
+               const NodeList &N, const EmitWalk<F> &walk)
       : pb_(pb), p_(p), circ_(circ), d_(d), N_(N), walk_(walk), f_(d.field()) {}
 
   EmitTable<F> build() {
@@ -1062,7 +1062,7 @@ class TableBuilder : Lowering {
       ni.node.idx = Id(nd(e).x);
       std::set<size_t> seen;
       bool zero = false;
-      for (const auto &[node, i] : w->second) {
+      for (const auto &[node, i] : w->second.list()) {
         if (node == kZeroCoordinate) {
           zero = true;
           continue;
@@ -1179,7 +1179,7 @@ class TableBuilder : Lowering {
   const ir::Program &p_;
   const size_t circ_;
   const Domain<F> &d_;
-  const std::vector<Node> &N_;
+  const NodeList &N_;
   const EmitWalk<F> &walk_;
   const F &f_;
   EmitTable<F> out_;

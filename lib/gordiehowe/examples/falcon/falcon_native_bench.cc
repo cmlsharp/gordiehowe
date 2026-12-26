@@ -8,10 +8,14 @@
 //   bench    the same records and --reps proofs without report_bench
 //   export   the plan export and realized program (plan_export.h)
 //   report   the compile report, with each domain's sizes on one line
+//   compile, prove, verify   the split-process stages (bench_hook.h's
+//            split_commands)
 
 #include <cstdio>
 #include <memory>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "bench/bench_hook.h"
 #include "bench/cli.h"
@@ -33,11 +37,13 @@ void add_set_flag(bench::Flags &f) {
 template <class P, class S, class Fn>
 void with_system(const bench::Flags &f, Fn fn) {
   const std::string which = ablation::from_flag(f.str("ablation"));
-  Env<P> env;
   const reference::Instance in = reference::instance<S>();
+  const auto start = hook::Clock::now();
+  Env<P> env;
   const std::string config =
       ablation::config(std::string(S::kTag) + "-native", which);
   hook::Setup su{config.c_str(), P::kId};
+  su.load_start = start;
   auto t0 = hook::Clock::now();
   const auto tp = ablation::build(
       [&](const BuildOptions &o) {
@@ -56,6 +62,26 @@ auto systems(const bench::Flags &f) {
   return [&f](auto p, auto fn) {
     instance::with_set(f.str("falcon-set"), [&](auto s) {
       with_system<decltype(p), decltype(s)>(f, fn);
+    });
+  };
+}
+// The verifier's system at the set S (its domains only, as the relation
+// declares them), handed to FN with its compile profile and setup record.
+template <class P, class S, class Fn>
+void with_verifier(const bench::Flags &f, Fn fn) {
+  const std::string which = ablation::from_flag(f.str("ablation"));
+  Env<P> env;
+  const std::string config =
+      ablation::config(std::string(S::kTag) + "-native", which);
+  hook::Setup su{config.c_str(), P::kId};
+  typename Env<P>::Sys s(falcon_native_name<S>());
+  falcon_native_domains<P, S>(s, env);
+  fn(s, ablation::verifier_options(which).profile(compile_profile<P>()), su);
+}
+auto verifiers(const bench::Flags &f) {
+  return [&f](auto p, auto fn) {
+    instance::with_set(f.str("falcon-set"), [&](auto s) {
+      with_verifier<decltype(p), decltype(s)>(f, fn);
     });
   };
 }
@@ -112,9 +138,8 @@ int main(int argc, char **argv) {
   namespace hook = proofs::gordiehowe::examples::bench_hook;
   namespace ablation = proofs::gordiehowe::examples::ablation;
   using proofs::bench::Flags;
-  return proofs::bench::run_commands(
-      argc, argv, "The Falcon native proof of possession's benches.",
-      {{"serve", "a report_bench worker",
+  std::vector<proofs::bench::Command> commands{
+      {"serve", "a report_bench worker",
         [](Flags &f) {
           hook::add_serve_flags(f);
           ablation::add_flag(f);
@@ -139,5 +164,17 @@ int main(int argc, char **argv) {
           proofs::bench::add_common_flags(f);
           app::add_set_flag(f);
         },
-        app::report}});
+        app::report}};
+  // compile, prove and verify, each in its own process (bench_hook.h's
+  // split stages; benchmarks/peak_mem.py).
+  for (auto &c : hook::split_commands(
+           [](Flags &f) {
+             ablation::add_flag(f);
+             app::add_set_flag(f);
+           },
+           [](const Flags &f) { return app::systems(f); },
+           [](const Flags &f) { return app::verifiers(f); }))
+    commands.push_back(std::move(c));
+  return proofs::bench::run_commands(
+      argc, argv, "The Falcon native proof of possession's benches.", commands);
 }

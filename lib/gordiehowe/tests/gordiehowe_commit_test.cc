@@ -580,6 +580,81 @@ TYPED_TEST(GordieHoweCommit, Sha256Compression) {
                               vals.back().id, 32 * m - 1));
 }
 
+#ifdef GH_POISON_FREED
+// The debug build GH_POISON_FREED catches a value freed before its last
+// read (system.h's free_stage): on the SHA-256 system with one committed
+// Field value beside it, a committed bit view (its sole value packed bits),
+// the words it views (stored as their bits, 16 to a word) and the Field
+// value (elements), each freed after phase 0 by the test seam, give a proof
+// the prover refuses or the verifier rejects, on this thread and on the
+// pool. Only that build has the test.
+TYPED_TEST(GordieHoweCommit, PoisonedEarlyFreeIsCaught) {
+  using Env = BinaryEnv<TypeParam>;
+  using HF = typename Env::HF;
+  using Sys = typename Env::Sys;
+  const Env env;
+  Sys cs("gh-commit-poison");
+  auto &H = cs.domain(env.profile(), "H");
+  const size_t m = 2;
+  auto msg = H.priv(Bit{}, "msg", Shape{m, 16, 32});
+  const ShaWords<HF> S{H, m};
+  size_t k = 0;
+  sha_compress<HF>(S, msg, [&](size_t, const Expr<HF, Bit> &e) {
+    return Expr<HF, Bit>(H.priv("v" + std::to_string(k++), e));
+  });
+  auto xb = H.priv(Bit{}, "xb", 64);
+  auto lin = H.priv("lin", xb + xb.rotate(1, 0));
+  auto c = compile(cs);
+  std::mt19937 g(5);
+  std::vector<typename HF::Elt> mv;
+  for (size_t i = 0; i < 16 * m * 32; ++i)
+    mv.push_back(ct::bit_elt(env.f, g() & 1));
+  std::vector<typename HF::Elt> xv;
+  for (size_t i = 0; i < 64; ++i) xv.push_back(ct::bit_elt(env.f, g() & 1));
+  typename Sys::Assignment w;
+  w.set(msg, mv);
+  w.set(xb, xv);
+  // The domain's reads at its commitment: a bit view of computed words,
+  // those words, and the Field value.
+  std::vector<size_t> commit, after;
+  c->compiled_domain(0).prover_reads(commit, after);
+  const auto &N = c->nodes();
+  const auto read = [&](size_t id) {
+    return std::find(commit.begin(), commit.end(), id) != commit.end();
+  };
+  size_t view = SIZE_MAX;
+  for (size_t id : commit)
+    if (N[id].kind == Kind::kBitView &&
+        N[N[id].deps.at(0)].kind == Kind::kAdvice) {
+      view = id;
+      break;
+    }
+  ASSERT_NE(view, SIZE_MAX);
+  const size_t words = N[view].deps.at(0);
+  ASSERT_TRUE(read(words));
+  ASSERT_TRUE(read(lin.id));
+  auto prep = c->prepare(typename Sys::Assignment{});
+  for (const bool multi : {false, true}) {
+    for (const size_t id : {view, words, lin.id}) {
+      typename Sys::ProveOptions opt;
+      opt.multithreaded = multi;
+      SecureRandomEngine rng;
+      EXPECT_TRUE(prep.verify(prep.prove(w, rng, opt), nullptr, multi))
+          << "the honest proof, multi-threaded " << multi;
+      opt.free_early = {id};
+      bool ok = false;
+      try {
+        ok = prep.verify(prep.prove(w, rng, opt), nullptr, multi);
+      } catch (const std::runtime_error &) {
+        ok = false;
+      }
+      EXPECT_FALSE(ok) << "node " << N[id].name << " freed early, "
+                       << "multi-threaded " << multi;
+    }
+  }
+}
+#endif
+
 // The word-level program of a Bit expression (bit_eval.h) computes
 // eval_expr's values: views of views, sums, products, any and all along an
 // axis, mux, NOT, scalar broadcasts and constants. A leaf of type Field

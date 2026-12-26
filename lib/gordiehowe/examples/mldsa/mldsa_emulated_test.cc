@@ -26,6 +26,7 @@
 // The benches, the plan export and the compile report are
 // mldsa_emulated_bench's commands (mldsa_emulated_bench.cc).
 
+#include "gordiehowe/compiler/test_switches.h"
 #include "gordiehowe/examples/mldsa/mldsa_emulated_fixture.h"
 
 #include <regex>
@@ -158,8 +159,8 @@ TYPED_TEST(MLDSAEmulated, StatementBounds) {
     EXPECT_EQ(edge.rejected_statement(), "") << name;
   }
   const auto &N = f.t.cs.graph().nodes;
-  EXPECT_EQ(N.at(f.id("key.a")).stmt_bound, Bound(kQ));
-  EXPECT_EQ(N.at(f.id("key.t1")).stmt_bound, Bound(kT1Bound));
+  EXPECT_EQ(N.at(f.id("key.a")).extras().stmt_bound, Bound(kQ));
+  EXPECT_EQ(N.at(f.id("key.t1")).extras().stmt_bound, Bound(kT1Bound));
 }
 
 // H's section of compile report R: from "domain H" to the end.
@@ -313,6 +314,8 @@ TYPED_TEST(MLDSAEmulated, SubfieldRowsProveVerifyAndTamper) {
 // The realized program (plan_program.h) of the benchmark example's
 // system: its structural checks and index maps (program_testing.h).
 TYPED_TEST(MLDSAEmulated, ProgramExport) {
+  // It reads the realized program: compiled, not loaded.
+  const compiler::RuntimeRoundtripOff compiled;
   using P = TypeParam;
   const auto &ex = ml_dsa::GetMlDsa44BenchmarkExample();
   const Env<P> env;

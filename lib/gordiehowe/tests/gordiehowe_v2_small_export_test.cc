@@ -70,12 +70,17 @@
 #include "gordiehowe/compiler/v2_export.h"
 #include "gordiehowe/examples/shared/program_testing.h"
 #include "gordiehowe/examples/shared/v2_stage_profiles.h"
+#include "gordiehowe/tests/compiled_test.h"
 #include "gordiehowe/tests/gordiehowe_proof_format_test.h"
+#include "gordiehowe/tests/scratch_dir.h"
 #include "gtest/gtest.h"
 #include "random/secure_random_engine.h"
 
 namespace proofs::gordiehowe::examples {
 namespace {
+
+// The suite's tests export or read the realized program.
+using V2SmallExport = CompiledTest;
 
 // One domain H over P's hash field with a circuit of more than one layer
 // and one batched zero check.
@@ -97,7 +102,7 @@ struct SmallHash {
   // cells per table.
   explicit SmallHash(bool batch = true, size_t n = 16) : words(n) {
     const HF *pf = &env.hf;
-    auto &H = cs.domain(examples::domain_profile<P>(env.hf, env.rsh), "H");
+    auto &H = cs.domain(examples::published_profile<P>(env.hf, env.rsh), "H");
     xh = H.priv(Bit{}, "xh", kBits);
     H.priv("lin", xh + xh.rotate(1, 0));
     H.priv("quad", xh & xh.rotate(3, 0));
@@ -176,7 +181,7 @@ void exports_small(const C &c, const W &witness, const std::string &config,
                 c.num_domains());
   }
   const std::string root =
-      env_or("GH_V2_EXPORT_DIR", ::testing::TempDir() + "gh_v2_export") +
+      env_or("GH_V2_EXPORT_DIR", scratch_dir() + "gh_v2_export") +
       "/" + P::kId + "-small";
   compiler::ExportMeta meta{config, P::kId,
                             env_or("GH_V2_EXPORT_COMMIT", "test"),
@@ -468,7 +473,7 @@ void exports_small(const C &c, const W &witness, const std::string &config,
   }
 }
 
-TEST(V2SmallExport, SmallHash) {
+TEST_F(V2SmallExport, SmallHash) {
   using P = param_sets::V2StageA;
   const SmallHash<P> m;
   // One batch, a circuit of more than one layer, the Frobenius response.
@@ -491,7 +496,7 @@ TEST(V2SmallExport, SmallHash) {
 // move, no `batch.round` move and neither charge. The system proves and
 // verifies; its plan is checked as text and not written to the export
 // directory.
-TEST(V2SmallExport, ZeroRoundBatch) {
+TEST_F(V2SmallExport, ZeroRoundBatch) {
   using P = param_sets::V2StageA;
   const SmallHash<P> m(/*batch=*/true, /*words=*/4);
   {
@@ -542,7 +547,7 @@ TEST(V2SmallExport, ZeroRoundBatch) {
   EXPECT_EQ(plan.find("\"batch.round.coefficients\""), std::string::npos);
 }
 
-TEST(V2SmallExport, SmallHashArith) {
+TEST_F(V2SmallExport, SmallHashArith) {
   using P = param_sets::V2StageA;
   const format_testing::TwoDomains<P> m(96);
   exports_small<P>(*m.c, m.witness(), "small-hash-arith", "Small.HashArith",
@@ -564,7 +569,7 @@ struct MergedBatch {
   std::unique_ptr<typename Sys::Compiled> compiled;
   MergedBatch() {
     const HF *pf = &env.hf;
-    auto &H = cs.domain(examples::domain_profile<P>(env.hf, env.rsh), "H");
+    auto &H = cs.domain(examples::published_profile<P>(env.hf, env.rsh), "H");
     a = H.priv(Subfield{}, "a", kWords);
     b = H.priv(Subfield{}, "b", kWords);
     c = H.priv(Subfield{}, "c", kWords, depends_on(a, b),
@@ -621,7 +626,7 @@ size_t merged_accepted() {
 // written when it is refused, by the plan export alone as well.
 template <class P, class C>
 std::string export_refusal(const C &c, const std::string &config) {
-  const std::string root = ::testing::TempDir() + "gh_v2_small_refused";
+  const std::string root = scratch_dir() + "gh_v2_small_refused";
   std::filesystem::remove_all(root);
   compiler::ExportMeta meta{config, P::kId, "test", "test", 0, 0};
   meta.lean_name = "Small.Refused." +
@@ -652,7 +657,7 @@ std::string export_refusal(const C &c, const std::string &config) {
 // (product cells) and under the linear terminal, whose layout has one pad
 // p_top per merged relation. The export refuses the second by name: the
 // plan's batch record is of one relation.
-TEST(V2SmallExport, MergedBatchUnderLinearTerminal) {
+TEST_F(V2SmallExport, MergedBatchUnderLinearTerminal) {
   EXPECT_EQ(merged_accepted<param_sets::ROMParams>(), 8u);
   EXPECT_EQ(merged_accepted<param_sets::V2StageA>(), 8u);
   using P = param_sets::V2StageA;
@@ -710,7 +715,7 @@ void prefixed_linear_refused() {
             std::string::npos)
       << why;
 }
-TEST(V2SmallExport, PrefixedLinearRefused) {
+TEST_F(V2SmallExport, PrefixedLinearRefused) {
   prefixed_linear_refused<param_sets::V2StageA>();
   prefixed_linear_refused<param_sets::V2StageASeal>();
   prefixed_linear_refused<param_sets::V2StageANoCanon>();
@@ -721,7 +726,7 @@ TEST(V2SmallExport, PrefixedLinearRefused) {
 }
 
 // The batch forms the export refuses, each by its name, on the record.
-TEST(V2SmallExport, BatchRefusals) {
+TEST_F(V2SmallExport, BatchRefusals) {
   V2DomainRecord::BatchShape b;
   b.name = "q";
   b.width = 4;
@@ -823,7 +828,7 @@ struct FieldOnly {
   std::unique_ptr<typename Sys::Compiled> compiled;
   FieldOnly() {
     const HF *pf = &env.hf;
-    auto &H = cs.domain(examples::domain_profile<P>(env.hf, env.rsh), "H");
+    auto &H = cs.domain(examples::published_profile<P>(env.hf, env.rsh), "H");
     a = H.priv(Field{}, "a", kCells);
     b = H.priv(Field{}, "b", kCells);
     c = H.priv(Field{}, "c", kCells, depends_on(a, b),
@@ -853,7 +858,7 @@ struct FieldOnly {
 // prefix_term), as the proved bound and the plan reader do: here none, so
 // the round is C(a - 1, t) / C(N, t) although the profile declares a
 // subfield, and the export takes the system.
-TEST(V2SmallExport, NoPrefixCellsNoSubfieldTerm) {
+TEST_F(V2SmallExport, NoPrefixCellsNoSubfieldTerm) {
   using P = param_sets::V2StageA;
   const FieldOnly<P> m;
   {
@@ -884,7 +889,7 @@ TEST(V2SmallExport, NoPrefixCellsNoSubfieldTerm) {
 // `batch.coordinate` move of one element per round in place of
 // `batch.point`, the charge `batch.coordinate` n times at 1 / |K|, and in
 // the program's batch the terminal `.linear .coordinates`.
-TEST(V2SmallExport, CoordinatePoints) {
+TEST_F(V2SmallExport, CoordinatePoints) {
   using P = param_sets::V2StageA;
   const ScopedEnv target("GH_ROUND_TARGET", "n2");
   const ScopedEnv width("GH_MIN_SKIP_WIDTH", "2");
@@ -912,7 +917,7 @@ TEST(V2SmallExport, CoordinatePoints) {
                    "Small.Coordinates", 1);
   // The written plan and program, as text.
   const std::string root =
-      env_or("GH_V2_EXPORT_DIR", ::testing::TempDir() + "gh_v2_export") +
+      env_or("GH_V2_EXPORT_DIR", scratch_dir() + "gh_v2_export") +
       "/" + P::kId + "-small";
   compiler::ExportMeta meta{"small-coordinates", P::kId, "", "", 0, 0};
   meta.lean_name =
@@ -928,7 +933,7 @@ TEST(V2SmallExport, CoordinatePoints) {
 
 // The ladder's last rung on a system with a circuit and no batch: every
 // round is at most 2 / (|K| - 1), and the plan's target is that rational.
-TEST(V2SmallExport, LastRung) {
+TEST_F(V2SmallExport, LastRung) {
   using P = param_sets::V2StageA;
   const ScopedEnv target("GH_ROUND_TARGET", "n2");
   const SmallHash<P> m(/*batch=*/false);
@@ -950,7 +955,7 @@ TEST(V2SmallExport, LastRung) {
   exports_small<P>(*m.compiled, m.witness(), "small-hash-last-rung",
                    "Small.HashLastRung", 0);
   const std::string root =
-      env_or("GH_V2_EXPORT_DIR", ::testing::TempDir() + "gh_v2_export") +
+      env_or("GH_V2_EXPORT_DIR", scratch_dir() + "gh_v2_export") +
       "/" + P::kId + "-small";
   compiler::ExportMeta meta{"small-hash-last-rung", P::kId, "test", "test", 0,
                             0};

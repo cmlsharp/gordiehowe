@@ -3,17 +3,18 @@
 
 module
 
-public import GordieHoweCerts.Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.ShapeFacts
+public import GordieHoweCerts.Generated.MLDSA44.Native.V2QParams.ShapeFacts
 
-public import GordieHoweCerts.Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.Certified
+public import GordieHoweCerts.Generated.MLDSA44.Native.V2QParams.Certified
 public import GordieHoweCerts.Generated.MLDSA44.Ring.Native.V2QParams.ShapeFacts
 public import GordieHoweCerts.Applications.MLDSA44.Ring.Native.Frontend.Basic
 public import GordieHoweCerts.Applications.MLDSA44.Ring.Native.V2QParams.Frontend.Embed
 public import GordieHoweCerts.Applications.MLDSA44.Ring.Native.V2QParams.Frontend.RelationFacts
 public import GordieHoweCerts.Applications.MLDSA44.Ring.Native.V2QParams.Frontend.Table
 public import GordieHoweCerts.Generated.MLDSA44.Ring.Native.V2QParams.Names
-public import GordieHoweCerts.Applications.MLDSA44.Ring.Native.V2QParams.NativeSource.Frontend.Basic
-public import GordieHoweCerts.Applications.MLDSA44.Ring.Native.V2QParams.NativeSource.Frontend.Shape
+public import GordieHoweCerts.Applications.MLDSA44.Frontend.Sample
+public import GordieHoweCerts.Applications.MLDSA44.Frontend.Hash
+public import GordieHoweCerts.Applications.MLDSA44.Native.V2QParams.Frontend.Basic
 public import GordieHoweCerts.Generated.MLDSA44.Ring.Native.V2QParams.Certified
 
 @[expose] public section
@@ -28,9 +29,8 @@ The program facts of the native ML-DSA-44 ring program's frontend at the V2Q par
 expressions `mac.equal.shape.left` and `mac.equal.shape.right`), and the native program's
 `MldsaAAlgebra`, `MldsaHSample`, `MldsaHHashCore`, `MldsaHConsts` and `MldsaHConstsSelect` at the
 native program the ring holds. With the native frontend's hash view (`MLDSA44.hashViewCore`) and
-SampleInBall's view (`MLDSA44.sampleView`, at the native program at the V2Q parameters),
-`source_rbr_knowledge_soundness` is the frontend's round-by-round knowledge soundness of `Π_P₀`
-(`Ring.Native.rbr_of_views`).
+SampleInBall's view (`MLDSA44.sampleView`), `source_rbr_knowledge_soundness` is the frontend's
+round-by-round knowledge soundness of `Π_P₀` (`Ring.Native.rbr_of_views`).
 -/
 
 namespace GordieHowe.MLDSA44.Ring.Native.V2QParams
@@ -179,8 +179,8 @@ instance : MldsaRingFront program where
   vals := ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   typedCore := by
     intro v hv
-    replace hv : v ∈ Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.Names.names.hTypedCoreValues := hv
-    simp only [Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.Names.hTypedCoreValues_val, List.mem_cons,
+    replace hv : v ∈ Generated.MLDSA44.Native.V2QParams.Names.names.hTypedCoreValues := hv
+    simp only [Generated.MLDSA44.Native.V2QParams.Names.hTypedCoreValues_val, List.mem_cons,
         List.not_mem_nil, or_false] at hv
     rcases hv with rfl | rfl | rfl | rfl | rfl | rfl | rfl
     · exact typedCell value_h2c_2esample_2eselect_2ej_header
@@ -226,29 +226,29 @@ instance : MldsaRingFront program where
     rw [Generated.MLDSA44.Ring.Native.V2QParams.Names.nativeChallenges_val,
       program.isSourceChal_iff_mem_sourceChallengeIds
         Generated.MLDSA44.Ring.Native.V2QParams.conditions.wellFormed,
-      nat.isSourceChal_iff_mem_sourceChallengeIds Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.core.wellFormed,
-      source_challenges, Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.ShapeFacts.source_challenges]
+      nat.isSourceChal_iff_mem_sourceChallengeIds Generated.MLDSA44.Native.V2QParams.core.wellFormed,
+      source_challenges, Generated.MLDSA44.Native.V2QParams.ShapeFacts.source_challenges]
     simp only [List.mem_cons, List.not_mem_nil, or_false]
     omega
   chalShape j hj := by
     replace hj : nat.IsSourceChal j := hj
     rw [nat.isSourceChal_iff_mem_sourceChallengeIds
-        Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.core.wellFormed,
-      Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.ShapeFacts.source_challenges] at hj
+        Generated.MLDSA44.Native.V2QParams.core.wellFormed,
+      Generated.MLDSA44.Native.V2QParams.ShapeFacts.source_challenges] at hj
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hj
     rcases hj with rfl | rfl
     · exact ⟨challenge_h2c_2esample_2eselect_2edelta_full.2.2.2,
         challenge_h2c_2esample_2eselect_2edelta_full.2.1,
-        Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.ShapeFacts.challenge_h2c_2esample_2eselect_2edelta_full.2.2.2,
-        Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.ShapeFacts.challenge_h2c_2esample_2eselect_2edelta_full.2.1,
+        Generated.MLDSA44.Native.V2QParams.ShapeFacts.challenge_h2c_2esample_2eselect_2edelta_full.2.2.2,
+        Generated.MLDSA44.Native.V2QParams.ShapeFacts.challenge_h2c_2esample_2eselect_2edelta_full.2.1,
         challenge_h2c_2esample_2eselect_2edelta_full.2.2.1.trans
-          Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.ShapeFacts.challenge_h2c_2esample_2eselect_2edelta_full.2.2.1.symm⟩
+          Generated.MLDSA44.Native.V2QParams.ShapeFacts.challenge_h2c_2esample_2eselect_2edelta_full.2.2.1.symm⟩
     · exact ⟨challenge_h2c_2esample_2emem_2edelta_full.2.2.2,
         challenge_h2c_2esample_2emem_2edelta_full.2.1,
-        Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.ShapeFacts.challenge_h2c_2esample_2emem_2edelta_full.2.2.2,
-        Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.ShapeFacts.challenge_h2c_2esample_2emem_2edelta_full.2.1,
+        Generated.MLDSA44.Native.V2QParams.ShapeFacts.challenge_h2c_2esample_2emem_2edelta_full.2.2.2,
+        Generated.MLDSA44.Native.V2QParams.ShapeFacts.challenge_h2c_2esample_2emem_2edelta_full.2.1,
         challenge_h2c_2esample_2emem_2edelta_full.2.2.1.trans
-          Generated.MLDSA44.Ring.Native.V2QParams.NativeSource.ShapeFacts.challenge_h2c_2esample_2emem_2edelta_full.2.2.1.symm⟩
+          Generated.MLDSA44.Native.V2QParams.ShapeFacts.challenge_h2c_2esample_2emem_2edelta_full.2.2.1.symm⟩
   projReads := by
     intro v hv
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hv
@@ -257,7 +257,7 @@ instance : MldsaRingFront program where
     · exact program.nodeReads_of_bound value_z_kind _
     · exact program.nodeReads_of_priv value_h_kind _
 
-open Generated.MLDSA44.Ring.Native.V2QParams.NativeSource (interp)
+open Generated.MLDSA44.Native.V2QParams (interp)
 
 /-- **Round-by-round knowledge soundness of `Π_P₀` for `MLDSA44.Ring.Native.V2QParams`**
 (`Ring.Native.rbr_of_views` at the native frontend's `sampleView` and `hashViewCore`): the
